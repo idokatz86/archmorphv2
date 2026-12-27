@@ -1,10 +1,12 @@
+from operator import index
 from pathlib import Path
+from typing import SupportsIndex
 
 import pytest
 from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
-from archmorph.capture import CaptureError, capture_terraform
+from archmorph.capture import CaptureError, _scan_template_text, capture_terraform
 
 
 @pytest.fixture
@@ -210,6 +212,42 @@ resource "aws_b" "target" {}
     edges = {edge["source"]: edge for edge in response.json()["connections"]}
     assert edges["aws_a.source"]["evidence"]["source"] == "main.tf:3"
     assert edges["aws_c.multiline"]["evidence"]["source"] == "main.tf:9"
+
+
+def test_crlf_terraform_preserves_evidence_lines(client: TestClient) -> None:
+    text = (
+        'resource "aws_a" "source" {\n'
+        "  script = <<EOF\n"
+        "${aws_b.target.id}\n"
+        "EOF\n"
+        "}\n"
+        'resource "aws_b" "target" {}\n'
+    )
+    expected = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    response = client.post(
+        "/api/capture/terraform", json={"files": {"main.tf": text.replace("\n", "\r\n")}}
+    )
+    assert expected.status_code == response.status_code == 200
+    assert response.json() == expected.json()
+    assert response.json()["connections"][0]["evidence"]["source"] == "main.tf:3"
+
+
+def test_template_line_counting_is_incremental() -> None:
+    class CountingText(str):
+        scanned = 0
+
+        def count(
+            self, sub: str, start: SupportsIndex | None = None, end: SupportsIndex | None = None
+        ) -> int:
+            start_index = 0 if start is None else index(start)
+            end_index = len(self) if end is None else index(end)
+            self.scanned += end_index - start_index
+            return super().count(sub, start, end)
+
+    text = CountingText("$${escaped}\n${\naws_b.target.id}\n" + "${aws_b.target.id}\n" * 100)
+    references = _scan_template_text(text, "main.tf", 3, [], True)
+    assert references == [("aws_b.target", line) for line in range(5, 106)]
+    assert text.scanned <= len(text)
 
 
 def test_nested_template_reference_line(client: TestClient) -> None:

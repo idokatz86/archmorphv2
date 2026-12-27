@@ -343,6 +343,8 @@ def _scan_template_text(
 ) -> list[tuple[str, int]]:
     references: list[tuple[str, int]] = []
     position = 0
+    line = start_line
+    line_position = 0
     while position < len(text) - 1:
         marker = text[position : position + 2]
         if marker not in ("${", "%{"):
@@ -353,7 +355,8 @@ def _scan_template_text(
             continue
         start = position
         position += 2
-        line = start_line + text.count("\n", 0, start)
+        line += text.count("\n", line_position, start)
+        line_position = start
         close = _template_close(text, position, filename, line)
         raw_expression = text[position:close]
         if raw_expression.startswith("~"):
@@ -440,7 +443,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
     blocks: list[tuple[str, Tree[Any]]] = []
     for filename, text in sorted(files.items()):
         try:
-            parsed = parses(text + "\n")
+            parsed = parses(text.replace("\r\n", "\n") + "\n")
             _reference_lines(parsed, filename)
         except UnexpectedInput as exc:
             raise CaptureError(f"{filename}:{exc.line or 1}: Invalid Terraform syntax") from exc
