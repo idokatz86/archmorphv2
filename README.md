@@ -37,8 +37,9 @@ and send JSON-RPC requests to `http://localhost:8000/a2a`. Set `A2A_PUBLIC_URL` 
 public HTTP(S) origin when deploying elsewhere; the Agent Card is not signed yet.
 Send a structured data part shaped like
 `{"skill":"export_terraform","input":{"graph":{"nodes":[],"connections":[]}}}`.
-The card lists the available skills and their input examples. Tasks complete immediately;
-task data is held only in the SDK's in-memory task store and is not persisted.
+The card lists the available skills and their input examples. Requests wait for a result;
+task data is kept only for the duration of that request. Tasks cannot be retrieved or
+listed afterwards, and asynchronous requests are not supported.
 
 API responses include an `X-Request-ID` header. Errors use `application/problem+json`
 with `type`, `title`, `status`, `detail`, and a `request_id` matching that header.

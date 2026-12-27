@@ -1,6 +1,6 @@
 import os
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 # The SDK warns when its optional legacy tracing implementation is active.
@@ -12,28 +12,41 @@ from a2a.helpers import (
     new_text_status_update_event,
 )
 from a2a.server.agent_execution import AgentExecutor, RequestContext
+from a2a.server.context import ServerCallContext
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
-from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
+from a2a.server.routes import create_agent_card_routes
+from a2a.server.routes.jsonrpc_dispatcher import JsonRpcDispatcher
 from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import (
     AgentCapabilities,
     AgentCard,
     AgentInterface,
     AgentSkill,
+    GetTaskRequest,
+    ListTasksRequest,
+    ListTasksResponse,
+    Message,
     Part,
+    SendMessageRequest,
+    Task,
     TaskArtifactUpdateEvent,
     TaskState,
 )
+from a2a.utils.errors import TaskNotFoundError, UnsupportedOperationError
 from google.protobuf.json_format import MessageToDict, ParseDict  # type: ignore[import-untyped]
 from google.protobuf.struct_pb2 import Value  # type: ignore[import-untyped]
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import Response
 from starlette.routing import Route
 
 from archmorph.agent_ready import MorphRequest as AgentReadyRequest
 from archmorph.agent_ready import agent_ready
-from archmorph.capture import CaptureError, CaptureRequest, capture_terraform_with_warnings
+from archmorph.capture import CaptureRequest, capture_terraform_with_warnings
 from archmorph.compare import CompareRequest, compare_graphs
+from archmorph.errors import VALIDATION_MESSAGES
 from archmorph.morph import MorphRequest as CloudMorphRequest
 from archmorph.morph import morph_cloud
 from archmorph.ship import ShipRequest, ship_graph
@@ -189,6 +202,7 @@ class ArchmorphExecutor(AgentExecutor):
         task = context.current_task or new_task_from_user_message(message)
         await event_queue.enqueue_event(task)
 
+        state = TaskState.TASK_STATE_FAILED
         data_parts = [part for part in message.parts if part.HasField("data")]
         if len(data_parts) != 1 or len(message.parts) != 1:
             result = _guidance(
@@ -213,19 +227,18 @@ class ArchmorphExecutor(AgentExecutor):
                     status_text = result["error"]
                 else:
                     try:
-                        result = {"skill": skill, "result": _run_skill(skill, request["input"])}
+                        output = await run_in_threadpool(_run_skill, skill, request["input"])
+                        result = {"skill": skill, "result": output}
                         status_text = f"{skill} completed."
-                    except CaptureError as exc:
-                        error = str(exc)
-                        if error not in {
-                            "At most 50 Terraform files are allowed",
-                            "Terraform files must total at most 1 MB",
-                        }:
-                            error = "Invalid Terraform input. Correct the files and retry."
-                        result = _guidance(error)
+                        state = TaskState.TASK_STATE_COMPLETED
+                    except ValidationError as exc:
+                        error = exc.errors(include_url=False)[0]
+                        field = ".".join(str(part) for part in error["loc"])[:200] or "input"
+                        reason = VALIDATION_MESSAGES.get(error["type"], "Invalid value.")
+                        result = _guidance(f"{field}: {reason}")
                         status_text = result["error"]
-                    except ValidationError, ValueError, TypeError:
-                        result = _guidance(f"Invalid input for {skill}.")
+                    except ValueError as exc:
+                        result = _guidance(str(exc))
                         status_text = result["error"]
                     except Exception:
                         result = _guidance(
@@ -248,7 +261,7 @@ class ArchmorphExecutor(AgentExecutor):
             new_text_status_update_event(
                 task_id=task.id,
                 context_id=task.context_id,
-                state=TaskState.TASK_STATE_COMPLETED,
+                state=state,
                 text=status_text,
             )
         )
@@ -257,14 +270,40 @@ class ArchmorphExecutor(AgentExecutor):
         return None
 
 
+class RequestScopedHandler(DefaultRequestHandler):
+    async def on_get_task(self, params: GetTaskRequest, context: ServerCallContext) -> Task | None:
+        raise TaskNotFoundError("Tasks are not kept after the request.")
+
+    async def on_list_tasks(
+        self, params: ListTasksRequest, context: ServerCallContext
+    ) -> ListTasksResponse:
+        raise UnsupportedOperationError("Tasks are not kept after the request.")
+
+    async def on_message_send(
+        self, params: SendMessageRequest, context: ServerCallContext
+    ) -> Message | Task:
+        if params.configuration.return_immediately:
+            raise UnsupportedOperationError(
+                "Only blocking requests are supported; tasks are not kept."
+            )
+        return cast(Message | Task, await super().on_message_send(params, context))
+
+
 def create_a2a_routes() -> list[Route]:
     card = agent_card()
-    handler = DefaultRequestHandler(
-        agent_executor=ArchmorphExecutor(),
-        task_store=InMemoryTaskStore(),
-        agent_card=card,
-    )
+
+    async def handle_request(request: Request) -> Response:
+        handler = RequestScopedHandler(
+            agent_executor=ArchmorphExecutor(),
+            task_store=InMemoryTaskStore(),
+            agent_card=card,
+        )
+        try:
+            return await JsonRpcDispatcher(request_handler=handler).handle_requests(request)
+        finally:
+            await handler.aclose()
+
     return [
         *create_agent_card_routes(card),
-        *create_jsonrpc_routes(handler, rpc_url="/a2a"),
+        Route("/a2a", endpoint=handle_request, methods=["POST"]),
     ]
