@@ -39,6 +39,42 @@ test("explains when graph data does not match the graph format", () => {
   expect(screen.getByRole("alert").textContent).toContain("This graph is invalid");
 });
 
+test("shows degraded and unknown impact and the unambiguous failure path", () => {
+  const graph = {
+    nodes: [
+      {
+        id: "first",
+        name: "Service",
+        kind: "service",
+        provider: "aws",
+        region: null,
+        evidence: { source: "main.tf:1", status: "observed" },
+      },
+      {
+        id: "second",
+        name: "Service",
+        kind: "service",
+        provider: "aws",
+        region: null,
+        evidence: { source: "main.tf:2", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  const { container, unmount } = render(
+    <GraphView
+      graph={graph}
+      annotations={{ second: { status: "degraded", unknown: true, path: ["first", "second"] } }}
+    />,
+  );
+  expect(container.querySelector(".impact-degraded")?.textContent).toContain("△ Degraded");
+  expect(container.querySelector(".impact-degraded")?.textContent).toContain("? Unknown location");
+  fireEvent.click(screen.getAllByRole("button", { name: "Service" })[1] as HTMLElement);
+  expect(screen.getByText("Failure path: Service (first) → Service (second)")).toBeTruthy();
+  expect(screen.getByText(/Location unknown:/)).toBeTruthy();
+  unmount();
+});
+
 test("keeps a 200-component graph available to search and inspect", () => {
   const layout = vi.spyOn(dagre, "layout");
   const graph = {

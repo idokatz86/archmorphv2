@@ -102,6 +102,27 @@ test("agent-ready morph and location failures use the captured graph", async ({ 
   ).toContainText("Unknown location");
 });
 
+test("the Studio workflow fits 320px in dark mode", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Load example" }).click();
+  await page.getByRole("button", { name: "Capture Terraform" }).click();
+  await expect(page.getByRole("status")).toContainText("Capture complete.");
+  await page.getByRole("button", { name: "Morph graph" }).click();
+  await expect(page.getByRole("status")).toContainText("Morph complete.");
+  await page.getByRole("button", { name: "Test failure" }).click();
+  await expect(page.getByRole("status")).toContainText("Stress test complete.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: testInfo.outputPath("studio-dark-320.png"), fullPage: true });
+  await testInfo.attach("studio-dark-320", {
+    path: testInfo.outputPath("studio-dark-320.png"),
+    contentType: "image/png",
+  });
+});
+
 test("the homepage fits a 320px viewport", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
