@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("the homepage offers the Studio steps and marks Ship as planned", async ({ page }) => {
+test("the homepage offers the Studio steps", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
 
@@ -9,10 +9,10 @@ test("the homepage offers the Studio steps and marks Ship as planned", async ({ 
   await expect(
     page.getByRole("heading", { level: 1, name: "Reshape any system. Test before you build." }),
   ).toBeVisible();
-  for (const step of ["Capture", "Morph", "Stress"]) {
+  for (const step of ["Capture", "Morph", "Stress", "Ship"]) {
     await expect(page.getByRole("heading", { name: step })).toBeVisible();
   }
-  await expect(page.getByText("Ship exports are planned.")).toBeVisible();
+  await expect(page.getByText(/starting point to review, not ready to deploy/)).toBeVisible();
   await expect(page.locator("main")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
@@ -33,10 +33,10 @@ resource "aws_lambda_function" "application" {
 resource "aws_iam_role" "application" {}
 `);
   await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByRole("status")).toContainText("Capture complete. Request ID:");
+  await expect(page.getByText(/Capture complete. Request ID:/)).toBeVisible();
   await expect(page.getByText(/module block was not expanded/)).toBeVisible();
   await page.getByRole("button", { name: "Morph graph" }).click();
-  await expect(page.getByRole("status")).toContainText("Morph complete. Request ID:");
+  await expect(page.getByText(/Morph complete. Request ID:/)).toBeVisible();
   await expect(page.getByText(/New version: Cloud morph · AZURE/)).toBeVisible();
   await page.getByLabel("Cloud", { exact: true }).selectOption("gcp");
   await expect(page.getByText(/New version: Cloud morph · AZURE/)).toBeVisible();
@@ -46,14 +46,14 @@ resource "aws_iam_role" "application" {}
   await page.getByLabel("Original", { exact: true }).check();
   await expect(
     page.locator('.react-flow__node[data-id="aws_lambda_function.application"]'),
-  ).toContainText("Aws Lambda Function");
+  ).toContainText("aws_lambda_function");
   await page.getByLabel("New version").check();
   await expect(
     page.locator('.react-flow__node[data-id="aws_lambda_function.application"]'),
-  ).toContainText("Azurerm Linux Function App");
+  ).toContainText("azurerm_linux_function_app");
   await page.getByLabel("Component", { exact: true }).selectOption("aws_iam_role.application");
   await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByRole("status")).toContainText("Stress test complete. Request ID:");
+  await expect(page.getByText(/Stress test complete. Request ID:/)).toBeVisible();
   await expect(
     page.locator('.react-flow__node[data-id="aws_lambda_function.application"]'),
   ).toContainText("Failed");
@@ -85,17 +85,47 @@ test("invalid Terraform keeps the input and can be retried", async ({ page }) =>
   await expect(input).toHaveValue('resource "aws_instance" "broken" {');
   await page.getByRole("button", { name: "Load example" }).click();
   await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByRole("status")).toContainText("Capture complete.");
+  await expect(page.getByText(/Capture complete./)).toBeVisible();
+});
+
+test("exports the displayed cloud variant and original from the real server", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Load example" }).click();
+  await page.getByRole("button", { name: "Capture Terraform" }).click();
+  await expect(page.getByText(/Capture complete. Request ID:/)).toBeVisible();
+  await expect(page.getByText("6 of 6 components")).toBeVisible();
+  await page.getByRole("button", { name: "Morph graph" }).click();
+  await expect(page.getByText(/Morph complete. Request ID:/)).toBeVisible();
+  await page.getByRole("button", { name: "Export shown graph" }).click();
+  await expect(page.getByText(/Export complete. Request ID:/)).toBeVisible();
+  const ship = page.getByRole("region", { name: "Ship" });
+  await expect(ship.getByText(/TODO: configure required settings/).first()).toBeVisible();
+  await expect(ship.getByRole("region", { name: "main.tf" })).toContainText("azurerm_");
+  await expect(ship.getByRole("region", { name: "decision.md" })).toBeVisible();
+  const download = page.waitForEvent("download");
+  await ship.getByRole("button", { name: "Download main.tf" }).click();
+  expect((await download).suggestedFilename()).toBe("main.tf");
+  await page.screenshot({ path: testInfo.outputPath("studio-ship.png"), fullPage: true });
+  await testInfo.attach("studio-ship", {
+    path: testInfo.outputPath("studio-ship.png"),
+    contentType: "image/png",
+  });
+  await page.getByLabel("Original", { exact: true }).check();
+  await expect(ship.getByRole("region", { name: "main.tf" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Export shown graph" }).click();
+  await expect(ship.getByRole("region", { name: "main.tf" })).toContainText("aws_ecs_service");
 });
 
 test("agent-ready morph and location failures use the captured graph", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Load example" }).click();
   await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByRole("status")).toContainText("Capture complete.");
+  await expect(page.getByText(/Capture complete./)).toBeVisible();
   await page.getByLabel("Change", { exact: true }).selectOption("agent-ready");
   await page.getByRole("button", { name: "Morph graph" }).click();
-  await expect(page.getByRole("status")).toContainText("Morph complete.");
+  await expect(page.getByText(/Morph complete./)).toBeVisible();
   await expect(
     page.locator(".react-flow__node").filter({ hasText: "Agent runtime" }),
   ).toContainText("Added");
@@ -104,7 +134,7 @@ test("agent-ready morph and location failures use the captured graph", async ({ 
   await page.getByLabel("Fail a").selectOption("region");
   await page.getByLabel("Region name").fill("us-east-1");
   await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByRole("status")).toContainText("Stress test complete.");
+  await expect(page.getByText(/Stress test complete./)).toBeVisible();
   await expect(
     page.locator(".react-flow__node").filter({ hasText: "Agent runtime" }),
   ).toContainText("Unknown location");
@@ -116,11 +146,11 @@ test("the Studio workflow fits 320px in dark mode", async ({ page }, testInfo) =
   await page.goto("/");
   await page.getByRole("button", { name: "Load example" }).click();
   await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByRole("status")).toContainText("Capture complete.");
+  await expect(page.getByText(/Capture complete./)).toBeVisible();
   await page.getByRole("button", { name: "Morph graph" }).click();
-  await expect(page.getByRole("status")).toContainText("Morph complete.");
+  await expect(page.getByText(/Morph complete./)).toBeVisible();
   await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByRole("status")).toContainText("Stress test complete.");
+  await expect(page.getByText(/Stress test complete./)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

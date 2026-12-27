@@ -212,12 +212,10 @@ export function ShipStep({
   request: RequestState;
 }) {
   const [copyMessage, setCopyMessage] = useState("");
-  const decisions = result?.files["decision.md"]?.match(
-    /(^## Unsupported nodes\n[\s\S]*?)(?=^## |$)/m,
-  )?.[1];
-  const openDecisions = result?.files["decision.md"]?.match(
-    /(^## Open decisions\n[\s\S]*?)(?=^## |$)/m,
-  )?.[1];
+  const findings = result?.files["decision.md"]
+    ?.split(/(?=^## )/m)
+    .filter((section) => /^## (Unsupported nodes|Open decisions)\s*$/m.test(section))
+    .join("\n");
 
   function download(name: string, content: string) {
     const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
@@ -242,10 +240,7 @@ export function ShipStep({
         <div className="ship-result">
           <p>{result.message}</p>
           <h4>Incomplete, unsupported and open decisions</h4>
-          <pre>
-            {[decisions, openDecisions].filter(Boolean).join("\n") ||
-              "See the decision record for details."}
-          </pre>
+          <pre>{findings || "See the decision record for details."}</pre>
           <p role="status">{copyMessage}</p>
           {Object.entries(result.files).map(([name, content]) => (
             <section key={name} className="export-file" aria-label={name}>
