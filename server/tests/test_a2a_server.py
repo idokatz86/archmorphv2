@@ -30,6 +30,10 @@ SKILLS = {
     "test_failure",
     "compare_graphs",
     "export_terraform",
+    "test_compromise",
+    "test_traffic",
+    "capture_diagram",
+    "capture_description",
 }
 
 

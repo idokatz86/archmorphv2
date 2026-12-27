@@ -1,3 +1,4 @@
+import json
 import os
 from collections.abc import Mapping
 from typing import Any, cast
@@ -42,11 +43,13 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
+from archmorph.agent_features import FEATURES, run_feature, summarize_feature
 from archmorph.agent_ready import MorphRequest as AgentReadyRequest
 from archmorph.agent_ready import agent_ready
 from archmorph.capture import CaptureRequest, capture_terraform_with_warnings
 from archmorph.compare import CompareRequest, compare_graphs
 from archmorph.errors import VALIDATION_MESSAGES
+from archmorph.models import ModelError
 from archmorph.morph import MorphRequest as CloudMorphRequest
 from archmorph.morph import morph_cloud
 from archmorph.ship import ShipRequest, ship_graph
@@ -98,6 +101,12 @@ _SKILL_DETAILS = {
         {"graph": {"nodes": [], "connections": []}},
     ),
 }
+_SKILL_DETAILS.update(
+    {
+        name: (description, json.dumps(example, separators=(",", ":")), example)
+        for name, (description, example) in FEATURES.items()
+    }
+)
 
 
 def _public_url() -> str:
@@ -168,6 +177,8 @@ def _guidance(error: str) -> dict[str, Any]:
 def _run_skill(skill: str, data: object) -> dict[str, Any]:
     if not isinstance(data, Mapping):
         raise ValueError("Input must be an object.")
+    if skill in FEATURES:
+        return run_feature(skill, data)
     if skill == "capture_terraform":
         capture_request = CaptureRequest.model_validate(data)
         graph, warnings = capture_terraform_with_warnings(capture_request.files)
@@ -228,8 +239,12 @@ class ArchmorphExecutor(AgentExecutor):
                 else:
                     try:
                         output = await run_in_threadpool(_run_skill, skill, request["input"])
+                        status_text = (
+                            summarize_feature(skill, output)
+                            if skill in FEATURES
+                            else f"{skill} completed."
+                        )
                         result = {"skill": skill, "result": output}
-                        status_text = f"{skill} completed."
                         state = TaskState.TASK_STATE_COMPLETED
                     except ValidationError as exc:
                         error = exc.errors(include_url=False)[0]
@@ -239,6 +254,9 @@ class ArchmorphExecutor(AgentExecutor):
                         status_text = result["error"]
                     except ValueError as exc:
                         result = _guidance(str(exc))
+                        status_text = result["error"]
+                    except ModelError as exc:
+                        result = _guidance(exc.detail)
                         status_text = result["error"]
                     except Exception:
                         result = _guidance(

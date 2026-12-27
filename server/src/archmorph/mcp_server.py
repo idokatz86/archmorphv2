@@ -8,17 +8,23 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, InputRequiredResult, TextContent, Tool, ToolAnnotations
 from pydantic import BaseModel, TypeAdapter, ValidationError, WithJsonSchema
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
+from archmorph.agent_features import FEATURES, run_feature, summarize_feature
 from archmorph.agent_ready import Access, agent_ready
 from archmorph.agent_ready import Cloud as AgentReadyCloud
 from archmorph.capture import CaptureError, capture_terraform_with_warnings
+from archmorph.capture_model import DescriptionRequest, DiagramRequest
 from archmorph.catalog import Cloud
 from archmorph.compare import compare_graphs
+from archmorph.errors import VALIDATION_MESSAGES
 from archmorph.graph import Graph
+from archmorph.models import ModelError
 from archmorph.morph import morph_cloud
 from archmorph.ship import ship_graph
 from archmorph.stress import Failure, analyze_failure
+from archmorph.traffic import TrafficRequest
 
 
 def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
@@ -59,6 +65,19 @@ AgentReadyCloudInput = Annotated[
     Any,
     WithJsonSchema(TypeAdapter(AgentReadyCloud).json_schema(), mode="validation"),
 ]
+NodeIdInput = Annotated[Any, WithJsonSchema({"type": "string"}, mode="validation")]
+MultiplierInput = Annotated[
+    Any, WithJsonSchema(TrafficRequest.model_json_schema()["properties"]["multiplier"])
+]
+DiagramNameInput = Annotated[
+    Any, WithJsonSchema(DiagramRequest.model_json_schema()["properties"]["name"])
+]
+DiagramDataInput = Annotated[
+    Any, WithJsonSchema(DiagramRequest.model_json_schema()["properties"]["data"])
+]
+DescriptionInput = Annotated[
+    Any, WithJsonSchema(DescriptionRequest.model_json_schema()["properties"]["text"])
+]
 
 
 class ArchmorphMCPServer(MCPServer[Any]):
@@ -91,6 +110,12 @@ READ_ONLY = ToolAnnotations(
     destructive_hint=False,
     idempotent_hint=True,
     open_world_hint=False,
+)
+READ_ONLY_EXTERNAL = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
 )
 
 
@@ -284,6 +309,70 @@ def export_terraform_tool(graph: GraphInput) -> CallToolResult:
     except Exception:
         return _error("Terraform export failed. Check the graph and retry.")
     return _result(result.message, result.model_dump(mode="json"))
+
+
+def _feature_result(name: str, data: dict[str, Any]) -> CallToolResult:
+    try:
+        output = run_feature(name, data)
+        return _result(summarize_feature(name, output), output)
+    except ValidationError as exc:
+        error = exc.errors(include_url=False)[0]
+        field = ".".join(str(part) for part in error["loc"])[:200] or "input"
+        return _error(f"{field}: {VALIDATION_MESSAGES.get(error['type'], 'Invalid value.')}")
+    except ModelError as exc:
+        return _error(exc.detail)
+    except ValueError as exc:
+        return _error(str(exc))
+    except Exception:
+        return _error(f"{name} could not complete. Check the input and retry.")
+
+
+@server.tool(
+    name="test_compromise",
+    title="Test compromise",
+    description=FEATURES["test_compromise"][0],
+    annotations=READ_ONLY,
+)
+async def test_compromise_tool(graph: GraphInput, node_id: NodeIdInput) -> CallToolResult:
+    return await run_in_threadpool(
+        _feature_result, "test_compromise", {"graph": graph, "node_id": node_id}
+    )
+
+
+@server.tool(
+    name="test_traffic",
+    title="Test traffic",
+    description=FEATURES["test_traffic"][0],
+    annotations=READ_ONLY,
+)
+async def test_traffic_tool(
+    graph: GraphInput, node_id: NodeIdInput, multiplier: MultiplierInput
+) -> CallToolResult:
+    return await run_in_threadpool(
+        _feature_result,
+        "test_traffic",
+        {"graph": graph, "node_id": node_id, "multiplier": multiplier},
+    )
+
+
+@server.tool(
+    name="capture_diagram",
+    title="Capture diagram",
+    description=FEATURES["capture_diagram"][0],
+    annotations=READ_ONLY_EXTERNAL,
+)
+async def capture_diagram_tool(name: DiagramNameInput, data: DiagramDataInput) -> CallToolResult:
+    return await run_in_threadpool(_feature_result, "capture_diagram", {"name": name, "data": data})
+
+
+@server.tool(
+    name="capture_description",
+    title="Capture description",
+    description=FEATURES["capture_description"][0],
+    annotations=READ_ONLY_EXTERNAL,
+)
+async def capture_description_tool(text: DescriptionInput) -> CallToolResult:
+    return await run_in_threadpool(_feature_result, "capture_description", {"text": text})
 
 
 def create_mcp_app() -> Starlette:

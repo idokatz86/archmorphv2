@@ -44,6 +44,10 @@ def test_tools_share_operations_and_return_structured_results() -> None:
                 "test_failure",
                 "compare_graphs",
                 "export_terraform",
+                "test_compromise",
+                "test_traffic",
+                "capture_diagram",
+                "capture_description",
             }
             assert all(
                 tool.annotations is not None and tool.annotations.read_only_hint
@@ -158,6 +162,10 @@ def test_all_tools_reject_unknown_arguments() -> None:
         "test_failure": {"graph": GRAPH, "failure": {"type": "node", "value": "vm"}},
         "compare_graphs": {"before": GRAPH, "after": GRAPH},
         "export_terraform": {"graph": GRAPH},
+        "test_compromise": {"graph": GRAPH, "node_id": "vm"},
+        "test_traffic": {"graph": GRAPH, "node_id": "vm", "multiplier": 2},
+        "capture_diagram": {"name": "diagram.png", "data": "iVBORw0KGgo="},
+        "capture_description": {"text": "An application."},
     }
 
     async def exercise() -> None:
