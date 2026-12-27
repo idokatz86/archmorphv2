@@ -63,6 +63,17 @@ def test_aws_to_azure_cache_engine_migration() -> None:
 
 
 @pytest.mark.parametrize(
+    "terraform_type",
+    ["azurerm_servicebus_queue", "azurerm_servicebus_topic", "google_bigquery_dataset"],
+)
+def test_plan_dependent_scaling_is_configured(terraform_type: str) -> None:
+    match = resolve_terraform_type(terraform_type)
+    assert match is not None
+    capability, cloud = match
+    assert capability.services[cloud].scaling.mode == "configured"
+
+
+@pytest.mark.parametrize(
     ("other_type", "capability_name"),
     [
         ("aws_rds_cluster", "postgresql_database"),

@@ -103,7 +103,7 @@
         "aws": {"name": "Amazon EFS",         "terraform_type": "aws_efs_file_system",
         "scaling": {"mode": "automatic", "note": "Check throughput mode and file system quotas."}, "documentation": "https://docs.aws.amazon.com/efs/latest/ug/whatisefs.html"},
         "azure": {"name": "Azure Files",         "terraform_type": "azurerm_storage_share",
-        "scaling": {"mode": "configured", "note": "Check share provisioned capacity and performance limits."}, "documentation": "https://learn.microsoft.com/en-us/azure/storage/files/storage-files-introduction"},
+        "scaling": {"mode": "configured", "note": "Check share billing model, capacity and performance limits."}, "documentation": "https://learn.microsoft.com/en-us/azure/storage/files/storage-files-introduction"},
         "gcp": {"name": "Filestore",         "terraform_type": "google_filestore_instance",
         "scaling": {"mode": "fixed", "note": "Check instance tier and provisioned capacity."}, "documentation": "https://cloud.google.com/filestore/docs/overview"}
       },
@@ -117,11 +117,11 @@
       "name": "postgresql_database",
       "services": {
         "aws": {"name": "Amazon RDS for PostgreSQL",         "terraform_type": "aws_db_instance",
-        "scaling": {"mode": "fixed", "note": "Check DB instance class and storage; compute requires resizing."}, "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html", "other_types": ["aws_rds_cluster"]},
+        "scaling": {"mode": "fixed", "note": "Check DB instance class; storage autoscaling is optional."}, "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html", "other_types": ["aws_rds_cluster"]},
         "azure": {"name": "Azure Database for PostgreSQL Flexible Server",         "terraform_type": "azurerm_postgresql_flexible_server",
-        "scaling": {"mode": "fixed", "note": "Check compute tier and storage; compute requires resizing."}, "documentation": "https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/overview"},
+        "scaling": {"mode": "fixed", "note": "Check compute tier; storage autogrow is optional."}, "documentation": "https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/overview"},
         "gcp": {"name": "Cloud SQL for PostgreSQL",         "terraform_type": "google_sql_database_instance",
-        "scaling": {"mode": "fixed", "note": "Check machine tier and storage; compute requires resizing."}, "documentation": "https://cloud.google.com/sql/docs/postgres/introduction"}
+        "scaling": {"mode": "fixed", "note": "Check machine tier; automatic storage increase is optional."}, "documentation": "https://cloud.google.com/sql/docs/postgres/introduction"}
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance and aws_rds_cluster can represent multiple database engines.", "Supported PostgreSQL extensions, authentication and high availability configuration differ."]},
@@ -409,7 +409,7 @@
         "azure": {"name": "Azure API Management",         "terraform_type": "azurerm_api_management",
         "scaling": {"mode": "configured", "note": "Check service tier, capacity units and autoscale settings."}, "documentation": "https://learn.microsoft.com/en-us/azure/api-management/api-management-key-concepts"},
         "gcp": {"name": "API Gateway",         "terraform_type": "google_api_gateway_gateway",
-        "scaling": {"mode": "automatic", "note": "Check API Gateway request quotas."}, "documentation": "https://cloud.google.com/api-gateway/docs/about-api-gateway"}
+        "scaling": {"mode": "automatic", "note": "Check API Gateway and Service Control quotas."}, "documentation": "https://cloud.google.com/api-gateway/docs/about-api-gateway"}
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["API definitions, policies and authentication configuration differ."]},
@@ -425,7 +425,7 @@
         "azure": {"name": "Azure Synapse dedicated SQL pool",         "terraform_type": "azurerm_synapse_sql_pool",
         "scaling": {"mode": "fixed", "note": "Check provisioned data warehouse units and concurrency limits."}, "documentation": "https://learn.microsoft.com/en-us/azure/synapse-analytics/sql-data-warehouse/sql-data-warehouse-overview-what-is"},
         "gcp": {"name": "BigQuery",         "terraform_type": "google_bigquery_dataset",
-        "scaling": {"mode": "automatic", "note": "Check query quotas and reservation or slot capacity."}, "documentation": "https://cloud.google.com/bigquery/docs/introduction"}
+        "scaling": {"mode": "configured", "note": "Check capacity model, reservation autoscaling and query quotas."}, "documentation": "https://cloud.google.com/bigquery/docs/introduction"}
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Synapse dedicated SQL pools require a workspace; SQL dialects, distribution or table layout and ingestion workflows differ."]},
