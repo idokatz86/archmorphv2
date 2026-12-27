@@ -36,13 +36,14 @@ def run_case(client: TestClient, name: str) -> list[str]:
         "nodes", set(answer["nodes"].items()), {(i, n["kind"]) for i, n in nodes.items()}
     )
     problems += compare("connections", {tuple(edge) for edge in answer["connections"]}, edges)
+    if len(edges) != len(body["connections"]):
+        problems.append("connections: the same connection appears twice")
     for field, key in (("provider", "providers"), ("region", "regions")):
-        for node_id, expected in answer[key].items():
-            actual = nodes.get(node_id, {}).get(field)
-            if actual != expected:
-                problems.append(f"{field} of {node_id}: expected {expected}, got {actual}")
-    if len(body["warnings"]) < answer.get("min_warnings", 0):
-        problems.append(f"warnings: expected at least {answer['min_warnings']}")
+        actual = {(i, n[field]) for i, n in nodes.items()}
+        problems += compare(key, set(answer[key].items()), actual)
+    warned = sorted(warning.split(": ")[0] for warning in body["warnings"])
+    if warned != answer["warnings_at"]:
+        problems.append(f"warnings: expected {answer['warnings_at']}, got {warned}")
     problems += check_evidence(files, body)
 
     failure = {"type": "node", "value": answer["node_failure"]["fail"]}
@@ -61,6 +62,8 @@ def run_case(client: TestClient, name: str) -> list[str]:
     if response.status_code != 200:
         return [*problems, f"morph: {response.status_code} {response.text}"]
     entries = response.json()["report"]["entries"]
+    if sorted(e["node_id"] for e in entries) != sorted(nodes):
+        problems.append("morph: the report must have one entry for each resource")
     unsupported = {e["node_id"] for e in entries if e["verdict"] == "unsupported"}
     return problems + compare("unsupported", set(answer["morph"]["unsupported"]), unsupported)
 
@@ -71,7 +74,8 @@ def check_evidence(files: dict[str, str], body: dict[str, Any]) -> list[str]:
     for item in [*body["nodes"], *body["connections"]]:
         file, _, line = item["evidence"]["source"].rpartition(":")
         name = (item.get("target") or item["id"]).rsplit(".", 1)[-1]
-        if name not in files[file].splitlines()[int(line) - 1]:
+        lines = files.get(file, "").splitlines()
+        if not line.isdigit() or name not in "".join(lines[int(line) - 1 : int(line)]):
             problems.append(f"evidence of {item['id']}: {file}:{line} does not mention {name}")
     return problems
 
@@ -79,8 +83,11 @@ def check_evidence(files: dict[str, str], body: dict[str, Any]) -> list[str]:
 def main() -> int:
     client = TestClient(create_app())
     names = sorted(path.stem for path in (HERE / "answers").glob("*.json"))
-    failed = not names
-    for name in names:
+    cases = sorted(path.name for path in (HERE / "cases").iterdir() if path.is_dir())
+    failed = not names or names != cases
+    if names != cases:
+        print(f"FAIL every case needs an answer: cases {cases}, answers {names}")
+    for name in sorted({*names} & {*cases}):
         problems = run_case(client, name)
         print(f"{'FAIL' if problems else 'ok  '} {name}")
         for problem in problems:

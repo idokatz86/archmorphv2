@@ -10,11 +10,22 @@
     "aws_lambda_event_source_mapping.paid": "aws_lambda_event_source_mapping"
   },
   "providers": {
+    "aws_db_instance.orders": "aws",
+    "aws_s3_bucket.receipts": "aws",
+    "aws_sqs_queue.paid": "aws",
+    "aws_lambda_event_source_mapping.paid": "aws",
     "aws_lb.front": "aws",
-    "aws_sqs_queue.paid": "aws"
+    "aws_ecs_service.shop": "aws",
+    "aws_lambda_function.receipt": "aws"
   },
   "regions": {
-    "aws_db_instance.orders": "eu-west-1"
+    "aws_db_instance.orders": "eu-west-1",
+    "aws_s3_bucket.receipts": "eu-west-1",
+    "aws_sqs_queue.paid": "eu-west-1",
+    "aws_lambda_event_source_mapping.paid": "eu-west-1",
+    "aws_lb.front": "eu-west-1",
+    "aws_ecs_service.shop": "eu-west-1",
+    "aws_lambda_function.receipt": "eu-west-1"
   },
   "connections": [
     [
@@ -51,5 +62,6 @@
     "unsupported": [
       "aws_lambda_event_source_mapping.paid"
     ]
-  }
+  },
+  "warnings_at": []
 }

@@ -8,11 +8,18 @@
     "azurerm_container_app.api": "azurerm_container_app"
   },
   "providers": {
+    "azurerm_resource_group.app": "azure",
+    "azurerm_servicebus_namespace.bus": "azure",
+    "azurerm_servicebus_queue.incoming": "azure",
+    "azurerm_postgresql_flexible_server.orders": "azure",
     "azurerm_container_app.api": "azure"
   },
   "regions": {
+    "azurerm_resource_group.app": "swedencentral",
+    "azurerm_servicebus_namespace.bus": null,
+    "azurerm_servicebus_queue.incoming": null,
     "azurerm_postgresql_flexible_server.orders": "swedencentral",
-    "azurerm_servicebus_namespace.bus": null
+    "azurerm_container_app.api": null
   },
   "connections": [
     [
@@ -54,5 +61,6 @@
       "azurerm_resource_group.app",
       "azurerm_servicebus_namespace.bus"
     ]
-  }
+  },
+  "warnings_at": []
 }
