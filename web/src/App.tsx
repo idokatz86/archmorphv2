@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
 import exampleGraphJson from "../public/examples/three-tier.json?raw";
+import { CompareDesigns } from "./CompareDesigns";
+import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
 import { type GraphData, GraphView, type NodeAnnotation } from "./GraphView";
 import {
   CaptureStep,
@@ -32,19 +34,6 @@ resource "aws_lambda_function" "fulfillment" {
 `;
 
 type Capture = GraphData & { warnings: string[] };
-type MorphEntry = {
-  node_id: string;
-  original_kind: string;
-  new_kind: string;
-  verdict: string;
-  differences: string[];
-  location_required: boolean;
-};
-type MorphResult = {
-  graph: GraphData;
-  report?: { entries: MorphEntry[] };
-  added?: { node_id: string; risk: string; control: string }[];
-};
 type Operation = "capture" | "morph" | "stress" | "ship";
 const emptyRequest: RequestState = { loading: false, message: "" };
 
@@ -64,6 +53,7 @@ export function App() {
   const [stress, setStress] = useState<StressResult | null>(null);
   const [ship, setShip] = useState<ShipResult | null>(null);
   const [graphRevision, setGraphRevision] = useState(0);
+  const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
   const [requests, setRequests] = useState<Record<Operation, RequestState>>({
     capture: emptyRequest,
     morph: emptyRequest,
@@ -138,6 +128,7 @@ export function App() {
         invalidate("morph", "stress", "ship");
         setOriginal({ nodes: data.nodes, connections: data.connections });
         setGraphRevision((revision) => revision + 1);
+        setSelection(null);
         setWarnings(data.warnings);
         setVariant(null);
         setVersion("original");
@@ -158,6 +149,7 @@ export function App() {
       invalidate("stress", "ship");
       setVariant(data);
       setGraphRevision((revision) => revision + 1);
+      setSelection(null);
       setVariantDescription(
         `${morphType === "cloud" ? "Cloud morph" : "Agent-ready"} · ${cloud.toUpperCase()}`,
       );
@@ -186,7 +178,36 @@ export function App() {
     void post<ShipResult>("ship", "/api/ship", { graph }, "Export complete.", setShip);
   }
 
-  const annotations: Record<string, NodeAnnotation> = {};
+  function openDesign(design: Design) {
+    invalidate("capture", "morph", "stress", "ship");
+    setTerraform(design.terraform);
+    setOriginal(design.original);
+    setWarnings(design.warnings);
+    setVariant(design.variant);
+    setVariantDescription(design.variantDescription);
+    setVersion(design.version);
+    setCloud(design.cloud);
+    setMorphType(design.morphType);
+    setStress(null);
+    setFailureType(design.failureType);
+    setFailureValue(design.failureValue);
+    setSelection(null);
+    setGraphRevision((revision) => revision + 1);
+  }
+
+  function selectVersion(next: "original" | "variant") {
+    if (version === next) return;
+    invalidate("stress", "ship");
+    setVersion(next);
+    setStress(null);
+    setFailureValue("");
+    if (
+      !(next === "original" ? original : variant?.graph)?.nodes.some((node) => node.zones?.length)
+    )
+      setFailureType("node");
+  }
+
+  const annotations: Record<string, NodeAnnotation> = Object.create(null);
   if (variant && graph) {
     for (const entry of variant.report?.entries ?? []) {
       annotations[entry.node_id] = {
@@ -230,6 +251,22 @@ export function App() {
         <section className="studio" aria-labelledby="studio-title">
           <h2 id="studio-title">Studio</h2>
           <div className="studio-steps">
+            <DesignFiles
+              design={{
+                formatVersion: 1,
+                terraform,
+                original,
+                warnings,
+                variant,
+                variantDescription,
+                version,
+                cloud,
+                morphType,
+                failureType,
+                failureValue,
+              }}
+              onOpen={openDesign}
+            />
             <CaptureStep
               terraform={terraform}
               onChange={(value) => {
@@ -299,11 +336,8 @@ export function App() {
                   name="version"
                   checked={version === "original"}
                   onChange={() => {
-                    if (version !== "original") invalidate("stress", "ship");
-                    setVersion("original");
-                    setStress(null);
-                    setFailureValue("");
-                    if (!original?.nodes.some((node) => node.zones?.length)) setFailureType("node");
+                    setSelection(null);
+                    selectVersion("original");
                   }}
                 />{" "}
                 Original
@@ -314,12 +348,8 @@ export function App() {
                   name="version"
                   checked={version === "variant"}
                   onChange={() => {
-                    if (version !== "variant") invalidate("stress", "ship");
-                    setVersion("variant");
-                    setStress(null);
-                    setFailureValue("");
-                    if (!variant.graph.nodes.some((node) => node.zones?.length))
-                      setFailureType("node");
+                    setSelection(null);
+                    selectVersion("variant");
                   }}
                 />{" "}
                 New version
@@ -333,10 +363,22 @@ export function App() {
             </p>
           )}
           <GraphView
-            key={`${graphRevision}-${version}`}
+            key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
             graph={graph ?? exampleGraph}
             annotations={graph ? annotations : undefined}
+            initialSelectedId={selection?.id}
           />
+          {original && variant && (
+            <CompareDesigns
+              key={graphRevision}
+              original={original}
+              variant={variant.graph}
+              onSelect={(id, next) => {
+                selectVersion(next);
+                setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
+              }}
+            />
+          )}
         </section>
       </div>
     </main>
