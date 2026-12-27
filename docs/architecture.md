@@ -2,7 +2,7 @@
 
 Simple on purpose. Adding a service, database or framework needs an issue that explains why the current design cannot do the job.
 
-This is the target design. Only the server and web shells exist today.
+This is the target design. The operations, the catalog, REST and the web app exist. The database, AI models, Terraform validation and policy checks do not exist yet, so nothing is saved.
 
 ```mermaid
 flowchart LR
