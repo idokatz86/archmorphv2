@@ -2,7 +2,7 @@
 
 Simple on purpose. Adding a service, database or framework needs an issue that explains why the current design cannot do the job.
 
-This is the target design. The operations, the catalog, REST and the web app exist. The database, AI models, Terraform validation and policy checks do not exist yet, so nothing is saved.
+This is the target design. The operations, the catalog, REST, the web app and optional model-backed capture exist. The database, Terraform validation and policy checks do not exist yet, so nothing is saved.
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,7 @@ flowchart LR
 
 ## Models
 
-Code asks for a **role**, never a model name. One configuration file will map roles to models. The `model-selection` skill has the starting mapping and how to change it.
+Code asks for a **role**, never a model name. `server/src/archmorph/models.py` maps roles to deployments and settings.
 
 ## Trust boundaries
 
