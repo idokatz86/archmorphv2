@@ -126,7 +126,7 @@
         "gcp": {"name": "Memorystore for Redis", "terraform_type": "google_redis_instance", "documentation": "https://cloud.google.com/memorystore/docs/redis/redis-overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Engine versions, clustering policies, authentication and supported commands must be checked."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["ElastiCache supports Valkey and Redis OSS, while Azure Managed Redis uses Redis Enterprise; Valkey workloads require an engine change and compatibility validation."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Engine versions, cluster topology and network access differ."]},
         {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Supported Redis features, clustering and authentication options differ."]}
       ]

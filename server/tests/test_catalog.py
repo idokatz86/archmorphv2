@@ -39,6 +39,20 @@ def test_catalog_contents_and_lookup() -> None:
     assert lookup_terraform_type(" AWS_LAMBDA_FUNCTION ") is None
 
 
+def test_aws_to_azure_cache_engine_migration() -> None:
+    capability = next(item for item in catalog.capabilities if item.name == "in_memory_cache")
+    comparison = next(
+        pair for pair in capability.comparisons if set(pair.clouds) == {"aws", "azure"}
+    )
+    difference = " ".join(comparison.differences)
+
+    assert "Valkey" in difference
+    assert "Redis OSS" in difference
+    assert "Redis Enterprise" in difference
+    assert "engine change" in difference
+    assert "compatibility" in difference
+
+
 def test_api_serves_catalog_before_static_files(tmp_path: Path) -> None:
     (tmp_path / "index.html").write_text("web")
     response = TestClient(create_app(tmp_path)).get("/api/catalog")
