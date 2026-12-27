@@ -40,7 +40,7 @@ Avoid running tasks in parallel that edit the same files.
 ## Limits to design around
 
 - The agent pushes only to its own branch. It cannot mark its pull request ready, approve it or merge it.
-- By default, workflows on its pull requests wait for approval. An administrator can turn that off in the repository settings. Do so only when pull request jobs have no secrets and read-only tokens.
+- By default, workflows on its pull requests wait for approval. Keep that on. A read-only token in today's workflow is not enough, because a pull request can edit the workflow to ask for write access. For unattended work, let trusted code on the default branch start the run after it has checked that no workflow file changed.
 - **Agent Merge** fixes failing CI and conflicts. It does not merge. Auto-merge is separate.
 - **Automations** need a private or internal repository. In a public one, use GitHub Agentic Workflows or ordinary Actions.
 - Outbound network access is restricted by a firewall.

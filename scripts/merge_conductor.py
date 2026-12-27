@@ -291,6 +291,29 @@ class Conductor:
             f"merging has stopped. Remove the `{HUMAN_LABEL}` label to resume. @{self.owner}",
         )
 
+    def release_waiting_ci(self, pr: PullRequest) -> None:
+        """Start CI that GitHub holds back on Copilot's changes, if the workflows are unchanged.
+
+        A changed workflow could give itself write access, so those runs wait for a person.
+        """
+        if (
+            pr.author != f"{AGENT}[bot]"
+            or not pr.has_owner_task
+            or not pr.files
+            or any(is_protected(f, self.protected) for f in pr.files)
+        ):
+            return
+        runs = self.get(
+            f"actions/workflows/ci.yml/runs?head_sha={pr.head}&status=action_required&per_page=20"
+        )["workflow_runs"]
+        # The file list describes this commit only if the head has not moved since.
+        if not runs or self.get(f"pulls/{pr.number}")["head"]["sha"] != pr.head:
+            return
+        for run in runs:
+            if run["event"] == "pull_request" and run["run_attempt"] == 1:
+                print(f"#{pr.number}: starting CI")
+                self.write(f"repos/{self.repo}/actions/runs/{run['id']}/rerun", "-X", "POST")
+
     def merge(self, pr: PullRequest) -> None:
         if pr.draft:
             self.mutate("markPullRequestReadyForReview", pr.node_id)
@@ -312,7 +335,10 @@ class Conductor:
         elif status == "success":
             self.close_broken_issues()
 
-        for pr in self.pull_requests():
+        pulls = self.pull_requests()
+        for pr in pulls:
+            self.release_waiting_ci(pr)
+        for pr in pulls:
             reasons = blockers(pr, self.protected, self.app, status == "success")
             print(f"#{pr.number}: {'ready' if not reasons else '; '.join(reasons)}")
             if (

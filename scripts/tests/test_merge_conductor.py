@@ -124,11 +124,17 @@ def test_changed_files_include_old_names_and_refuse_a_partial_list() -> None:
 class FakeGitHub:
     def __init__(self, main: str, broken_issues: list[Any] | None = None) -> None:
         self.main, self.broken_issues, self.writes = main, broken_issues or [], []
+        self.waiting: list[Any] = []
+        self.head = GOOD.head
 
     def __call__(self, path: str, *args: str) -> Any:
         if "runs?branch=main" in path:
             run = {"conclusion": self.main, "head_sha": "badc0de123"}
             return {"workflow_runs": [run]}
+        if "status=action_required" in path:
+            return {"workflow_runs": self.waiting}
+        if path.endswith("/pulls/7"):
+            return {"head": {"sha": self.head}}
         if path.endswith("/pulls"):
             return [{"number": 5}]
         if path.endswith("/pulls/5"):
@@ -172,6 +178,26 @@ def test_repeated_failures_ask_for_a_person() -> None:
     writes = conduct(FakeGitHub("success"), stuck)
     assert "issues/7/labels" in writes
     assert "/merge" not in writes
+
+
+@pytest.mark.parametrize(
+    ("change", "head", "attempt", "started"),
+    [
+        ({}, "abc", 1, True),
+        ({"files": [".github/workflows/ci.yml"]}, "abc", 1, False),
+        ({"has_owner_task": False}, "abc", 1, False),
+        ({}, "moved", 1, False),
+        ({}, "abc", 2, False),
+    ],
+)
+def test_held_ci_starts_only_when_the_workflows_are_unchanged(
+    change: dict[str, Any], head: str, attempt: int, started: bool
+) -> None:
+    github = FakeGitHub("success")
+    github.head = head
+    github.waiting = [{"id": 99, "event": "pull_request", "run_attempt": attempt}]
+    writes = conduct(github, replace(GOOD, checks=[], **change))
+    assert ("actions/runs/99/rerun" in writes) is started
 
 
 def test_details_are_loaded_only_for_the_agent_and_the_conductor() -> None:
