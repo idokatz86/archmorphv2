@@ -229,3 +229,42 @@ def test_control_component_cannot_be_a_tool_target() -> None:
         },
     )
     assert response.status_code == 422
+
+
+def test_changed_access_reconciles_generated_routes() -> None:
+    graph = Graph.model_validate(graph_data())
+    read = [Access(node_id="read-data", access="read")]
+    write = [Access(node_id="read-data", access="write")]
+    first = morph(graph, "aws", read).graph
+    gateway = next(node.id for node in first.nodes if node.kind == "archmorph_tool_gateway")
+    approval = next(node.id for node in first.nodes if node.kind == "archmorph_approval_step")
+    runtime = next(node.id for node in first.nodes if node.kind == "archmorph_agent_runtime")
+
+    written = morph(first, "aws", write).graph
+    assert not reachable(written, runtime, "read-data", blocked=approval)
+    assert morph(written, "aws", write).graph == written
+
+    read_again = morph(written, "aws", read).graph
+    assert reachable(read_again, runtime, "read-data", blocked=approval)
+    assert not any(
+        edge.source == approval and edge.target == "read-data" for edge in read_again.connections
+    )
+    assert not any(
+        edge.source == gateway and edge.target == approval for edge in read_again.connections
+    )
+
+    removed = morph(read_again, "aws", []).graph
+    assert not reachable(removed, runtime, "read-data")
+    assert morph(removed, "aws", []).graph == removed
+
+
+def test_observed_access_is_not_silently_removed() -> None:
+    graph = morph(
+        Graph.model_validate(graph_data()), "aws", [Access(node_id="read-data", access="read")]
+    ).graph
+    edge = next(edge for edge in graph.connections if edge.target == "read-data")
+    edge.evidence.status = "observed"
+    original = graph.model_copy(deep=True)
+    with pytest.raises(ValueError, match="bypass"):
+        morph(graph, "aws", [Access(node_id="read-data", access="write")])
+    assert graph == original

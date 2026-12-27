@@ -201,6 +201,29 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
                 connect(runtime, parts[part.kind].id, part.reason)
     gateway = parts["archmorph_tool_gateway"].id
     approval = parts["archmorph_approval_step"].id
+    requested = {item.node_id: item.access for item in access}
+
+    def stale_access(edge: Connection) -> bool:
+        if edge.evidence.status != "inferred":
+            return False
+        if (
+            edge.source == gateway
+            and edge.evidence.source == "Allow read access to the selected node."
+        ):
+            return requested.get(edge.target) != "read"
+        if (
+            edge.source == approval
+            and edge.evidence.source == "Allow write access to the selected node."
+        ):
+            return requested.get(edge.target) != "write"
+        return (
+            edge.source == gateway
+            and edge.target == approval
+            and edge.evidence.source == "Route write actions through human approval."
+            and "write" not in requested.values()
+        )
+
+    result.connections = [edge for edge in result.connections if not stale_access(edge)]
     if any(item.access == "write" for item in access):
         connect(gateway, approval, "Route write actions through human approval.")
     for item in sorted(access, key=lambda item: item.node_id):
