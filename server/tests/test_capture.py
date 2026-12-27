@@ -1,0 +1,201 @@
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from archmorph.app import create_app
+from archmorph.capture import CaptureError, capture_terraform
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> TestClient:
+    return TestClient(create_app(tmp_path / "missing"))
+
+
+def test_three_clouds_and_cycles(client: TestClient) -> None:
+    files = {
+        "aws/main.tf": """provider "aws" {
+  region = "us-east-1"
+}
+resource "aws_lambda_function" "api" {
+  role = aws_iam_role.api.arn
+  again = "${aws_iam_role.api.name}"
+  depends_on = [aws_iam_role.api]
+}
+resource "aws_iam_role" "api" {
+  foo = aws_lambda_function.api.id
+}
+""",
+        "azure.tf": """resource "azurerm_resource_group" "rg" {
+  location = "westeurope"
+}
+resource "azapi_resource" "example" {
+  parent_id = azurerm_resource_group.rg.id
+}
+""",
+        "google.tf": """provider "google" {
+  region = "europe-west1"
+}
+resource "google_storage_bucket" "bucket" {}
+resource "unknown_service" "other" {}
+""",
+    }
+    response = client.post("/api/capture/terraform", json={"files": files})
+    assert response.status_code == 200
+    result = response.json()
+    nodes = {node["id"]: node for node in result["nodes"]}
+    assert nodes["aws_lambda_function.api"] == {
+        "id": "aws_lambda_function.api",
+        "name": "api",
+        "kind": "aws_lambda_function",
+        "provider": "aws",
+        "region": "us-east-1",
+        "evidence": {"source": "aws/main.tf:4", "status": "observed"},
+    }
+    assert nodes["azurerm_resource_group.rg"]["region"] == "westeurope"
+    assert nodes["azapi_resource.example"]["provider"] == "azure"
+    assert nodes["google_storage_bucket.bucket"]["region"] == "europe-west1"
+    assert nodes["google_storage_bucket.bucket"]["provider"] == "gcp"
+    assert nodes["unknown_service.other"]["provider"] == "other"
+    edges = {(edge["source"], edge["target"]): edge for edge in result["connections"]}
+    assert len(edges) == 3
+    assert edges[("aws_lambda_function.api", "aws_iam_role.api")]["evidence"] == {
+        "source": "aws/main.tf:5",
+        "status": "observed",
+    }
+    assert ("aws_iam_role.api", "aws_lambda_function.api") in edges
+    assert result["warnings"] == []
+    assert capture_terraform(files).model_dump() == {
+        "nodes": result["nodes"],
+        "connections": result["connections"],
+    }
+    reversed_files = dict(reversed(list(files.items())))
+    assert client.post("/api/capture/terraform", json={"files": reversed_files}).json() == result
+
+
+def test_warnings_and_excluded_references(client: TestClient) -> None:
+    text = """module "x" {
+  source = "./module"
+}
+data "aws_a" "x" {}
+resource "aws_a" "x" {
+  count = 2
+  for_each = var.items
+  a = var.aws_a.x
+  b = local.aws_a.x
+  c = data.aws_a.x.id
+  d = module.x.aws_a.x
+}
+"""
+    result = client.post("/api/capture/terraform", json={"files": {"main.tf": text}}).json()
+    assert len(result["nodes"]) == 1
+    assert result["connections"] == []
+    assert result["warnings"] == [
+        "main.tf:1: module block was not expanded",
+        "main.tf:4: data block was not expanded",
+        "main.tf:6: count was not expanded",
+        "main.tf:7: for_each was not expanded",
+    ]
+
+
+def test_regions_and_provider_aliases(client: TestClient) -> None:
+    text = """provider "aws" {
+  region = "default"
+}
+provider "aws" {
+  alias = "west"
+  region = "west"
+}
+resource "aws_a" "aliased" {
+  provider = aws.west
+}
+resource "aws_a" "dynamic" {
+  region = var.region
+}
+resource "aws_a" "explicit" {
+  region = "specific"
+}
+"""
+    result = client.post("/api/capture/terraform", json={"files": {"main.tf": text}}).json()
+    nodes = {node["name"]: node for node in result["nodes"]}
+    assert nodes["aliased"]["region"] == "west"
+    assert nodes["dynamic"]["region"] is None
+    assert nodes["explicit"]["region"] == "specific"
+    assert result["connections"] == []
+
+
+def test_templates_indexes_and_reference_lines(client: TestClient) -> None:
+    text = """resource "aws_a" "source" {
+  script = <<-SCRIPT
+    hello ${aws_b.target[0].id}
+    $${aws_c.escaped.id}
+  SCRIPT
+  description = "%{ if aws_d.conditional.id }yes%{ endif }"
+  late = aws_b.target.id
+}
+resource "aws_b" "target" {}
+resource "aws_c" "escaped" {}
+resource "aws_d" "conditional" {}
+"""
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 200
+    edges = {edge["target"]: edge for edge in response.json()["connections"]}
+    assert set(edges) == {"aws_b.target", "aws_d.conditional"}
+    assert edges["aws_b.target"]["evidence"]["source"] == "main.tf:3"
+    assert edges["aws_d.conditional"]["evidence"]["source"] == "main.tf:6"
+
+
+def test_invalid_heredoc_expression_is_rejected(client: TestClient) -> None:
+    text = 'resource "aws_a" "x" {\n  value = <<EOF\n${aws_b.}\nEOF\n}\n'
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 422
+    assert "main.tf:3" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "../main.tf",
+        "/main.tf",
+        "a/../main.tf",
+        "a//main.tf",
+        "a\\main.tf",
+        "x.tf.json",
+        "x\n.tf",
+        "C:/main.tf",
+    ],
+)
+def test_bad_filenames(client: TestClient, filename: str) -> None:
+    assert client.post("/api/capture/terraform", json={"files": {filename: ""}}).status_code == 422
+
+
+def test_file_limits(client: TestClient) -> None:
+    for count, status in [(50, 200), (51, 422)]:
+        files = {f"{i}.tf": "" for i in range(count)}
+        assert client.post("/api/capture/terraform", json={"files": files}).status_code == status
+    for text, status in [(" " * 1_000_000, 200), (" " * 1_000_001, 422), ("é" * 500_001, 422)]:
+        response = client.post("/api/capture/terraform", json={"files": {"a.tf": text}})
+        assert response.status_code == status
+
+
+def test_invalid_input_never_returns_a_partial_graph(client: TestClient) -> None:
+    response = client.post(
+        "/api/capture/terraform",
+        json={
+            "files": {"a.tf": 'resource "aws_a" "x" {}', "bad.tf": 'resource "aws_b" "x" {\n = }\n'}
+        },
+    )
+    assert response.status_code == 422
+    assert "bad.tf:2" in response.json()["detail"]
+    assert "nodes" not in response.json()
+    with pytest.raises(CaptureError, match=r"bad\.tf:2"):
+        capture_terraform({"bad.tf": 'resource "aws_b" "x" {\n = }\n'})
+
+
+def test_rejects_bad_request_types_and_duplicates(client: TestClient) -> None:
+    assert client.post("/api/capture/terraform", json={"files": {"main.tf": 1}}).status_code == 422
+    assert client.post("/api/capture/terraform", json={"files": {}, "other": 1}).status_code == 422
+    text = 'resource "aws_a" "x" {}\nresource "aws_a" "x" {}'
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 422
+    assert "main.tf:2" in response.json()["detail"]
