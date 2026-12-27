@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from archmorph.app import create_app
 
@@ -35,6 +35,12 @@ def test_api_errors_and_request_ids(tmp_path: Path, with_web_build: bool) -> Non
 
     class Input(BaseModel):
         count: int
+        name: str
+
+        @field_validator("name")
+        @classmethod
+        def validate_name(cls, value: str) -> str:
+            raise ValueError(f"Invalid name: {value}")
 
     @app.post("/api/input")
     def validate_input(value: Input) -> dict[str, int]:
@@ -64,7 +70,10 @@ def test_api_errors_and_request_ids(tmp_path: Path, with_web_build: bool) -> Non
     responses = [
         (client.get("/api/missing"), 404),
         (client.post("/api/health"), 405),
-        (client.post("/api/input", json={"count": "invalid"}), 422),
+        (
+            client.post("/api/input", json={"count": "sensitive-count", "name": "sensitive-name"}),
+            422,
+        ),
         (client.get("/api/fail"), 500),
         (client.get("/api/forbidden"), 403),
         (client.get("/api/limited"), 429),
@@ -81,6 +90,25 @@ def test_api_errors_and_request_ids(tmp_path: Path, with_web_build: bool) -> Non
         assert body["request_id"] == response.headers["x-request-id"]
         assert "private diagnostic" not in response.text
     assert responses[1][0].headers["allow"] == "GET"
+    validation = responses[2][0]
+    assert validation.json()["errors"] == [
+        {"field": "body.count", "message": "Must be an integer."},
+        {"field": "body.name", "message": "Invalid value."},
+    ]
+    assert "sensitive-count" not in validation.text
+    assert "sensitive-name" not in validation.text
+    missing = client.post("/api/input", json={})
+    assert missing.json()["errors"] == [
+        {"field": "body.count", "message": "Field required."},
+        {"field": "body.name", "message": "Field required."},
+    ]
+    malformed = client.post(
+        "/api/input",
+        content='{"count": "sensitive-input"',
+        headers={"Content-Type": "application/json"},
+    )
+    assert malformed.json()["errors"][0]["message"] == "Invalid JSON."
+    assert "sensitive-input" not in malformed.text
     assert responses[4][0].json()["detail"] == "Access denied"
     assert responses[5][0].headers["retry-after"] == "5"
     first_id = client.get("/api/health", headers={"X-Request-ID": "untrusted"}).headers[

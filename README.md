@@ -30,6 +30,7 @@ Open <http://localhost:8000>.
 
 API responses include an `X-Request-ID` header. Errors use `application/problem+json`
 with `type`, `title`, `status`, `detail`, and a `request_id` matching that header.
+Validation errors also include an `errors` list with `field` and `message` entries.
 
 ## Licence
 
