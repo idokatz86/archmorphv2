@@ -189,14 +189,15 @@ export function App() {
     setCloud(design.cloud);
     setMorphType(design.morphType);
     setStress(null);
-    setFailureType("node");
-    setFailureValue("");
+    setFailureType(design.failureType);
+    setFailureValue(design.failureValue);
     setSelection(null);
     setGraphRevision((revision) => revision + 1);
   }
 
   function selectVersion(next: "original" | "variant") {
-    if (version !== next) invalidate("stress", "ship");
+    if (version === next) return;
+    invalidate("stress", "ship");
     setVersion(next);
     setStress(null);
     setFailureValue("");
@@ -261,6 +262,8 @@ export function App() {
                 version,
                 cloud,
                 morphType,
+                failureType,
+                failureValue,
               }}
               onOpen={openDesign}
             />

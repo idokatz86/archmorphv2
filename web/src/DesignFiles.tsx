@@ -27,6 +27,8 @@ export type Design = {
   version: "original" | "variant";
   cloud: Cloud;
   morphType: "cloud" | "agent-ready";
+  failureType: "node" | "zone" | "region";
+  failureValue: string;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -76,7 +78,11 @@ function isDesign(value: unknown): value is Design {
     typeof value.variantDescription === "string" &&
     (value.version === "original" || (value.version === "variant" && value.variant !== null)) &&
     (value.cloud === "aws" || value.cloud === "azure" || value.cloud === "gcp") &&
-    (value.morphType === "cloud" || value.morphType === "agent-ready")
+    (value.morphType === "cloud" || value.morphType === "agent-ready") &&
+    (value.failureType === "node" ||
+      value.failureType === "zone" ||
+      value.failureType === "region") &&
+    typeof value.failureValue === "string"
   );
 }
 
@@ -142,6 +148,8 @@ export function DesignFiles({
           version: data.version,
           cloud: data.cloud,
           morphType: data.morphType,
+          failureType: data.failureType,
+          failureValue: data.failureValue,
         });
         onOpen(data);
         setError(false);

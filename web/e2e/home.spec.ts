@@ -41,7 +41,13 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   await page.getByRole("button", { name: /shop \(aws_ecs_service.shop\)/ }).click();
   await expect(page.getByLabel("New version")).toBeChecked();
   await expect(page.getByRole("complementary")).toContainText("shop");
-  await page.screenshot({ path: testInfo.outputPath("studio-compare.png"), fullPage: true });
+  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
+  await page.getByRole("button", { name: "Test failure" }).click();
+  await expect(page.getByText(/Stress test complete/)).toBeVisible();
+  await page.getByRole("button", { name: "Export shown graph" }).click();
+  await expect(page.getByText(/Export complete/)).toBeVisible();
+  await page.getByRole("heading", { name: "Changed components" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("studio-compare.png") });
   await testInfo.attach("studio-compare", {
     path: testInfo.outputPath("studio-compare.png"),
     contentType: "image/png",
@@ -56,6 +62,8 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   expect(saved.formatVersion).toBe(1);
   expect(saved.stress).toBeUndefined();
   expect(saved.ship).toBeUndefined();
+  expect(saved.failureType).toBe("node");
+  expect(saved.failureValue).toBe("aws_ecs_service.shop");
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);
 
   await page.reload();
@@ -72,6 +80,10 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   await expect(page.getByText("Design opened.")).toBeVisible();
   await expect(page.getByLabel("Terraform")).toHaveValue(terraform);
   await expect(page.getByLabel("New version")).toBeChecked();
+  await expect(page.getByLabel("Fail a")).toHaveValue("node");
+  await expect(page.getByLabel("Component", { exact: true })).toHaveValue("aws_ecs_service.shop");
+  await expect(page.getByText(/Stress test complete/)).toHaveCount(0);
+  await expect(page.getByText(/Export complete/)).toHaveCount(0);
   await expect(page.getByText(/New version: Cloud morph · AZURE/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Changed components" })).toHaveCount(0);
   await page.getByRole("button", { name: "What changed" }).click();
@@ -113,6 +125,8 @@ test("refuses hostile files without losing work and asks before replacing it", a
         version: "original",
         cloud: "azure",
         morphType: "cloud",
+        failureType: "node",
+        failureValue: "",
       }),
     ),
   );
@@ -120,6 +134,40 @@ test("refuses hostile files without losing work and asks before replacing it", a
   await upload(Buffer.alloc(5 * 1024 * 1024 + 1));
   await expect(page.getByRole("alert")).toContainText("larger than 5 MB");
   await expect(page.getByLabel("Terraform")).toHaveValue("unsaved work");
+  const hostile = '<img src=x onerror="window.injected=true">';
+  await upload(
+    Buffer.from(
+      JSON.stringify({
+        formatVersion: 1,
+        terraform: hostile,
+        original: {
+          nodes: [
+            {
+              id: "__proto__",
+              name: hostile,
+              kind: "service",
+              provider: "aws",
+              region: null,
+              evidence: { source: "input", status: "observed" },
+            },
+          ],
+          connections: [],
+        },
+        warnings: [hostile],
+        variant: null,
+        variantDescription: "",
+        version: "original",
+        cloud: "azure",
+        morphType: "cloud",
+        failureType: "node",
+        failureValue: "",
+      }),
+    ),
+  );
+  await expect(page.getByText("Design opened.")).toBeVisible();
+  await expect(page.getByText(hostile).first()).toBeVisible();
+  expect(await page.locator("img").count()).toBe(0);
+  expect(await page.evaluate(() => "injected" in window)).toBe(false);
 });
 
 test("captures Terraform, compares a cloud morph and explains a failure", async ({
@@ -293,7 +341,8 @@ test("the Studio workflow fits 320px in dark mode", async ({ page }, testInfo) =
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  await page.screenshot({ path: testInfo.outputPath("studio-dark-320.png"), fullPage: true });
+  await page.getByRole("heading", { name: "What changed" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("studio-dark-320.png") });
   await testInfo.attach("studio-dark-320", {
     path: testInfo.outputPath("studio-dark-320.png"),
     contentType: "image/png",
