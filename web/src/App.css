@@ -125,6 +125,106 @@ h1 {
   border-radius: 12px;
 }
 
+.studio {
+  margin-bottom: 32px;
+}
+
+.studio-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.studio-step {
+  min-width: 0;
+  padding: 20px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+}
+
+.studio-step h3 {
+  margin: 0 0 16px;
+}
+
+.studio-step label {
+  display: block;
+  margin-top: 12px;
+  font-weight: 700;
+}
+
+.studio-step textarea,
+.studio-step select,
+.studio-step input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.studio-step textarea {
+  resize: vertical;
+}
+
+.studio-step button {
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  color: var(--color-text);
+  background: var(--color-badge);
+  border: 1px solid var(--color-outline);
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.studio-step button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.warnings,
+.request-message {
+  margin-top: 16px;
+  padding: 12px;
+  border: 2px solid var(--color-outline);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.warnings h4 {
+  margin: 0;
+}
+
+.version-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 0 0 16px;
+  border: 1px solid var(--color-outline);
+}
+
+.version-picker label {
+  padding: 8px 0;
+}
+
+.page-shell :focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
 h2 {
   margin: 0;
   font-size: clamp(1.5rem, 3vw, 2rem);
@@ -219,5 +319,11 @@ h2 {
 
   .action-card {
     padding: 20px;
+  }
+}
+
+@media (max-width: 800px) {
+  .studio-steps {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

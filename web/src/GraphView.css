@@ -67,7 +67,7 @@
 .graph-node {
   display: flex;
   width: 224px;
-  min-height: 126px;
+  min-height: 166px;
   flex-direction: column;
   justify-content: center;
   gap: 3px;
@@ -79,6 +79,22 @@
   font-size: 0.75rem;
   line-height: 1.4;
   box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+}
+
+.graph-node.impact-failed {
+  border: 4px double #b3261e;
+}
+
+.graph-node.impact-degraded {
+  border: 4px dashed #9a5c00;
+}
+
+.graph-node.impact-unknown {
+  border: 4px dotted var(--color-outline);
+}
+
+.result-label {
+  font-weight: 700;
 }
 
 .graph-node.evidence-inferred {
