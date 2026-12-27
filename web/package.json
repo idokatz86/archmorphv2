@@ -16,6 +16,8 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@xyflow/react": "^13.1.0",
+    "dagre": "^0.8.5",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -24,6 +26,7 @@
     "@playwright/test": "1.66.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
+    "@types/dagre": "^0.7.54",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

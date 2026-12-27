@@ -1,8 +1,17 @@
 import { render, screen, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { App } from "./App";
 
-test("explains the planned architecture actions without presenting controls", () => {
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
+test("introduces graph exploration and keeps the remaining actions marked as planned", () => {
   render(<App />);
 
   expect(
@@ -14,6 +23,7 @@ test("explains the planned architecture actions without presenting controls", ()
   expect(
     screen.getByRole("heading", { level: 2, name: "Four actions. One live model." }),
   ).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Explore an example" })).toBeTruthy();
 
   for (const action of ["Capture", "Morph", "Stress", "Ship"]) {
     expect(screen.getByRole("heading", { level: 3, name: action })).toBeTruthy();
@@ -21,8 +31,8 @@ test("explains the planned architecture actions without presenting controls", ()
   expect(screen.getByText(/observed, inferred or stated by the user/)).toBeTruthy();
   expect(screen.getAllByText("Planned")).toHaveLength(4);
   expect(screen.getByText("These capabilities are planned.")).toBeTruthy();
+  expect(screen.getByText("Synthetic three-tier architecture")).toBeTruthy();
   expect(document.querySelectorAll("main")).toHaveLength(1);
-  expect(document.querySelectorAll("a, button, [role='button']")).toHaveLength(0);
 });
 
 test("preserves the action list semantics when markers are hidden", () => {

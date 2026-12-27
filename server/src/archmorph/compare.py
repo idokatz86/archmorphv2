@@ -1,7 +1,7 @@
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from archmorph.graph import Connection, Evidence, Graph, Node
 
@@ -9,13 +9,15 @@ router = APIRouter(prefix="/api/compare", tags=["compare"])
 
 
 class CompareRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     before: Graph
     after: Graph
 
 
 class FieldChange(BaseModel):
-    before: str | None
-    after: str | None
+    before: Any
+    after: Any
 
 
 class NodeChange(BaseModel):
@@ -69,7 +71,8 @@ def compare_graphs(before: Graph, after: Graph) -> CompareResult:
         new = after_nodes[node_id]
         fields = {
             field: FieldChange(before=getattr(old, field), after=getattr(new, field))
-            for field in ("name", "kind", "provider", "region")
+            for field in Node.model_fields
+            if field not in {"id", "evidence"}
             if getattr(old, field) != getattr(new, field)
         }
         if fields:
@@ -92,7 +95,8 @@ def compare_graphs(before: Graph, after: Graph) -> CompareResult:
             field: FieldChange(
                 before=getattr(old_connection, field), after=getattr(new_connection, field)
             )
-            for field in ("source", "target")
+            for field in Connection.model_fields
+            if field not in {"id", "evidence"}
             if getattr(old_connection, field) != getattr(new_connection, field)
         }
         if fields:

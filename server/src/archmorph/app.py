@@ -8,6 +8,7 @@ from starlette.types import Scope
 from archmorph.capture import router as capture_router
 from archmorph.compare import router as compare_router
 from archmorph.errors import configure_error_handling, is_api
+from archmorph.stress import router as stress_router
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
@@ -24,6 +25,7 @@ def create_app(web_dist: Path = WEB_DIST) -> FastAPI:
     configure_error_handling(app)
     app.include_router(capture_router)
     app.include_router(compare_router)
+    app.include_router(stress_router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
