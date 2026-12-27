@@ -23,6 +23,17 @@ CapabilityName = Literal[
     "load_balancer",
     "cdn",
     "secret_store",
+    "virtual_network",
+    "subnet",
+    "network_firewall",
+    "nat_gateway",
+    "dns_zone",
+    "container_registry",
+    "workload_identity",
+    "encryption_key",
+    "log_store",
+    "api_gateway",
+    "data_warehouse",
 ]
 
 
@@ -34,6 +45,14 @@ class Service(CatalogModel):
     name: str = Field(min_length=1)
     terraform_type: str = Field(min_length=1)
     documentation: AnyHttpUrl
+    other_types: list[str] = Field(default_factory=list)
+
+    @field_validator("other_types")
+    @classmethod
+    def other_types_must_not_be_blank(cls, value: list[str]) -> list[str]:
+        if any(not terraform_type.strip() for terraform_type in value):
+            raise ValueError("other Terraform types must not be blank")
+        return value
 
     @field_validator("documentation")
     @classmethod
@@ -69,6 +88,9 @@ class Capability(CatalogModel):
         for cloud, service in self.services.items():
             if not service.terraform_type.startswith(prefixes[cloud]):
                 raise ValueError(f"Terraform type does not match cloud: {cloud}")
+            for terraform_type in service.other_types:
+                if not terraform_type.startswith(prefixes[cloud]):
+                    raise ValueError(f"Other Terraform type does not match cloud: {cloud}")
         pairs = [frozenset(comparison.clouds) for comparison in self.comparisons]
         if len(pairs) != 3 or set(pairs) != {
             frozenset(("aws", "azure")),
@@ -86,13 +108,13 @@ class Catalog(CatalogModel):
     @model_validator(mode="after")
     def validate_catalog(self) -> Self:
         names = [capability.name for capability in self.capabilities]
-        if len(names) != 16 or len(set(names)) != 16:
-            raise ValueError("catalog must contain each of the 16 capabilities once")
-        types = [
-            service.terraform_type
-            for capability in self.capabilities
-            for service in capability.services.values()
-        ]
+        if len(names) != 27 or len(set(names)) != 27:
+            raise ValueError("catalog must contain each of the 27 capabilities once")
+        types = []
+        for capability in self.capabilities:
+            for service in capability.services.values():
+                types.append(service.terraform_type)
+                types.extend(service.other_types)
         if len(types) != len(set(types)):
             raise ValueError("Terraform types must be unique")
         return self
@@ -101,13 +123,17 @@ class Catalog(CatalogModel):
 catalog = Catalog.model_validate_json(Path(__file__).with_name("catalog.json").read_text())
 
 
-def lookup_terraform_type(terraform_type: str) -> Capability | None:
+def resolve_terraform_type(terraform_type: str) -> tuple[Capability, Cloud] | None:
     for capability in catalog.capabilities:
-        if any(
-            service.terraform_type == terraform_type for service in capability.services.values()
-        ):
-            return capability
+        for cloud, service in capability.services.items():
+            if terraform_type == service.terraform_type or terraform_type in service.other_types:
+                return capability, cloud
     return None
+
+
+def lookup_terraform_type(terraform_type: str) -> Capability | None:
+    match = resolve_terraform_type(terraform_type)
+    return match[0] if match else None
 
 
 router = APIRouter()

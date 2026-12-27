@@ -31,6 +31,7 @@ resource "aws_lambda_function" "application" {
   role = aws_iam_role.application.arn
 }
 resource "aws_iam_role" "application" {}
+resource "aws_cloudwatch_metric_alarm" "alarm" {}
 `);
   await page.getByRole("button", { name: "Capture Terraform" }).click();
   await expect(page.getByText(/Capture complete. Request ID:/)).toBeVisible();
@@ -41,8 +42,14 @@ resource "aws_iam_role" "application" {}
   await page.getByLabel("Cloud", { exact: true }).selectOption("gcp");
   await expect(page.getByText(/New version: Cloud morph · AZURE/)).toBeVisible();
   await expect(page.locator('.react-flow__node[data-id="aws_iam_role.application"]')).toContainText(
-    "Unsupported",
+    "Works With Changes",
   );
+  await expect(page.locator('.react-flow__node[data-id="aws_iam_role.application"]')).toContainText(
+    /azurerm_user_assigned_identity|Azurerm User Assigned Identity/,
+  );
+  await expect(
+    page.locator('.react-flow__node[data-id="aws_cloudwatch_metric_alarm.alarm"]'),
+  ).toContainText("Unsupported");
   await page.getByLabel("Original", { exact: true }).check();
   await expect(
     page.locator('.react-flow__node[data-id="aws_lambda_function.application"]'),

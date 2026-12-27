@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
-from archmorph.catalog import Cloud, catalog
+from archmorph.catalog import Capability, Cloud, catalog
 from archmorph.graph import Connection, Evidence, Graph, Node
 from archmorph.morph import morph_cloud
 
@@ -58,6 +58,40 @@ def test_every_catalog_mapping(source: Cloud, target: Cloud) -> None:
         assert entry.differences == comparison.differences
         assert entry.location_required
     assert sum(result.report.totals.values()) == len(graph.nodes)
+
+
+@pytest.mark.parametrize(
+    ("capability", "source", "kind"),
+    [
+        (capability, cloud, kind)
+        for capability in catalog.capabilities
+        for cloud, service in capability.services.items()
+        for kind in service.other_types
+    ],
+)
+def test_every_other_type_moves_and_stays_on_its_cloud(
+    capability: Capability, source: Cloud, kind: str
+) -> None:
+    for provider in (source, "other"):
+        graph = Graph(nodes=[node("alternate", kind, provider)])
+        before = graph.model_copy(deep=True)
+        same = morph_cloud(graph, source)
+        assert same.graph == before
+        assert same.report.entries[0].verdict == "unchanged"
+        assert not same.report.entries[0].location_required
+        for target in get_args(Cloud):
+            if target == source:
+                continue
+            result = morph_cloud(graph, target)
+            comparison = next(
+                item for item in capability.comparisons if set(item.clouds) == {source, target}
+            )
+            assert result.graph.nodes[0].kind == capability.services[target].terraform_type
+            assert result.graph.nodes[0].provider == target
+            assert result.report.entries[0].verdict == comparison.verdict
+            assert result.report.entries[0].differences == comparison.differences
+            assert result.report.entries[0].location_required
+        assert graph == before
 
 
 def test_mixed_graph_preserves_unsupported_and_unchanged_nodes_and_connections() -> None:

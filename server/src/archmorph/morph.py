@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from archmorph.catalog import Cloud, lookup_terraform_type
+from archmorph.catalog import Cloud, resolve_terraform_type
 from archmorph.graph import Evidence, Graph
 
 router = APIRouter(prefix="/api/morph", tags=["morph"])
@@ -49,23 +49,19 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
 
     for node in result.nodes:
         original_kind = node.kind
-        capability = lookup_terraform_type(original_kind)
+        match = resolve_terraform_type(original_kind)
         verdict: Verdict
         differences: list[str] = []
         location_required = False
 
         if node.provider == target_cloud:
             verdict = "unchanged"
-        elif capability is None:
+        elif match is None:
             verdict = "unsupported"
-        elif capability.services[target_cloud].terraform_type == original_kind:
+        elif match[1] == target_cloud:
             verdict = "unchanged"
         else:
-            source_cloud = next(
-                cloud
-                for cloud, service in capability.services.items()
-                if service.terraform_type == original_kind
-            )
+            capability, source_cloud = match
             comparison = next(
                 item
                 for item in capability.comparisons
