@@ -135,3 +135,20 @@ def test_empty_graph_has_zero_totals() -> None:
         "works_with_changes": 0,
         "unsupported": 0,
     }
+
+
+def test_mapping_uses_kind_when_provider_disagrees_and_does_not_mutate_catalog() -> None:
+    graph = Graph(nodes=[node("vm", "aws_instance", "gcp")])
+    capability = next(item for item in catalog.capabilities if item.name == "virtual_machine")
+    before = capability.model_copy(deep=True)
+
+    result = morph_cloud(graph, "azure")
+
+    assert result.graph.nodes[0].kind == capability.services["azure"].terraform_type
+    assert result.graph.nodes[0].provider == "azure"
+    comparison = next(
+        item for item in capability.comparisons if set(item.clouds) == {"aws", "azure"}
+    )
+    assert result.report.entries[0].differences == comparison.differences
+    result.report.entries[0].differences.append("changed")
+    assert capability == before
