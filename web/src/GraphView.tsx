@@ -1,0 +1,436 @@
+import {
+  Background,
+  Controls,
+  type Edge,
+  Handle,
+  type Node,
+  type NodeProps,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+} from "@xyflow/react";
+import dagre from "dagre";
+import { useMemo, useState } from "react";
+import "./GraphView.css";
+import "@xyflow/react/dist/style.css";
+
+type EvidenceStatus = "observed" | "inferred" | "stated";
+type Provider = "aws" | "azure" | "gcp" | "other";
+
+type Evidence = {
+  source: string;
+  status: EvidenceStatus;
+};
+
+type GraphNode = {
+  id: string;
+  name: string;
+  kind: string;
+  provider: Provider;
+  region: string | null;
+  evidence: Evidence;
+};
+
+type GraphConnection = {
+  id: string;
+  source: string;
+  target: string;
+  evidence: Evidence;
+};
+
+type GraphData = {
+  nodes: GraphNode[];
+  connections: GraphConnection[];
+};
+
+type GraphNodeData = {
+  label: string;
+  kind: string;
+  provider: string;
+  region: string;
+  status: EvidenceStatus;
+};
+
+type FlowNode = Node<GraphNodeData, "service">;
+
+const providers: Provider[] = ["aws", "azure", "gcp", "other"];
+const statuses: EvidenceStatus[] = ["observed", "inferred", "stated"];
+const nodeWidth = 224;
+const nodeHeight = 126;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isEvidence(value: unknown): value is Evidence {
+  return (
+    isRecord(value) &&
+    typeof value.source === "string" &&
+    value.source.trim().length > 0 &&
+    statuses.includes(value.status as EvidenceStatus)
+  );
+}
+
+function isGraph(value: unknown): value is GraphData {
+  if (!isRecord(value) || !Array.isArray(value.nodes) || !Array.isArray(value.connections)) {
+    return false;
+  }
+
+  const ids = new Set<string>();
+  const nodeIds = new Set<string>();
+  for (const item of value.nodes) {
+    if (
+      !isRecord(item) ||
+      typeof item.id !== "string" ||
+      !item.id ||
+      typeof item.name !== "string" ||
+      !item.name.trim() ||
+      typeof item.kind !== "string" ||
+      !item.kind.trim() ||
+      !providers.includes(item.provider as Provider) ||
+      !(item.region === null || item.region === undefined || typeof item.region === "string") ||
+      !isEvidence(item.evidence) ||
+      ids.has(item.id)
+    ) {
+      return false;
+    }
+    ids.add(item.id);
+    nodeIds.add(item.id);
+  }
+
+  for (const item of value.connections) {
+    if (
+      !isRecord(item) ||
+      typeof item.id !== "string" ||
+      !item.id ||
+      typeof item.source !== "string" ||
+      typeof item.target !== "string" ||
+      !nodeIds.has(item.source) ||
+      !nodeIds.has(item.target) ||
+      !isEvidence(item.evidence) ||
+      ids.has(item.id)
+    ) {
+      return false;
+    }
+    ids.add(item.id);
+  }
+
+  return true;
+}
+
+function readable(value: string) {
+  return value
+    .replaceAll("_", " ")
+    .replaceAll("-", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function ServiceNode({ data }: NodeProps<FlowNode>) {
+  return (
+    <div className={`graph-node evidence-${data.status}`}>
+      <Handle type="target" position={Position.Left} aria-label="Incoming dependency" />
+      <strong className="graph-node-name">{data.label}</strong>
+      <span>{data.kind}</span>
+      <span>
+        {data.provider} · {data.region}
+      </span>
+      <span className="evidence-label">{readable(data.status)}</span>
+      <Handle type="source" position={Position.Right} aria-label="Outgoing dependency" />
+    </div>
+  );
+}
+
+const nodeTypes = { service: ServiceNode };
+
+function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNode[] {
+  const layout = new dagre.graphlib.Graph();
+  layout.setDefaultEdgeLabel(() => ({}));
+  layout.setGraph({ rankdir: "LR", nodesep: 36, ranksep: 76 });
+
+  for (const node of nodes) {
+    layout.setNode(node.id, { width: nodeWidth, height: nodeHeight });
+  }
+  for (const connection of connections) {
+    layout.setEdge(connection.source, connection.target);
+  }
+  dagre.layout(layout);
+
+  return nodes.map((node) => {
+    const position = layout.node(node.id);
+    return {
+      id: node.id,
+      type: "service",
+      position: {
+        x: position.x - nodeWidth / 2,
+        y: position.y - nodeHeight / 2,
+      },
+      width: nodeWidth,
+      height: nodeHeight,
+      data: {
+        label: node.name,
+        kind: readable(node.kind),
+        provider: readable(node.provider),
+        region: node.region ?? "Region not specified",
+        status: node.evidence.status,
+      },
+      className: `evidence-${node.evidence.status}`,
+    };
+  });
+}
+
+function GraphCanvas({
+  nodes,
+  edges,
+  onSelect,
+}: {
+  nodes: FlowNode[];
+  edges: Edge[];
+  onSelect: (id: string) => void;
+}) {
+  const { fitView } = useReactFlow();
+  return (
+    <div className="graph-canvas-wrap">
+      <button
+        className="fit-graph-button"
+        type="button"
+        onClick={() => void fitView({ padding: 0.2 })}
+      >
+        Zoom to fit
+      </button>
+      <section className="graph-canvas" aria-label="Architecture graph">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          nodesFocusable
+          edgesFocusable={false}
+          fitView
+          onNodeClick={(_event, node) => onSelect(node.id)}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background />
+          <Controls showInteractive={false} />
+        </ReactFlow>
+      </section>
+    </div>
+  );
+}
+
+export function GraphView({ graph }: { graph: unknown }) {
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const valid = isGraph(graph);
+  const graphData: GraphData = valid ? graph : { nodes: [], connections: [] };
+
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const visibleGraphNodes = useMemo(
+    () =>
+      graphData.nodes.filter(
+        (node) =>
+          !normalizedQuery ||
+          node.name.toLocaleLowerCase().includes(normalizedQuery) ||
+          node.kind.toLocaleLowerCase().includes(normalizedQuery) ||
+          readable(node.kind).toLocaleLowerCase().includes(normalizedQuery),
+      ),
+    [graphData.nodes, normalizedQuery],
+  );
+  const visibleIds = useMemo(
+    () => new Set(visibleGraphNodes.map((node) => node.id)),
+    [visibleGraphNodes],
+  );
+  const visibleConnections = useMemo(
+    () =>
+      graphData.connections.filter(
+        (connection) => visibleIds.has(connection.source) && visibleIds.has(connection.target),
+      ),
+    [graphData.connections, visibleIds],
+  );
+  const selectedNode = graphData.nodes.find(
+    (node) => node.id === selectedId && visibleIds.has(node.id),
+  );
+  const dependents = selectedNode
+    ? graphData.connections.filter((connection) => connection.target === selectedNode.id)
+    : [];
+  const dependencies = selectedNode
+    ? graphData.connections.filter((connection) => connection.source === selectedNode.id)
+    : [];
+  const nodeById = new Map(graphData.nodes.map((node) => [node.id, node]));
+
+  const flowNodes = useMemo(() => {
+    const layout = layoutNodes(visibleGraphNodes, visibleConnections);
+    return layout.map((node) => ({ ...node, selected: node.id === selectedId }));
+  }, [visibleGraphNodes, visibleConnections, selectedId]);
+  const flowEdges = visibleConnections.map((connection) => ({
+    id: connection.id,
+    source: connection.source,
+    target: connection.target,
+    type: "smoothstep" as const,
+    label: readable(connection.evidence.status),
+    labelStyle: { fontSize: 11 },
+    labelBgStyle: { fill: "var(--color-surface)", fillOpacity: 0.95 },
+    style: {
+      strokeDasharray: connection.evidence.status === "observed" ? undefined : "5 4",
+    },
+    ariaLabel: `${readable(connection.evidence.status)} connection`,
+  }));
+
+  if (!valid) {
+    return (
+      <section className="graph-view" aria-label="Architecture graph">
+        <p className="graph-message" role="alert">
+          This graph is invalid. Check that nodes, evidence, and connection endpoints match the
+          graph format.
+        </p>
+      </section>
+    );
+  }
+
+  if (graphData.nodes.length === 0) {
+    return (
+      <section className="graph-view" aria-label="Architecture graph">
+        <p className="graph-message">
+          This graph is empty. Add components and connections to explore it.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="graph-view" aria-label="Architecture graph explorer">
+      <div className="graph-toolbar">
+        <label htmlFor="graph-search">Search by name or kind</label>
+        <input
+          id="graph-search"
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="For example, database"
+        />
+        <p className="graph-count" aria-live="polite">
+          {visibleGraphNodes.length} of {graphData.nodes.length} components
+        </p>
+      </div>
+
+      {visibleGraphNodes.length > 0 ? (
+        <ReactFlowProvider>
+          <GraphCanvas nodes={flowNodes} edges={flowEdges} onSelect={setSelectedId} />
+        </ReactFlowProvider>
+      ) : (
+        <p className="graph-message">No components match “{query}”. Try another name or kind.</p>
+      )}
+
+      {selectedNode ? (
+        <aside className="node-details" aria-live="polite" aria-labelledby="selected-node-title">
+          <div className="details-heading">
+            <h3 id="selected-node-title">{selectedNode.name}</h3>
+            <button
+              type="button"
+              onClick={() => setSelectedId(null)}
+              aria-label="Close component details"
+            >
+              Close
+            </button>
+          </div>
+          <p>
+            {readable(selectedNode.kind)} · {readable(selectedNode.provider)} ·{" "}
+            {selectedNode.region ?? "Region not specified"}
+          </p>
+          <p>
+            Evidence: <strong>{readable(selectedNode.evidence.status)}</strong> —{" "}
+            {selectedNode.evidence.source}
+          </p>
+          <div className="dependency-lists">
+            <div>
+              <h4>Depends on</h4>
+              {dependencies.length ? (
+                <ul>
+                  {dependencies.map((connection) => (
+                    <li key={connection.id}>{nodeById.get(connection.target)?.name}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p>None</p>
+              )}
+            </div>
+            <div>
+              <h4>Used by</h4>
+              {dependents.length ? (
+                <ul>
+                  {dependents.map((connection) => (
+                    <li key={connection.id}>{nodeById.get(connection.source)?.name}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p>None</p>
+              )}
+            </div>
+          </div>
+        </aside>
+      ) : (
+        <p className="selection-hint">Select a component to see its evidence and dependencies.</p>
+      )}
+
+      <details className="graph-table-details">
+        <summary>View the same graph as tables</summary>
+        <div className="graph-tables">
+          <table>
+            <caption>Components</caption>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Provider</th>
+                <th scope="col">Region</th>
+                <th scope="col">Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleGraphNodes.map((node) => (
+                <tr key={node.id}>
+                  <th scope="row">
+                    <button
+                      type="button"
+                      className="table-select"
+                      aria-pressed={selectedId === node.id}
+                      onClick={() => setSelectedId(node.id)}
+                    >
+                      {node.name}
+                    </button>
+                  </th>
+                  <td>{readable(node.kind)}</td>
+                  <td>{readable(node.provider)}</td>
+                  <td>{node.region ?? "Region not specified"}</td>
+                  <td>
+                    {readable(node.evidence.status)} — {node.evidence.source}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <table>
+            <caption>Connections</caption>
+            <thead>
+              <tr>
+                <th scope="col">From</th>
+                <th scope="col">To</th>
+                <th scope="col">Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleConnections.map((connection) => (
+                <tr key={connection.id}>
+                  <td>{nodeById.get(connection.source)?.name}</td>
+                  <td>{nodeById.get(connection.target)?.name}</td>
+                  <td>
+                    {readable(connection.evidence.status)} — {connection.evidence.source}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  );
+}
