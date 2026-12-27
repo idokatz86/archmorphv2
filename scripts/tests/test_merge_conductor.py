@@ -140,7 +140,7 @@ class FakeGitHub:
             return {"workflow_runs": [run]}
         if "status=action_required" in path:
             return {"workflow_runs": self.waiting}
-        if path.endswith("/pulls/7"):
+        if path.endswith(("/pulls/7", "/pulls/8")):
             return {"head": {"sha": self.head}}
         if path.endswith("/pulls"):
             return [{"number": 5}]
