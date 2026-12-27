@@ -31,6 +31,8 @@ def test_catalog_contents_and_lookup() -> None:
             assert all(difference.strip() for difference in comparison.differences)
         for cloud, service in capability.services.items():
             assert str(service.documentation).startswith("https://")
+            assert service.scaling.mode in {"automatic", "configured", "fixed", "not_applicable"}
+            assert service.scaling.note.strip()
             assert service.terraform_type not in resource_types
             resource_types.add(service.terraform_type)
             assert lookup_terraform_type(service.terraform_type) == capability
@@ -58,6 +60,36 @@ def test_aws_to_azure_cache_engine_migration() -> None:
     assert "Redis Enterprise" in difference
     assert "engine change" in difference
     assert "compatibility" in difference
+
+
+@pytest.mark.parametrize(
+    "terraform_type",
+    ["azurerm_servicebus_queue", "azurerm_servicebus_topic", "google_bigquery_dataset"],
+)
+def test_plan_dependent_scaling_is_configured(terraform_type: str) -> None:
+    match = resolve_terraform_type(terraform_type)
+    assert match is not None
+    capability, cloud = match
+    assert capability.services[cloud].scaling.mode == "configured"
+
+
+@pytest.mark.parametrize(
+    ("terraform_type", "mode", "note_fragment"),
+    [
+        ("azurerm_container_app", "automatic", "HTTP ingress"),
+        ("aws_efs_file_system", "configured", "Elastic throughput"),
+        ("azurerm_nat_gateway", "automatic", "SNAT port"),
+    ],
+)
+def test_scaling_facts_match_service_behavior(
+    terraform_type: str, mode: str, note_fragment: str
+) -> None:
+    match = resolve_terraform_type(terraform_type)
+    assert match is not None
+    capability, cloud = match
+    scaling = capability.services[cloud].scaling
+    assert scaling.mode == mode
+    assert note_fragment in scaling.note
 
 
 @pytest.mark.parametrize(
@@ -161,6 +193,9 @@ def test_api_serves_catalog_before_static_files(tmp_path: Path) -> None:
         "blank_difference",
         "invalid_verdict",
         "insecure_link",
+        "missing_scaling",
+        "invalid_scaling",
+        "blank_scaling_note",
     ],
 )
 def test_invalid_catalog_is_rejected(mutation: str) -> None:
@@ -195,6 +230,12 @@ def test_invalid_catalog_is_rejected(mutation: str) -> None:
         first["comparisons"][0]["verdict"] = "unsupported"
     elif mutation == "insecure_link":
         first["services"]["aws"]["documentation"] = "http://example.com"
+    elif mutation == "missing_scaling":
+        del first["services"]["aws"]["scaling"]
+    elif mutation == "invalid_scaling":
+        first["services"]["aws"]["scaling"]["mode"] = "unknown"
+    elif mutation == "blank_scaling_note":
+        first["services"]["aws"]["scaling"]["note"] = "  "
 
     with pytest.raises(ValidationError):
         Catalog.model_validate(data)

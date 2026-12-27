@@ -207,15 +207,38 @@ h1 {
   cursor: pointer;
 }
 
-.studio-step button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
 .button-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.open-design {
+  min-width: 0;
+  width: 100%;
+}
+
+.comparison {
+  margin-top: 24px;
+  overflow-wrap: anywhere;
+}
+
+.comparison button {
+  min-height: 44px;
+  max-width: 100%;
+  color: var(--color-text);
+  background: var(--color-badge);
+  border: 1px solid var(--color-outline);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.studio-step button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .warnings,

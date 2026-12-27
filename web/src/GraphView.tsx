@@ -24,7 +24,7 @@ type Evidence = {
   status: EvidenceStatus;
 };
 
-type GraphNode = {
+export type GraphNode = {
   id: string;
   name: string;
   kind: string;
@@ -34,7 +34,7 @@ type GraphNode = {
   evidence: Evidence;
 };
 
-type GraphConnection = {
+export type GraphConnection = {
   id: string;
   source: string;
   target: string;
@@ -74,17 +74,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function hasOnlyKeys(value: Record<string, unknown>, keys: string[]) {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
 function isEvidence(value: unknown): value is Evidence {
   return (
     isRecord(value) &&
+    hasOnlyKeys(value, ["source", "status"]) &&
     typeof value.source === "string" &&
     value.source.trim().length > 0 &&
     statuses.includes(value.status as EvidenceStatus)
   );
 }
 
-function isGraph(value: unknown): value is GraphData {
-  if (!isRecord(value) || !Array.isArray(value.nodes) || !Array.isArray(value.connections)) {
+export function isGraph(value: unknown): value is GraphData {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["nodes", "connections"]) ||
+    !Array.isArray(value.nodes) ||
+    !Array.isArray(value.connections)
+  ) {
     return false;
   }
 
@@ -93,6 +103,7 @@ function isGraph(value: unknown): value is GraphData {
   for (const item of value.nodes) {
     if (
       !isRecord(item) ||
+      !hasOnlyKeys(item, ["id", "name", "kind", "provider", "region", "zones", "evidence"]) ||
       typeof item.id !== "string" ||
       !item.id ||
       typeof item.name !== "string" ||
@@ -101,6 +112,11 @@ function isGraph(value: unknown): value is GraphData {
       !item.kind.trim() ||
       !providers.includes(item.provider as Provider) ||
       !(item.region === null || item.region === undefined || typeof item.region === "string") ||
+      !(
+        item.zones === undefined ||
+        (Array.isArray(item.zones) &&
+          item.zones.every((zone: unknown) => typeof zone === "string" && zone.trim().length > 0))
+      ) ||
       !isEvidence(item.evidence) ||
       ids.has(item.id)
     ) {
@@ -113,6 +129,7 @@ function isGraph(value: unknown): value is GraphData {
   for (const item of value.connections) {
     if (
       !isRecord(item) ||
+      !hasOnlyKeys(item, ["id", "source", "target", "evidence"]) ||
       typeof item.id !== "string" ||
       !item.id ||
       typeof item.source !== "string" ||
@@ -173,19 +190,23 @@ const nodeTypes = { service: ServiceNode };
 
 function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNode[] {
   const layout = new dagre.graphlib.Graph();
+  const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
   layout.setGraph({ rankdir: "LR", nodesep: 36, ranksep: 76 });
 
   for (const node of nodes) {
-    layout.setNode(node.id, { width: nodeWidth, height: nodeHeight });
+    layout.setNode(layoutIds.get(node.id) as string, { width: nodeWidth, height: nodeHeight });
   }
   for (const connection of connections) {
-    layout.setEdge(connection.source, connection.target);
+    layout.setEdge(
+      layoutIds.get(connection.source) as string,
+      layoutIds.get(connection.target) as string,
+    );
   }
   dagre.layout(layout);
 
   return nodes.map((node) => {
-    const position = layout.node(node.id);
+    const position = layout.node(layoutIds.get(node.id) as string);
     return {
       id: node.id,
       type: "service",
@@ -269,12 +290,14 @@ const noAnnotations: Record<string, NodeAnnotation> = {};
 export function GraphView({
   graph,
   annotations = noAnnotations,
+  initialSelectedId = null,
 }: {
   graph: unknown;
   annotations?: Record<string, NodeAnnotation>;
+  initialSelectedId?: string | null;
 }) {
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const valid = isGraph(graph);
   const graphData: GraphData = valid ? graph : { nodes: [], connections: [] };
 
