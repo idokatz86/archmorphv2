@@ -209,14 +209,20 @@ class ArchmorphExecutor(AgentExecutor):
             else:
                 skill = request["skill"]
                 if skill not in _SKILL_DETAILS:
-                    result = _guidance(f"Unknown skill: {skill}")
+                    result = _guidance("Unknown skill.")
                     status_text = result["error"]
                 else:
                     try:
                         result = {"skill": skill, "result": _run_skill(skill, request["input"])}
                         status_text = f"{skill} completed."
                     except CaptureError as exc:
-                        result = _guidance(str(exc))
+                        error = str(exc)
+                        if error not in {
+                            "At most 50 Terraform files are allowed",
+                            "Terraform files must total at most 1 MB",
+                        }:
+                            error = "Invalid Terraform input. Correct the files and retry."
+                        result = _guidance(error)
                         status_text = result["error"]
                     except ValidationError, ValueError, TypeError:
                         result = _guidance(f"Invalid input for {skill}.")
