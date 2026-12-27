@@ -43,7 +43,7 @@ _SKILL_DETAILS = {
     "capture_terraform": (
         "Capture Terraform files as a graph.",
         '{"files":{"main.tf":"resource \\"aws_instance\\" \\"vm\\" {}"}}',
-        {"files": {"main.tf": "Terraform text"}},
+        {"files": {"main.tf": 'resource "aws_instance" "vm" {}'}},
     ),
     "move_to_cloud": (
         "Map a graph to AWS, Azure, or GCP.",
