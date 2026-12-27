@@ -44,10 +44,13 @@ def test_paths_are_shortest_stable_and_follow_dependency_direction() -> None:
         ("b", ["root", "b"], 1),
         ("end", ["root", "a", "end"], 2),
     ]
-    assert analyze_compromise(
-        Graph(nodes=list(reversed(graph.nodes)), connections=list(reversed(graph.connections))),
-        "root",
-    ) == result
+    assert (
+        analyze_compromise(
+            Graph(nodes=list(reversed(graph.nodes)), connections=list(reversed(graph.connections))),
+            "root",
+        )
+        == result
+    )
 
 
 def test_classifies_sensitive_non_sensitive_and_unknown_catalog_types() -> None:
@@ -109,8 +112,9 @@ def test_api_accepts_graph_and_returns_compromise_paths() -> None:
     response = TestClient(create_app()).post(
         "/api/stress/compromise",
         json={
-            "graph": Graph(nodes=[node("root"), node("target")], connections=[edge("root", "target")])
-            .model_dump(),
+            "graph": Graph(
+                nodes=[node("root"), node("target")], connections=[edge("root", "target")]
+            ).model_dump(),
             "node_id": "root",
         },
     )

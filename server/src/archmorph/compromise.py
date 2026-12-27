@@ -49,12 +49,8 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
     parents: dict[str, str | None] = {node_id: None}
     depths = {node_id: 0}
     root_kind = nodes[node_id].kind
-    crosses_tool_gateway = {
-        node_id: root_kind == "archmorph_tool_gateway"
-    }
-    crosses_approval_step = {
-        node_id: root_kind == "archmorph_approval_step"
-    }
+    crosses_tool_gateway = {node_id: root_kind == "archmorph_tool_gateway"}
+    crosses_approval_step = {node_id: root_kind == "archmorph_approval_step"}
     queue = deque([node_id])
     while queue:
         current = queue.popleft()
