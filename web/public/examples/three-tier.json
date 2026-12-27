@@ -1,0 +1,57 @@
+{
+  "nodes": [
+    {
+      "id": "web",
+      "name": "Web frontend",
+      "kind": "web_application",
+      "provider": "other",
+      "region": null,
+      "evidence": {
+        "source": "Synthetic three-tier example",
+        "status": "stated"
+      }
+    },
+    {
+      "id": "api",
+      "name": "Application service",
+      "kind": "application_service",
+      "provider": "aws",
+      "region": "us-east-1",
+      "evidence": {
+        "source": "Synthetic three-tier example",
+        "status": "stated"
+      }
+    },
+    {
+      "id": "database",
+      "name": "Relational database",
+      "kind": "database",
+      "provider": "aws",
+      "region": "us-east-1",
+      "evidence": {
+        "source": "Synthetic three-tier example",
+        "status": "stated"
+      }
+    }
+  ],
+  "connections": [
+    {
+      "id": "web-to-api",
+      "source": "web",
+      "target": "api",
+      "evidence": {
+        "source": "Synthetic three-tier example",
+        "status": "stated"
+      }
+    },
+    {
+      "id": "api-to-database",
+      "source": "api",
+      "target": "database",
+      "evidence": {
+        "source": "Synthetic three-tier example",
+        "status": "stated"
+      }
+    }
+  ]
+}
