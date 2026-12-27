@@ -25,7 +25,15 @@ class Node(_GraphModel):
     kind: str
     provider: Literal["aws", "azure", "gcp", "other"]
     region: str | None = None
+    zones: list[str] = Field(default_factory=list)
     evidence: Evidence
+
+    @field_validator("zones")
+    @classmethod
+    def zones_must_not_be_blank(cls, value: list[str]) -> list[str]:
+        if any(not zone.strip() for zone in value):
+            raise ValueError("zone names must not be blank")
+        return value
 
 
 class Connection(_GraphModel):
