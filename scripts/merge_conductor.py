@@ -134,6 +134,16 @@ def gh(*args: str) -> Any:
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
+def changed_files(call: Gh, repo: str, number: int) -> list[str]:
+    """List old and new paths. GitHub stops at 3,000 files, so refuse a partial list."""
+    path = f"repos/{repo}/pulls/{number}"
+    pages = call(f"{path}/files?per_page=100", "--paginate", "--slurp")
+    files = [file for page in pages for file in page]
+    if len(files) != call(path)["changed_files"]:
+        raise RuntimeError(f"#{number}: the list of changed files is incomplete")
+    return [p for f in files for p in (f["filename"], f.get("previous_filename")) if p]
+
+
 def login(actor: dict[str, str] | None) -> str:
     """GraphQL drops the [bot] suffix. Restore it so a user cannot pose as a bot."""
     if not actor:
@@ -182,7 +192,6 @@ class Conductor:
 
     def load(self, node: dict[str, Any]) -> PullRequest:
         number, head = node["number"], node["headRefOid"]
-        files = self.get_all(f"pulls/{number}/files?per_page=100")
         work = [
             e["event"]
             for e in self.get_all(f"issues/{number}/timeline?per_page=100")
@@ -215,7 +224,7 @@ class Conductor:
                 and TASK_LABEL in {x["name"] for x in i["labels"]["nodes"]}
                 for i in node["closingIssuesReferences"]["nodes"]
             ),
-            files=[p for f in files for p in (f["filename"], f.get("previous_filename")) if p],
+            files=changed_files(self.call, self.repo, number),
             agent_finished=bool(work) and work[-1] == "copilot_work_finished",
             reviewed_heads={
                 r["commit"]["oid"]

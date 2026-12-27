@@ -12,6 +12,7 @@ from merge_conductor import (
     Conductor,
     PullRequest,
     blockers,
+    changed_files,
     is_protected,
     login,
     protected_paths,
@@ -107,6 +108,17 @@ def test_protected_paths_cover_the_rules_and_reject_unsupported_patterns() -> No
     assert not is_protected("docs/AGENTS.md", protected)
     with pytest.raises(ValueError, match="unsupported"):
         protected_paths("*.yml @someone")
+
+
+def test_changed_files_include_old_names_and_refuse_a_partial_list() -> None:
+    def call(path: str, *_: str) -> Any:
+        if path.endswith("/pulls/1") or path.endswith("/pulls/2"):
+            return {"changed_files": int(path[-1])}
+        return [[{"filename": "docs/a.md", "previous_filename": "evals/a.md"}]]
+
+    assert changed_files(call, "o/r", 1) == ["docs/a.md", "evals/a.md"]
+    with pytest.raises(RuntimeError, match="incomplete"):
+        changed_files(call, "o/r", 2)
 
 
 class FakeGitHub:
