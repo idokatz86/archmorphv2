@@ -42,7 +42,6 @@ GOOD = PullRequest(
     open_threads=False,
     changes_requested=False,
     failed_runs=0,
-    times_escalated=0,
     checks=[CI_OK],
 )
 HELD_RUN = {
@@ -256,9 +255,46 @@ def test_repeated_failures_ask_for_a_person() -> None:
     writes = conduct(FakeGitHub("success"), stuck)
     assert "issues/7/labels" in writes
     assert "/merge" not in writes
-    resumed = replace(stuck, times_escalated=1)
-    assert "/labels" not in conduct(FakeGitHub("success"), resumed)
-    assert "/labels" in conduct(FakeGitHub("success"), replace(resumed, failed_runs=6))
+
+
+def test_failures_are_counted_from_the_last_time_a_person_resumed() -> None:
+    label = {"name": "needs-human"}
+    events = [
+        {"event": "labeled", "label": label, "created_at": "2026-12-27T10:00:00Z"},
+        {"event": "unlabeled", "label": label, "created_at": "2026-12-27T11:00:00Z"},
+        {"event": "unlabeled", "label": {"name": "other"}, "created_at": "2026-12-27T12:00:00Z"},
+    ]
+    asked: list[str] = []
+
+    def call(path: str, *_: str) -> Any:
+        asked.append(path)
+        if "/timeline" in path:
+            return [events]
+        if "/files" in path:
+            return [[]]
+        if "check-runs" in path:
+            return {"total_count": 0, "check_runs": []}
+        return {"changed_files": 0, "total_count": 2}
+
+    empty: dict[str, Any] = {"nodes": []}
+    node = {
+        "id": "PR_7",
+        "number": 7,
+        "isDraft": True,
+        "isCrossRepository": False,
+        "baseRefName": "main",
+        "headRefName": "copilot/x",
+        "headRefOid": "abc",
+        "mergeable": "MERGEABLE",
+        "author": {"login": "copilot-swe-agent", "__typename": "Bot"},
+        "labels": empty,
+        "closingIssuesReferences": empty,
+        "reviews": empty,
+        "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+    }
+    assert Conductor("idokatz86/archmorphv2", APP, True, call).load(node).failed_runs == 2
+    failures = next(path for path in asked if "status=failure" in path)
+    assert failures.endswith("&created=>2026-12-27T11:00:00Z")
 
 
 @pytest.mark.parametrize(

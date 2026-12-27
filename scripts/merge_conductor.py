@@ -66,8 +66,7 @@ class PullRequest:
     reviewed_heads: set[str]
     open_threads: bool
     changes_requested: bool
-    failed_runs: int
-    times_escalated: int
+    failed_runs: int  # since a person last removed the needs-human label
     checks: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -223,8 +222,14 @@ class Conductor:
         runs = self.get(f"commits/{head}/check-runs?per_page=100&filter=latest")
         if runs["total_count"] > len(runs["check_runs"]):
             raise RuntimeError(f"#{number} has too many check runs to verify")
+        resumed = [
+            e["created_at"]
+            for e in events
+            if e.get("event") == "unlabeled" and e["label"]["name"] == HUMAN_LABEL
+        ]
         failed = self.get(
             f"actions/workflows/ci.yml/runs?branch={node['headRefName']}&status=failure&per_page=1"
+            + (f"&created=>{resumed[-1]}" if resumed else "")
         )
         reviews = node["reviews"]["nodes"]
         latest_state = {
@@ -259,9 +264,6 @@ class Conductor:
             or any(not t["isResolved"] for t in threads["nodes"]),
             changes_requested="CHANGES_REQUESTED" in latest_state.values(),
             failed_runs=failed["total_count"],
-            times_escalated=sum(
-                e.get("event") == "labeled" and e["label"]["name"] == HUMAN_LABEL for e in events
-            ),
             checks=[
                 {
                     "name": c["name"],
@@ -383,7 +385,7 @@ class Conductor:
             print(f"#{pr.number}: {'ready' if not reasons else '; '.join(reasons)}")
             if (
                 pr.by_agent
-                and pr.failed_runs >= MAX_FAILED_RUNS * (pr.times_escalated + 1)
+                and pr.failed_runs >= MAX_FAILED_RUNS
                 and HUMAN_LABEL not in pr.labels
                 and reasons
             ):
