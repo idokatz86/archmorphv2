@@ -131,7 +131,7 @@ class FakeGitHub:
     def __init__(self, main: str, broken_issues: list[Any] | None = None) -> None:
         self.main, self.broken_issues, self.writes = main, broken_issues or [], []
         self.waiting: list[Any] = []
-        self.head = GOOD.head
+        self.head, self.base = GOOD.head, "main"
         self.refuse_rerun = False
 
     def __call__(self, path: str, *args: str) -> Any:
@@ -141,7 +141,7 @@ class FakeGitHub:
         if "status=action_required" in path:
             return {"workflow_runs": self.waiting}
         if path.endswith(("/pulls/7", "/pulls/8")):
-            return {"head": {"sha": self.head}}
+            return {"head": {"sha": self.head}, "base": {"ref": self.base}}
         if path.endswith("/pulls"):
             return [{"number": 5}]
         if path.endswith("/pulls/5"):
@@ -210,6 +210,12 @@ def test_held_ci_starts_only_when_the_workflows_are_unchanged(
     github.waiting = [{**HELD_RUN, **run}]
     writes = conduct(github, replace(GOOD, checks=[], **change))
     assert ("actions/runs/99/rerun" in writes) is started
+
+
+def test_held_ci_does_not_start_after_a_retarget() -> None:
+    github = FakeGitHub("success")
+    github.waiting, github.base = [HELD_RUN], "other"
+    assert "rerun" not in conduct(github, replace(GOOD, checks=[]))
 
 
 def test_a_refused_start_does_not_stop_other_merges() -> None:

@@ -308,8 +308,11 @@ class Conductor:
         runs = self.get(
             f"actions/workflows/ci.yml/runs?head_sha={pr.head}&status=action_required&per_page=20"
         )["workflow_runs"]
-        # The file list describes this commit only if the head has not moved since.
-        if not runs or self.get(f"pulls/{pr.number}")["head"]["sha"] != pr.head:
+        if not runs:
+            return
+        # The file list is only right if neither the head nor the base has changed since.
+        now = self.get(f"pulls/{pr.number}")
+        if now["head"]["sha"] != pr.head or now["base"]["ref"] != "main":
             return
         for run in runs:
             belongs = [p["number"] for p in run["pull_requests"]] == [pr.number]
