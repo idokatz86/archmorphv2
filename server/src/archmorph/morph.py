@@ -62,9 +62,13 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             verdict = "unchanged"
         else:
             source_cloud = next(
-                cloud
-                for cloud, service in capability.services.items()
-                if service.terraform_type == original_kind
+                (
+                    cloud
+                    for cloud, service in capability.services.items()
+                    if original_kind == service.terraform_type
+                    or original_kind in service.other_types
+                ),
+                node.provider,
             )
             comparison = next(
                 item

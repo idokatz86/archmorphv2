@@ -15,7 +15,7 @@ def catalog_data() -> dict[str, Any]:
 
 
 def test_catalog_contents_and_lookup() -> None:
-    assert len(catalog.capabilities) == 16
+    assert len(catalog.capabilities) == 28
     resource_types = set()
     for capability in catalog.capabilities:
         assert set(capability.services) == {"aws", "azure", "gcp"}
@@ -34,6 +34,10 @@ def test_catalog_contents_and_lookup() -> None:
             assert service.terraform_type not in resource_types
             resource_types.add(service.terraform_type)
             assert lookup_terraform_type(service.terraform_type) == capability
+            for other_type in service.other_types:
+                assert other_type not in resource_types
+                resource_types.add(other_type)
+                assert lookup_terraform_type(other_type) == capability
 
     assert lookup_terraform_type("aws_unknown") is None
     assert lookup_terraform_type(" AWS_LAMBDA_FUNCTION ") is None
@@ -53,6 +57,65 @@ def test_aws_to_azure_cache_engine_migration() -> None:
     assert "compatibility" in difference
 
 
+@pytest.mark.parametrize(
+    ("other_type", "capability_name"),
+    [
+        ("aws_rds_cluster", "postgresql_database"),
+        ("aws_alb", "load_balancer"),
+        ("azurerm_windows_virtual_machine", "virtual_machine"),
+        ("google_cloud_run_service", "serverless_container"),
+    ],
+)
+def test_lookup_finds_other_terraform_types(other_type: str, capability_name: str) -> None:
+    capability = lookup_terraform_type(other_type)
+
+    assert capability is not None
+    assert capability.name == capability_name
+
+
+def test_postgresql_engine_assumption_is_first_in_both_directions() -> None:
+    for original_type, target in [
+        ("aws_db_instance", "azure"),
+        ("google_sql_database_instance", "aws"),
+        ("azurerm_postgresql_flexible_server", "aws"),
+        ("azurerm_postgresql_flexible_server", "gcp"),
+    ]:
+        data = catalog_data()
+        capability = next(
+            item for item in data["capabilities"] if item["name"] == "postgresql_database"
+        )
+        source_cloud = (
+            next(
+                cloud
+                for cloud, service in capability["services"].items()
+                if service["terraform_type"] == original_type
+            )
+            if original_type
+            in {service["terraform_type"] for service in capability["services"].values()}
+            else ("azure" if original_type.startswith("azurerm_") else "gcp")
+        )
+        graph: dict[str, Any] = {
+            "nodes": [
+                {
+                    "id": "db",
+                    "name": "Database",
+                    "kind": original_type,
+                    "provider": source_cloud,
+                    "region": "region",
+                    "zones": [],
+                    "evidence": {"source": "terraform", "status": "observed"},
+                }
+            ]
+        }
+        response = TestClient(create_app()).post(
+            "/api/morph/cloud",
+            json={"graph": graph, "target_cloud": target},
+        )
+        assert response.status_code == 200
+        difference = " ".join(response.json()["report"]["entries"][0]["differences"])
+        assert difference.startswith("This assumes PostgreSQL and must be checked")
+
+
 def test_api_serves_catalog_before_static_files(tmp_path: Path) -> None:
     (tmp_path / "index.html").write_text("web")
     response = TestClient(create_app(tmp_path)).get("/api/catalog")
@@ -70,6 +133,7 @@ def test_api_serves_catalog_before_static_files(tmp_path: Path) -> None:
         "missing_cloud",
         "duplicate_resource",
         "wrong_resource_provider",
+        "duplicate_other_resource",
         "duplicate_pair",
         "same_cloud_pair",
         "missing_difference",
@@ -94,6 +158,10 @@ def test_invalid_catalog_is_rejected(mutation: str) -> None:
         ]
     elif mutation == "wrong_resource_provider":
         first["services"]["aws"]["terraform_type"] = "google_compute_instance"
+    elif mutation == "duplicate_other_resource":
+        capabilities[1]["services"]["aws"]["other_types"] = [
+            first["services"]["aws"]["terraform_type"]
+        ]
     elif mutation == "duplicate_pair":
         first["comparisons"][1] = deepcopy(first["comparisons"][0])
     elif mutation == "same_cloud_pair":

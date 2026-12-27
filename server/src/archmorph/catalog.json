@@ -5,7 +5,7 @@
       "name": "virtual_machine",
       "services": {
         "aws": {"name": "Amazon EC2", "terraform_type": "aws_instance", "documentation": "https://docs.aws.amazon.com/ec2/"},
-        "azure": {"name": "Azure Virtual Machines", "terraform_type": "azurerm_linux_virtual_machine", "documentation": "https://learn.microsoft.com/en-us/azure/virtual-machines/overview"},
+        "azure": {"name": "Azure Virtual Machines", "terraform_type": "azurerm_linux_virtual_machine", "documentation": "https://learn.microsoft.com/en-us/azure/virtual-machines/overview", "other_types": ["azurerm_windows_virtual_machine"]},
         "gcp": {"name": "Compute Engine", "terraform_type": "google_compute_instance", "documentation": "https://cloud.google.com/compute/docs/overview"}
       },
       "comparisons": [
@@ -19,7 +19,7 @@
       "services": {
         "aws": {"name": "Amazon ECS on AWS Fargate", "terraform_type": "aws_ecs_service", "documentation": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html"},
         "azure": {"name": "Azure Container Apps", "terraform_type": "azurerm_container_app", "documentation": "https://learn.microsoft.com/en-us/azure/container-apps/overview"},
-        "gcp": {"name": "Cloud Run", "terraform_type": "google_cloud_run_v2_service", "documentation": "https://cloud.google.com/run/docs/overview/what-is-cloud-run"}
+        "gcp": {"name": "Cloud Run", "terraform_type": "google_cloud_run_v2_service", "documentation": "https://cloud.google.com/run/docs/overview/what-is-cloud-run", "other_types": ["google_cloud_run_service"]}
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["ECS task definitions and service scaling must be adapted to Container Apps revisions and scaling rules."]},
@@ -95,14 +95,14 @@
     {
       "name": "postgresql_database",
       "services": {
-        "aws": {"name": "Amazon RDS for PostgreSQL", "terraform_type": "aws_db_instance", "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html"},
+        "aws": {"name": "Amazon RDS for PostgreSQL", "terraform_type": "aws_db_instance", "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html", "other_types": ["aws_rds_cluster"]},
         "azure": {"name": "Azure Database for PostgreSQL Flexible Server", "terraform_type": "azurerm_postgresql_flexible_server", "documentation": "https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/overview"},
         "gcp": {"name": "Cloud SQL for PostgreSQL", "terraform_type": "google_sql_database_instance", "documentation": "https://cloud.google.com/sql/docs/postgres/introduction"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Supported PostgreSQL extensions, authentication and high availability configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Supported extensions, administrative privileges and failover configuration differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Supported extensions, networking and backup configuration differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance can represent multiple database engines.", "Supported PostgreSQL extensions, authentication and high availability configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance and google_sql_database_instance can represent multiple database engines.", "Supported extensions, administrative privileges and failover configuration differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because google_sql_database_instance can represent multiple database engines.", "Supported extensions, networking and backup configuration differ."]}
       ]
     },
     {
@@ -173,7 +173,7 @@
     {
       "name": "load_balancer",
       "services": {
-        "aws": {"name": "Elastic Load Balancing", "terraform_type": "aws_lb", "documentation": "https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/what-is-load-balancing.html"},
+        "aws": {"name": "Elastic Load Balancing", "terraform_type": "aws_lb", "documentation": "https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/what-is-load-balancing.html", "other_types": ["aws_alb"]},
         "azure": {"name": "Azure Load Balancer", "terraform_type": "azurerm_lb", "documentation": "https://learn.microsoft.com/en-us/azure/load-balancer/load-balancer-overview"},
         "gcp": {"name": "Cloud Load Balancing", "terraform_type": "google_compute_forwarding_rule", "documentation": "https://cloud.google.com/load-balancing/docs/load-balancing-overview"}
       },
@@ -207,6 +207,162 @@
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Secret access policies, SDKs and rotation integrations differ."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Secret versioning, access control and rotation integrations differ."]},
         {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Vault-based organization, secret versioning and access control differ."]}
+      ]
+    },
+    {
+      "name": "virtual_network",
+      "services": {
+        "aws": {"name": "Amazon VPC", "terraform_type": "aws_vpc", "documentation": "https://docs.aws.amazon.com/vpc/latest/userguide/what-is-amazon-vpc.html"},
+        "azure": {"name": "Azure Virtual Network", "terraform_type": "azurerm_virtual_network", "documentation": "https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-overview"},
+        "gcp": {"name": "Virtual Private Cloud", "terraform_type": "google_compute_network", "documentation": "https://cloud.google.com/vpc/docs/vpc"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["CIDR allocation, routing and subnet scoping differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS VPCs are regional; Google VPC networks are global and subnet modes differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure VNet addressing and routing differ from global Google VPC networking."]}
+      ]
+    },
+    {
+      "name": "subnet",
+      "services": {
+        "aws": {"name": "Amazon VPC subnet", "terraform_type": "aws_subnet", "documentation": "https://docs.aws.amazon.com/vpc/latest/userguide/configure-subnets.html"},
+        "azure": {"name": "Azure virtual network subnet", "terraform_type": "azurerm_subnet", "documentation": "https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-manage-subnet"},
+        "gcp": {"name": "VPC subnetwork", "terraform_type": "google_compute_subnetwork", "documentation": "https://cloud.google.com/vpc/docs/subnets"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Subnet availability zones, address plans and route integration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS subnets are zonal; Google subnetworks are regional."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Subnet delegation and regional routing configuration differ."]}
+      ]
+    },
+    {
+      "name": "network_firewall",
+      "services": {
+        "aws": {"name": "Amazon VPC security group", "terraform_type": "aws_security_group", "documentation": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html"},
+        "azure": {"name": "Azure network security group", "terraform_type": "azurerm_network_security_group", "documentation": "https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview"},
+        "gcp": {"name": "VPC firewall", "terraform_type": "google_compute_firewall", "documentation": "https://cloud.google.com/firewall/docs/firewalls"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Security group attachment, rule state and default deny behavior differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS security groups are stateful instance attachments; GCP firewall rules use network tags or service accounts."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["NSG priority and attachment differ from GCP firewall priority and target selection."]}
+      ]
+    },
+    {
+      "name": "nat_gateway",
+      "services": {
+        "aws": {"name": "Amazon VPC NAT Gateway", "terraform_type": "aws_nat_gateway", "documentation": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html"},
+        "azure": {"name": "Azure NAT Gateway", "terraform_type": "azurerm_nat_gateway", "documentation": "https://learn.microsoft.com/en-us/azure/nat-gateway/nat-overview"},
+        "gcp": {"name": "Cloud NAT", "terraform_type": "google_compute_router_nat", "documentation": "https://cloud.google.com/nat/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Public IP allocation, subnet or zonal attachment and idle timeout settings differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS NAT gateways are zonal resources; Cloud NAT is router and subnetwork configured."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["NAT Gateway subnet attachment differs from Cloud Router and subnetwork configuration."]}
+      ]
+    },
+    {
+      "name": "dns_zone",
+      "services": {
+        "aws": {"name": "Amazon Route 53 hosted zone", "terraform_type": "aws_route53_zone", "documentation": "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/hosted-zones-working-with.html"},
+        "azure": {"name": "Azure DNS zone", "terraform_type": "azurerm_dns_zone", "documentation": "https://learn.microsoft.com/en-us/azure/dns/dns-overview"},
+        "gcp": {"name": "Cloud DNS managed zone", "terraform_type": "google_dns_managed_zone", "documentation": "https://cloud.google.com/dns/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Delegation, record APIs and private zone resolution configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Hosted zone delegation and private zone networks differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Private DNS links and record management workflows differ."]}
+      ]
+    },
+    {
+      "name": "container_registry",
+      "services": {
+        "aws": {"name": "Amazon ECR", "terraform_type": "aws_ecr_repository", "documentation": "https://docs.aws.amazon.com/AmazonECR/latest/userguide/what-is-ecr.html"},
+        "azure": {"name": "Azure Container Registry", "terraform_type": "azurerm_container_registry", "documentation": "https://learn.microsoft.com/en-us/azure/container-registry/container-registry-intro"},
+        "gcp": {"name": "Artifact Registry", "terraform_type": "google_artifact_registry_repository", "documentation": "https://cloud.google.com/artifact-registry/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Repository URLs, authentication and vulnerability scanning configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Registry endpoints, IAM and repository format configuration differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Registry SKU, IAM and artifact format settings differ."]}
+      ]
+    },
+    {
+      "name": "workload_identity",
+      "services": {
+        "aws": {"name": "AWS IAM role", "terraform_type": "aws_iam_role", "documentation": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html"},
+        "azure": {"name": "Azure user-assigned managed identity", "terraform_type": "azurerm_user_assigned_identity", "documentation": "https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview"},
+        "gcp": {"name": "Google service account", "terraform_type": "google_service_account", "documentation": "https://cloud.google.com/iam/docs/service-account-overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Trust policies, role assignment and workload federation configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["IAM trust, service account binding and workload identity federation differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Managed identity assignment and federated workload credentials differ."]}
+      ]
+    },
+    {
+      "name": "encryption_key",
+      "services": {
+        "aws": {"name": "AWS KMS key", "terraform_type": "aws_kms_key", "documentation": "https://docs.aws.amazon.com/kms/latest/developerguide/overview.html"},
+        "azure": {"name": "Azure Key Vault key", "terraform_type": "azurerm_key_vault_key", "documentation": "https://learn.microsoft.com/en-us/azure/key-vault/keys/about-keys"},
+        "gcp": {"name": "Cloud KMS key", "terraform_type": "google_kms_crypto_key", "documentation": "https://cloud.google.com/kms/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Key policies, rotation and HSM configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Key rings, protection levels, policy and rotation settings differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Vault hierarchy and HSM options differ from KMS key rings and protection levels."]}
+      ]
+    },
+    {
+      "name": "log_store",
+      "services": {
+        "aws": {"name": "Amazon CloudWatch Logs log group", "terraform_type": "aws_cloudwatch_log_group", "documentation": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/WhatIsCloudWatchLogs.html"},
+        "azure": {"name": "Azure Monitor Log Analytics workspace", "terraform_type": "azurerm_log_analytics_workspace", "documentation": "https://learn.microsoft.com/en-us/azure/azure-monitor/logs/log-analytics-workspace-overview"},
+        "gcp": {"name": "Cloud Logging bucket", "terraform_type": "google_logging_log_bucket", "documentation": "https://cloud.google.com/logging/docs/buckets"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Log queries, retention and ingestion configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Log routing, bucket storage and query languages differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["KQL versus Logging query syntax and workspace or bucket configuration differ."]}
+      ]
+    },
+    {
+      "name": "api_gateway",
+      "services": {
+        "aws": {"name": "Amazon API Gateway REST API", "terraform_type": "aws_api_gateway_rest_api", "documentation": "https://docs.aws.amazon.com/apigateway/latest/developerguide/welcome.html"},
+        "azure": {"name": "Azure API Management", "terraform_type": "azurerm_api_management", "documentation": "https://learn.microsoft.com/en-us/azure/api-management/api-management-key-concepts"},
+        "gcp": {"name": "API Gateway", "terraform_type": "google_api_gateway_gateway", "documentation": "https://cloud.google.com/api-gateway/docs/about-api-gateway"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["API definitions, policies and authentication configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["REST API configuration and gateway policies differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["APIM policies and gateway API configuration differ."]}
+      ]
+    },
+    {
+      "name": "mysql_database",
+      "services": {
+        "aws": {"name": "Amazon RDS for MySQL", "terraform_type": "aws_rds_cluster_instance", "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_MySQL.html"},
+        "azure": {"name": "Azure Database for MySQL Flexible Server", "terraform_type": "azurerm_mysql_flexible_server", "documentation": "https://learn.microsoft.com/en-us/azure/mysql/flexible-server/overview"},
+        "gcp": {"name": "Cloud SQL for MySQL", "terraform_type": "google_sql_source_representation_instance", "documentation": "https://cloud.google.com/sql/docs/mysql/introduction"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Extensions, parameter limits, high availability and backup configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Instance tiers, networking and maintenance configuration differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Flexible Server and Cloud SQL networking, versions and backup behavior differ."]}
+      ]
+    },
+    {
+      "name": "data_warehouse",
+      "services": {
+        "aws": {"name": "Amazon Redshift", "terraform_type": "aws_redshift_cluster", "documentation": "https://docs.aws.amazon.com/redshift/latest/gsg/new-user-get-started.html"},
+        "azure": {"name": "Azure Synapse Analytics", "terraform_type": "azurerm_synapse_workspace", "documentation": "https://learn.microsoft.com/en-us/azure/synapse-analytics/overview-what-is"},
+        "gcp": {"name": "BigQuery", "terraform_type": "google_bigquery_dataset", "documentation": "https://cloud.google.com/bigquery/docs/introduction"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["SQL dialects, distribution or table layout and ingestion workflows differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Provisioned clusters versus serverless datasets and SQL dialect features differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Synapse workspaces and Spark pools differ from BigQuery datasets and serverless SQL."]}
       ]
     }
   ]
