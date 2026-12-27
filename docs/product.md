@@ -42,3 +42,4 @@ Take an ordinary three-tier application and make it **agent-ready**: agent ident
 2. Say "unsupported" for a service the catalog does not cover. Do not guess a mapping.
 3. State when two services are not equivalent.
 4. Label estimates as estimates, with date, region and assumptions.
+<!-- probe -->
