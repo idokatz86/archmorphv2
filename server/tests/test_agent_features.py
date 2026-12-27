@@ -1,0 +1,247 @@
+import base64
+import json
+import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+from uuid import uuid4
+
+import anyio
+import httpx
+import pytest
+from google.protobuf.json_format import MessageToDict, ParseDict  # type: ignore[import-untyped]
+from google.protobuf.struct_pb2 import Value  # type: ignore[import-untyped]
+from mcp import Client
+from mcp.types import TextContent
+
+from archmorph import models
+from archmorph.app import create_app
+from archmorph.capture_model import MAX_IMAGE
+from archmorph.compromise import analyze_compromise
+from archmorph.graph import Graph
+from archmorph.mcp_server import server
+from archmorph.traffic import analyze_traffic
+
+GRAPH = {
+    "nodes": [
+        {
+            "id": "queue",
+            "name": "Queue",
+            "kind": "aws_sqs_queue",
+            "provider": "aws",
+            "evidence": {"source": "diagram", "status": "observed"},
+        }
+    ],
+    "connections": [],
+}
+IMAGE = base64.b64encode(b"\x89PNG\r\n\x1a\nexample").decode()
+ANSWER = json.dumps(
+    {
+        "nodes": [
+            {
+                "id": "app",
+                "name": "application",
+                "kind": "aws_instance",
+                "quote": "application",
+                "status": "observed",
+            }
+        ],
+        "connections": [],
+        "warnings": ["Check the connection."],
+    }
+)
+
+
+@asynccontextmanager
+async def agent_client(protocol: str) -> AsyncIterator[Any]:
+    from a2a.client import A2ACardResolver, ClientConfig, create_client
+    from a2a.types import Message, Part, Role, SendMessageRequest, TaskState
+
+    if protocol == "mcp":
+        async with Client(server) as client:
+
+            async def call(name: str, data: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
+                result = await client.call_tool(name, data)
+                text = "\n".join(
+                    part.text for part in result.content if isinstance(part, TextContent)
+                )
+                return bool(result.is_error), text, result.structured_content or {}
+
+            yield call
+    else:
+        app = create_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http_client:
+            card = await A2ACardResolver(http_client, "http://localhost:8000").get_agent_card()
+            a2a_client = await create_client(
+                card, ClientConfig(httpx_client=http_client, streaming=False)
+            )
+            async with a2a_client:
+
+                async def call(name: str, data: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
+                    message = Message(
+                        role=Role.ROLE_USER,
+                        message_id=uuid4().hex,
+                        parts=[Part(data=ParseDict({"skill": name, "input": data}, Value()))],
+                    )
+                    responses = [
+                        response
+                        async for response in a2a_client.send_message(
+                            SendMessageRequest(message=message)
+                        )
+                    ]
+                    task = responses[0].task
+                    artifact = MessageToDict(task.artifacts[0].parts[0].data)
+                    return (
+                        task.status.state == TaskState.TASK_STATE_FAILED,
+                        task.status.message.parts[0].text,
+                        artifact.get("result", artifact),
+                    )
+
+                yield call
+
+
+def test_agent_feature_parity_and_annotations() -> None:
+    from a2a.client import A2ACardResolver
+
+    async def exercise() -> None:
+        async with Client(server) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app())
+        ) as http_client:
+            card = await A2ACardResolver(http_client, "http://localhost:8000").get_agent_card()
+        assert set(tools) == {skill.id for skill in card.skills}
+        for name in ("capture_diagram", "capture_description"):
+            tool = tools[name]
+            assert tool.annotations is not None
+            assert tool.description is not None
+            assert tool.annotations.open_world_hint
+            assert "AI model" in tool.description
+            assert "check" in tool.description
+            assert next(skill for skill in card.skills if skill.id == name).description == (
+                tool.description
+            )
+        for name in ("test_compromise", "test_traffic"):
+            tool = tools[name]
+            assert tool.annotations is not None
+            assert not tool.annotations.open_world_hint
+
+    anyio.run(exercise)
+
+
+@pytest.mark.parametrize("protocol", ["mcp", "a2a"])
+def test_new_features_share_operations_and_summaries(
+    protocol: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(models, "read", lambda *args: ANSWER)
+
+    async def exercise() -> None:
+        async with agent_client(protocol) as call:
+            failed, summary, data = await call(
+                "test_compromise", {"graph": GRAPH, "node_id": "queue"}
+            )
+            assert not failed
+            assert data == analyze_compromise(Graph.model_validate(GRAPH), "queue").model_dump(
+                mode="json"
+            )
+            assert all(limit in summary for limit in data["limits"])
+
+            failed, summary, data = await call(
+                "test_traffic", {"graph": GRAPH, "node_id": "queue", "multiplier": 2}
+            )
+            assert not failed
+            assert data == analyze_traffic(Graph.model_validate(GRAPH), "queue", 2).model_dump(
+                mode="json"
+            )
+            assert data["assumption"] in summary
+            assert data["affected"][0]["buffer_warning"] in summary
+
+            for name, input_data in (
+                ("capture_diagram", {"name": "diagram.png", "data": IMAGE}),
+                ("capture_description", {"text": "An application."}),
+            ):
+                failed, summary, data = await call(name, input_data)
+                assert not failed
+                assert data["nodes"][0]["kind"] == "aws_instance"
+                assert "check the result" in summary
+                assert all(warning in summary for warning in data["warnings"])
+
+    anyio.run(exercise)
+
+
+@pytest.mark.parametrize("protocol", ["mcp", "a2a"])
+def test_new_features_errors_and_privacy(
+    protocol: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.delenv("ARCHMORPH_MODEL_ENDPOINT", raising=False)
+
+    async def exercise() -> None:
+        async with agent_client(protocol) as call:
+            for name, input_data in (
+                ("capture_diagram", {"name": "diagram.png", "data": IMAGE}),
+                ("capture_description", {"text": "private description"}),
+            ):
+                failed, summary, _ = await call(name, input_data)
+                assert failed and "not set up" in summary
+
+            oversized = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * MAX_IMAGE).decode()
+            failed, summary, _ = await call(
+                "capture_diagram", {"name": "diagram.png", "data": oversized}
+            )
+            assert failed and ("5 MB" in summary or "too long" in summary)
+            for name in ("test_compromise", "test_traffic"):
+                data: dict[str, Any] = {"graph": GRAPH, "node_id": "missing"}
+                if name == "test_traffic":
+                    data["multiplier"] = 2
+                failed, summary, _ = await call(name, data)
+                assert failed and "does not match any node" in summary
+            failed, _, _ = await call("test_compromise", {"graph": GRAPH, "node_id": "queue"})
+            assert not failed
+
+            def unexpected(*args: Any) -> Any:
+                raise ValueError("private description")
+
+            monkeypatch.setattr("archmorph.agent_features.read_description", unexpected)
+            failed, summary, _ = await call("capture_description", {"text": "private description"})
+            assert failed and "private description" not in summary
+
+    anyio.run(exercise)
+    assert "private description" not in caplog.text
+
+
+@pytest.mark.parametrize("protocol", ["mcp", "a2a"])
+def test_model_calls_do_not_block_other_requests(
+    protocol: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocked(*args: Any) -> str:
+        started.set()
+        if not release.wait(10):
+            raise RuntimeError("Timed out")
+        return ANSWER
+
+    monkeypatch.setattr(models, "read", blocked)
+
+    async def exercise() -> None:
+        async with agent_client(protocol) as call:
+
+            async def read() -> None:
+                failed, _, _ = await call("capture_description", {"text": "An application."})
+                assert not failed
+
+            try:
+                async with anyio.create_task_group() as group:
+                    group.start_soon(read)
+                    with anyio.fail_after(3):
+                        assert await anyio.to_thread.run_sync(started.wait, 2)
+                        failed, _, _ = await call(
+                            "test_compromise", {"graph": GRAPH, "node_id": "queue"}
+                        )
+                        assert not failed
+                    release.set()
+            finally:
+                release.set()
+
+    anyio.run(exercise)

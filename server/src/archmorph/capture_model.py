@@ -1,5 +1,6 @@
 import base64
 import binascii
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
@@ -56,6 +57,10 @@ class DescriptionRequest(InputModel):
         if not value.strip():
             raise ValueError("Text must not be blank")
         return value
+
+
+class CaptureInputError(ValueError):
+    pass
 
 
 def non_blank(value: str) -> str:
@@ -169,31 +174,38 @@ def graph_from_answer(answer: str, *, name: str | None, text: str | None) -> dic
     return {**graph.model_dump(), "warnings": warnings}
 
 
-def capture(
-    request: Request,
+def read_capture(
     content: list[ResponseInputContentParam],
     *,
     name: str | None,
     text: str | None,
-) -> dict[str, Any] | JSONResponse:
+) -> dict[str, Any]:
     try:
         answer = models.read("capture", PROMPT, content, model_schema())
         return graph_from_answer(answer, name=name, text=text)
+    except ValueError:
+        raise CaptureInputError("No components were found in the input.") from None
+
+
+def capture_response(
+    request: Request, read: Callable[[], dict[str, Any]]
+) -> dict[str, Any] | JSONResponse:
+    try:
+        return read()
     except models.ModelError as exc:
         headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
         return problem(request, 503, exc.detail, headers)
-    except ValueError:
-        return problem(request, 422, "No components were found in the input.")
+    except CaptureInputError as exc:
+        return problem(request, 422, str(exc))
 
 
-@router.post("/api/capture/diagram", response_model=None)
-def capture_diagram(body: DiagramRequest, request: Request) -> dict[str, Any] | JSONResponse:
+def read_diagram(body: DiagramRequest) -> dict[str, Any]:
     try:
         image = base64.b64decode(body.data, validate=True)
     except binascii.Error, ValueError:
-        return problem(request, 422, "Image data must be valid base64.")
+        raise CaptureInputError("Image data must be valid base64.") from None
     if len(image) > MAX_IMAGE:
-        return problem(request, 422, "Image must be at most 5 MB.")
+        raise CaptureInputError("Image must be at most 5 MB.")
     if image.startswith(b"\x89PNG\r\n\x1a\n"):
         mime = "image/png"
     elif image.startswith(b"\xff\xd8\xff"):
@@ -201,17 +213,25 @@ def capture_diagram(body: DiagramRequest, request: Request) -> dict[str, Any] | 
     elif image.startswith(b"RIFF") and image[8:12] == b"WEBP":
         mime = "image/webp"
     else:
-        return problem(request, 422, "Image must be PNG, JPEG, or WebP.")
-    return capture(
-        request,
+        raise CaptureInputError("Image must be PNG, JPEG, or WebP.")
+    return read_capture(
         [{"type": "input_image", "image_url": f"data:{mime};base64,{body.data}", "detail": "high"}],
         name=body.name,
         text=None,
     )
 
 
+def read_description(body: DescriptionRequest) -> dict[str, Any]:
+    return read_capture([{"type": "input_text", "text": body.text}], name=None, text=body.text)
+
+
+@router.post("/api/capture/diagram", response_model=None)
+def capture_diagram(body: DiagramRequest, request: Request) -> dict[str, Any] | JSONResponse:
+    return capture_response(request, lambda: read_diagram(body))
+
+
 @router.post("/api/capture/description", response_model=None)
 def capture_description(
     body: DescriptionRequest, request: Request
 ) -> dict[str, Any] | JSONResponse:
-    return capture(request, [{"type": "input_text", "text": body.text}], name=None, text=body.text)
+    return capture_response(request, lambda: read_description(body))
