@@ -268,3 +268,33 @@ def test_observed_access_is_not_silently_removed() -> None:
     with pytest.raises(ValueError, match="bypass"):
         morph(graph, "aws", [Access(node_id="read-data", access="write")])
     assert graph == original
+
+
+def test_revoking_preserved_gateway_route_is_rejected() -> None:
+    graph = morph(
+        Graph.model_validate(graph_data()), "aws", [Access(node_id="read-data", access="read")]
+    ).graph
+    gateway_route = next(edge for edge in graph.connections if edge.target == "read-data")
+    gateway_route.evidence.status = "stated"
+
+    with pytest.raises(ValueError, match="bypass"):
+        morph(graph, "aws", [])
+
+
+def test_reachable_unselected_resource_is_rejected() -> None:
+    data = graph_data()
+    data["connections"].append(
+        {
+            "id": "public-to-private",
+            "source": "read-data",
+            "target": "write-data",
+            "evidence": {"source": "diagram", "status": "observed"},
+        }
+    )
+
+    with pytest.raises(ValueError, match="bypass"):
+        morph(
+            Graph.model_validate(data),
+            "aws",
+            [Access(node_id="read-data", access="read")],
+        )
