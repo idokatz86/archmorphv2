@@ -1,0 +1,118 @@
+from datetime import date
+from pathlib import Path
+from typing import Literal, Self
+
+from fastapi import APIRouter
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Cloud = Literal["aws", "azure", "gcp"]
+CapabilityName = Literal[
+    "virtual_machine",
+    "serverless_container",
+    "managed_kubernetes",
+    "function",
+    "object_storage",
+    "block_storage",
+    "file_storage",
+    "postgresql_database",
+    "key_value_database",
+    "in_memory_cache",
+    "queue",
+    "publish_subscribe_topic",
+    "event_stream",
+    "load_balancer",
+    "cdn",
+    "secret_store",
+]
+
+
+class CatalogModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Service(CatalogModel):
+    name: str = Field(min_length=1)
+    terraform_type: str = Field(min_length=1)
+    documentation: AnyHttpUrl
+
+    @field_validator("documentation")
+    @classmethod
+    def documentation_must_use_https(cls, value: AnyHttpUrl) -> AnyHttpUrl:
+        if value.scheme != "https":
+            raise ValueError("documentation must use HTTPS")
+        return value
+
+
+class Comparison(CatalogModel):
+    clouds: tuple[Cloud, Cloud]
+    verdict: Literal["equivalent", "works_with_changes"]
+    differences: list[str] = Field(min_length=1)
+
+    @field_validator("differences")
+    @classmethod
+    def differences_must_not_be_blank(cls, value: list[str]) -> list[str]:
+        if any(not difference.strip() for difference in value):
+            raise ValueError("differences must not be blank")
+        return value
+
+
+class Capability(CatalogModel):
+    name: CapabilityName
+    services: dict[Cloud, Service]
+    comparisons: list[Comparison]
+
+    @model_validator(mode="after")
+    def validate_coverage(self) -> Self:
+        if set(self.services) != {"aws", "azure", "gcp"}:
+            raise ValueError("each capability must cover all three clouds")
+        prefixes = {"aws": "aws_", "azure": "azurerm_", "gcp": "google_"}
+        for cloud, service in self.services.items():
+            if not service.terraform_type.startswith(prefixes[cloud]):
+                raise ValueError(f"Terraform type does not match cloud: {cloud}")
+        pairs = [frozenset(comparison.clouds) for comparison in self.comparisons]
+        if len(pairs) != 3 or set(pairs) != {
+            frozenset(("aws", "azure")),
+            frozenset(("aws", "gcp")),
+            frozenset(("azure", "gcp")),
+        }:
+            raise ValueError("each cloud pair must be compared exactly once")
+        return self
+
+
+class Catalog(CatalogModel):
+    last_verified: date
+    capabilities: list[Capability]
+
+    @model_validator(mode="after")
+    def validate_catalog(self) -> Self:
+        names = [capability.name for capability in self.capabilities]
+        if len(names) != 16 or len(set(names)) != 16:
+            raise ValueError("catalog must contain each of the 16 capabilities once")
+        types = [
+            service.terraform_type
+            for capability in self.capabilities
+            for service in capability.services.values()
+        ]
+        if len(types) != len(set(types)):
+            raise ValueError("Terraform types must be unique")
+        return self
+
+
+catalog = Catalog.model_validate_json(Path(__file__).with_name("catalog.json").read_text())
+
+
+def lookup_terraform_type(terraform_type: str) -> Capability | None:
+    for capability in catalog.capabilities:
+        if any(
+            service.terraform_type == terraform_type for service in capability.services.values()
+        ):
+            return capability
+    return None
+
+
+router = APIRouter()
+
+
+@router.get("/api/catalog")
+def get_catalog() -> Catalog:
+    return catalog

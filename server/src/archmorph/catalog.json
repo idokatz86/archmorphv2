@@ -1,0 +1,213 @@
+{
+  "last_verified": "2026-12-27",
+  "capabilities": [
+    {
+      "name": "virtual_machine",
+      "services": {
+        "aws": {"name": "Amazon EC2", "terraform_type": "aws_instance", "documentation": "https://docs.aws.amazon.com/ec2/"},
+        "azure": {"name": "Azure Virtual Machines", "terraform_type": "azurerm_linux_virtual_machine", "documentation": "https://learn.microsoft.com/en-us/azure/virtual-machines/overview"},
+        "gcp": {"name": "Compute Engine", "terraform_type": "google_compute_instance", "documentation": "https://cloud.google.com/compute/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Instance images, machine sizes and attached identity configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Machine types, images and instance identity configuration differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["VM sizes, images and managed identity configuration differ."]}
+      ]
+    },
+    {
+      "name": "serverless_container",
+      "services": {
+        "aws": {"name": "Amazon ECS on AWS Fargate", "terraform_type": "aws_ecs_service", "documentation": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html"},
+        "azure": {"name": "Azure Container Apps", "terraform_type": "azurerm_container_app", "documentation": "https://learn.microsoft.com/en-us/azure/container-apps/overview"},
+        "gcp": {"name": "Cloud Run", "terraform_type": "google_cloud_run_v2_service", "documentation": "https://cloud.google.com/run/docs/overview/what-is-cloud-run"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["ECS task definitions and service scaling must be adapted to Container Apps revisions and scaling rules."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["ECS task definitions and scaling must be adapted to Cloud Run revisions and request concurrency."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Ingress, scaling rules and request concurrency configuration differ."]}
+      ]
+    },
+    {
+      "name": "managed_kubernetes",
+      "services": {
+        "aws": {"name": "Amazon EKS", "terraform_type": "aws_eks_cluster", "documentation": "https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html"},
+        "azure": {"name": "Azure Kubernetes Service", "terraform_type": "azurerm_kubernetes_cluster", "documentation": "https://learn.microsoft.com/en-us/azure/aks/what-is-aks"},
+        "gcp": {"name": "Google Kubernetes Engine", "terraform_type": "google_container_cluster", "documentation": "https://cloud.google.com/kubernetes-engine/docs/concepts/kubernetes-engine-overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Ingress controllers, storage classes and workload identity integration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Load balancer integration, storage classes and workload identity differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Cluster networking, storage classes and workload identity integration differ."]}
+      ]
+    },
+    {
+      "name": "function",
+      "services": {
+        "aws": {"name": "AWS Lambda", "terraform_type": "aws_lambda_function", "documentation": "https://docs.aws.amazon.com/lambda/latest/dg/welcome.html"},
+        "azure": {"name": "Azure Functions", "terraform_type": "azurerm_linux_function_app", "documentation": "https://learn.microsoft.com/en-us/azure/azure-functions/functions-overview"},
+        "gcp": {"name": "Cloud Run functions", "terraform_type": "google_cloudfunctions2_function", "documentation": "https://cloud.google.com/functions/docs/concepts/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Function handlers, trigger bindings and execution limits differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Handler signatures, event formats and concurrency settings differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Trigger bindings, event formats and execution limits differ."]}
+      ]
+    },
+    {
+      "name": "object_storage",
+      "services": {
+        "aws": {"name": "Amazon S3", "terraform_type": "aws_s3_bucket", "documentation": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html"},
+        "azure": {"name": "Azure Blob Storage", "terraform_type": "azurerm_storage_container", "documentation": "https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blobs-introduction"},
+        "gcp": {"name": "Cloud Storage", "terraform_type": "google_storage_bucket", "documentation": "https://cloud.google.com/storage/docs/introduction"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["S3 APIs and bucket policies must be replaced with Blob APIs and Azure authorization."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["S3 APIs, bucket policies and event integrations differ from Cloud Storage."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Blob containers and access APIs differ from Cloud Storage buckets and APIs."]}
+      ]
+    },
+    {
+      "name": "block_storage",
+      "services": {
+        "aws": {"name": "Amazon EBS", "terraform_type": "aws_ebs_volume", "documentation": "https://docs.aws.amazon.com/ebs/latest/userguide/what-is-ebs.html"},
+        "azure": {"name": "Azure Managed Disks", "terraform_type": "azurerm_managed_disk", "documentation": "https://learn.microsoft.com/en-us/azure/virtual-machines/managed-disks-overview"},
+        "gcp": {"name": "Google Cloud Hyperdisk", "terraform_type": "google_compute_disk", "documentation": "https://cloud.google.com/compute/docs/disks/hyperdisks"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Disk performance tiers, attachment limits and snapshot management differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Volume types, provisioned performance and disk attachment constraints differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Disk SKUs, performance provisioning and snapshot workflows differ."]}
+      ]
+    },
+    {
+      "name": "file_storage",
+      "services": {
+        "aws": {"name": "Amazon EFS", "terraform_type": "aws_efs_file_system", "documentation": "https://docs.aws.amazon.com/efs/latest/ug/whatisefs.html"},
+        "azure": {"name": "Azure Files", "terraform_type": "azurerm_storage_share", "documentation": "https://learn.microsoft.com/en-us/azure/storage/files/storage-files-introduction"},
+        "gcp": {"name": "Filestore", "terraform_type": "google_filestore_instance", "documentation": "https://cloud.google.com/filestore/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["EFS uses NFS; Azure Files protocol, authentication and tier selection must be configured for the workload."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Capacity provisioning, performance tiers and network mount configuration differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure Files supports SMB and NFS shares; Filestore uses NFS, so SMB workloads need changes."]}
+      ]
+    },
+    {
+      "name": "postgresql_database",
+      "services": {
+        "aws": {"name": "Amazon RDS for PostgreSQL", "terraform_type": "aws_db_instance", "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html"},
+        "azure": {"name": "Azure Database for PostgreSQL Flexible Server", "terraform_type": "azurerm_postgresql_flexible_server", "documentation": "https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/overview"},
+        "gcp": {"name": "Cloud SQL for PostgreSQL", "terraform_type": "google_sql_database_instance", "documentation": "https://cloud.google.com/sql/docs/postgres/introduction"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Supported PostgreSQL extensions, authentication and high availability configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Supported extensions, administrative privileges and failover configuration differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Supported extensions, networking and backup configuration differ."]}
+      ]
+    },
+    {
+      "name": "key_value_database",
+      "services": {
+        "aws": {"name": "Amazon DynamoDB", "terraform_type": "aws_dynamodb_table", "documentation": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html"},
+        "azure": {"name": "Azure Cosmos DB for NoSQL", "terraform_type": "azurerm_cosmosdb_sql_container", "documentation": "https://learn.microsoft.com/en-us/azure/cosmos-db/nosql/introduction"},
+        "gcp": {"name": "Firestore", "terraform_type": "google_firestore_database", "documentation": "https://cloud.google.com/firestore/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Partition keys, query APIs, consistency options and throughput pricing differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["DynamoDB tables and access patterns must be redesigned for Firestore documents and queries."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Document models, query APIs, indexing and consistency choices differ."]}
+      ]
+    },
+    {
+      "name": "in_memory_cache",
+      "services": {
+        "aws": {"name": "Amazon ElastiCache", "terraform_type": "aws_elasticache_replication_group", "documentation": "https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/WhatIs.html"},
+        "azure": {"name": "Azure Managed Redis", "terraform_type": "azurerm_managed_redis", "documentation": "https://learn.microsoft.com/en-us/azure/redis/overview"},
+        "gcp": {"name": "Memorystore for Redis", "terraform_type": "google_redis_instance", "documentation": "https://cloud.google.com/memorystore/docs/redis/redis-overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["ElastiCache supports Valkey and Redis OSS, while Azure Managed Redis uses Redis Enterprise; Valkey workloads require an engine change and compatibility validation."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Engine versions, cluster topology and network access differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Supported Redis features, clustering and authentication options differ."]}
+      ]
+    },
+    {
+      "name": "queue",
+      "services": {
+        "aws": {"name": "Amazon SQS", "terraform_type": "aws_sqs_queue", "documentation": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html"},
+        "azure": {"name": "Azure Service Bus queues", "terraform_type": "azurerm_servicebus_queue", "documentation": "https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-messaging-overview"},
+        "gcp": {"name": "Cloud Tasks", "terraform_type": "google_cloud_tasks_queue", "documentation": "https://cloud.google.com/tasks/docs/dual-overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Ordering, deduplication, delivery locks and message retention differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["SQS consumers poll messages; Cloud Tasks dispatches tasks to configured handlers."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Service Bus receivers pull messages, while Cloud Tasks dispatches tasks to handlers; ordering and retries differ."]}
+      ]
+    },
+    {
+      "name": "publish_subscribe_topic",
+      "services": {
+        "aws": {"name": "Amazon SNS", "terraform_type": "aws_sns_topic", "documentation": "https://docs.aws.amazon.com/sns/latest/dg/welcome.html"},
+        "azure": {"name": "Azure Service Bus topics", "terraform_type": "azurerm_servicebus_topic", "documentation": "https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-messaging-overview"},
+        "gcp": {"name": "Pub/Sub", "terraform_type": "google_pubsub_topic", "documentation": "https://cloud.google.com/pubsub/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Subscriber delivery, filtering, ordering and message retention differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Subscription delivery models, ordering and filtering configuration differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Subscription filters, ordering and acknowledgement behavior differ."]}
+      ]
+    },
+    {
+      "name": "event_stream",
+      "services": {
+        "aws": {"name": "Amazon Kinesis Data Streams", "terraform_type": "aws_kinesis_stream", "documentation": "https://docs.aws.amazon.com/streams/latest/dev/introduction.html"},
+        "azure": {"name": "Azure Event Hubs", "terraform_type": "azurerm_eventhub", "documentation": "https://learn.microsoft.com/en-us/azure/event-hubs/event-hubs-about"},
+        "gcp": {"name": "Managed Service for Apache Kafka", "terraform_type": "google_managed_kafka_cluster", "documentation": "https://cloud.google.com/managed-service-for-apache-kafka/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Shard and partition management, consumer checkpoints and retention configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Kinesis shards and its consumer API differ from Kafka topics, partitions and consumer offsets."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Event Hubs namespaces and throughput configuration differ from provisioned Kafka cluster capacity and administration."]}
+      ]
+    },
+    {
+      "name": "load_balancer",
+      "services": {
+        "aws": {"name": "Elastic Load Balancing", "terraform_type": "aws_lb", "documentation": "https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/what-is-load-balancing.html"},
+        "azure": {"name": "Azure Load Balancer", "terraform_type": "azurerm_lb", "documentation": "https://learn.microsoft.com/en-us/azure/load-balancer/load-balancer-overview"},
+        "gcp": {"name": "Cloud Load Balancing", "terraform_type": "google_compute_forwarding_rule", "documentation": "https://cloud.google.com/load-balancing/docs/load-balancing-overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["AWS offers application and network load balancers; Azure Load Balancer operates at layer 4."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Load balancer types, regional or global scope, and backend configuration differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure Load Balancer is layer 4; Google Cloud also offers application load balancers with different configuration."]}
+      ]
+    },
+    {
+      "name": "cdn",
+      "services": {
+        "aws": {"name": "Amazon CloudFront", "terraform_type": "aws_cloudfront_distribution", "documentation": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html"},
+        "azure": {"name": "Azure Front Door", "terraform_type": "azurerm_cdn_frontdoor_profile", "documentation": "https://learn.microsoft.com/en-us/azure/frontdoor/front-door-overview"},
+        "gcp": {"name": "Cloud CDN", "terraform_type": "google_compute_backend_service", "documentation": "https://cloud.google.com/cdn/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Cache policies, origin configuration and edge routing rules differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud CDN is configured on a load balancer backend; CloudFront uses distributions and cache behaviors."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Front Door routing and caching policies differ from Cloud CDN load balancer backend configuration."]}
+      ]
+    },
+    {
+      "name": "secret_store",
+      "services": {
+        "aws": {"name": "AWS Secrets Manager", "terraform_type": "aws_secretsmanager_secret", "documentation": "https://docs.aws.amazon.com/secretsmanager/latest/userguide/intro.html"},
+        "azure": {"name": "Azure Key Vault", "terraform_type": "azurerm_key_vault_secret", "documentation": "https://learn.microsoft.com/en-us/azure/key-vault/secrets/about-secrets"},
+        "gcp": {"name": "Secret Manager", "terraform_type": "google_secret_manager_secret", "documentation": "https://cloud.google.com/secret-manager/docs/overview"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Secret access policies, SDKs and rotation integrations differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Secret versioning, access control and rotation integrations differ."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Vault-based organization, secret versioning and access control differ."]}
+      ]
+    }
+  ]
+}
