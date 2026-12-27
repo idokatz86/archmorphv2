@@ -1,0 +1,178 @@
+import { useRef, useState } from "react";
+import { type GraphData, isGraph } from "./GraphView";
+import type { Cloud } from "./StudioSteps";
+
+type MorphEntry = {
+  node_id: string;
+  original_kind: string;
+  new_kind: string;
+  verdict: string;
+  differences: string[];
+  location_required: boolean;
+};
+
+export type MorphResult = {
+  graph: GraphData;
+  report?: { entries: MorphEntry[] };
+  added?: { node_id: string; risk: string; control: string }[];
+};
+
+export type Design = {
+  formatVersion: 1;
+  terraform: string;
+  original: GraphData | null;
+  warnings: string[];
+  variant: MorphResult | null;
+  variantDescription: string;
+  version: "original" | "variant";
+  cloud: Cloud;
+  morphType: "cloud" | "agent-ready";
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+function isMorph(value: unknown): value is MorphResult {
+  if (!isRecord(value) || !isGraph(value.graph)) return false;
+  if (
+    value.report !== undefined &&
+    (!isRecord(value.report) ||
+      !Array.isArray(value.report.entries) ||
+      !value.report.entries.every(
+        (entry: unknown) =>
+          isRecord(entry) &&
+          typeof entry.node_id === "string" &&
+          typeof entry.original_kind === "string" &&
+          typeof entry.new_kind === "string" &&
+          typeof entry.verdict === "string" &&
+          strings(entry.differences) &&
+          typeof entry.location_required === "boolean",
+      ))
+  )
+    return false;
+  return (
+    value.added === undefined ||
+    (Array.isArray(value.added) &&
+      value.added.every(
+        (entry: unknown) =>
+          isRecord(entry) &&
+          typeof entry.node_id === "string" &&
+          typeof entry.risk === "string" &&
+          typeof entry.control === "string",
+      ))
+  );
+}
+
+function isDesign(value: unknown): value is Design {
+  return (
+    isRecord(value) &&
+    value.formatVersion === 1 &&
+    typeof value.terraform === "string" &&
+    (value.original === null || isGraph(value.original)) &&
+    strings(value.warnings) &&
+    (value.variant === null || (value.original !== null && isMorph(value.variant))) &&
+    typeof value.variantDescription === "string" &&
+    (value.version === "original" || (value.version === "variant" && value.variant !== null)) &&
+    (value.cloud === "aws" || value.cloud === "azure" || value.cloud === "gcp") &&
+    (value.morphType === "cloud" || value.morphType === "agent-ready")
+  );
+}
+
+export function DesignFiles({
+  design,
+  onOpen,
+}: {
+  design: Design;
+  onOpen: (design: Design) => void;
+}) {
+  const serialized = JSON.stringify(design);
+  const saved = useRef(serialized);
+  const latest = useRef(serialized);
+  const sequence = useRef(0);
+  latest.current = serialized;
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState(false);
+
+  function save() {
+    const url = URL.createObjectURL(new Blob([serialized], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "archmorph-design.json";
+    link.click();
+    URL.revokeObjectURL(url);
+    saved.current = serialized;
+    setError(false);
+    setMessage("Design downloaded.");
+  }
+
+  async function open(file: File | undefined) {
+    if (!file) return;
+    const current = ++sequence.current;
+    if (file.size > 5 * 1024 * 1024) {
+      setError(true);
+      setMessage("This file is larger than 5 MB.");
+      return;
+    }
+    if (
+      latest.current !== saved.current &&
+      !window.confirm("Discard unsaved work and open this design?")
+    )
+      return;
+    setError(true);
+    const before = latest.current;
+    try {
+      const data: unknown = JSON.parse(await file.text());
+      if (current !== sequence.current) return;
+      if (latest.current !== before) {
+        setMessage("Your work changed while opening the file. Try again.");
+      } else if (!isRecord(data) || data.formatVersion !== 1) {
+        setMessage("Unsupported design format version.");
+      } else if (!isDesign(data)) {
+        setMessage("This design contains invalid data or an invalid graph.");
+      } else {
+        saved.current = JSON.stringify({
+          formatVersion: data.formatVersion,
+          terraform: data.terraform,
+          original: data.original,
+          warnings: data.warnings,
+          variant: data.variant,
+          variantDescription: data.variantDescription,
+          version: data.version,
+          cloud: data.cloud,
+          morphType: data.morphType,
+        });
+        onOpen(data);
+        setError(false);
+        setMessage("Design opened.");
+      }
+    } catch {
+      if (current === sequence.current) setMessage("Could not read the file as valid JSON.");
+    }
+  }
+
+  return (
+    <section className="studio-step" aria-labelledby="design-files-title">
+      <h3 id="design-files-title">Design file</h3>
+      <p>The saved file contains your Terraform text. Keep it somewhere safe.</p>
+      <div className="button-row">
+        <button type="button" onClick={save}>
+          Save design
+        </button>
+        <label className="open-design">
+          Open design
+          <input
+            type="file"
+            accept=".json,application/json"
+            onChange={(event) => {
+              void open(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+        </label>
+      </div>
+      {message && <p role={error ? "alert" : "status"}>{message}</p>}
+    </section>
+  );
+}

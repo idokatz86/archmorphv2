@@ -39,6 +39,35 @@ test("explains when graph data does not match the graph format", () => {
   expect(screen.getByRole("alert").textContent).toContain("This graph is invalid");
 });
 
+test("layouts graph IDs that are special JavaScript property names", () => {
+  const graph = {
+    nodes: ["__proto__", "constructor"].map((id) => ({
+      id,
+      name: id,
+      kind: "service",
+      provider: "aws",
+      region: null,
+      evidence: { source: "input", status: "observed" },
+    })),
+    connections: [
+      {
+        id: "edge",
+        source: "__proto__",
+        target: "constructor",
+        evidence: { source: "input", status: "observed" },
+      },
+    ],
+  };
+  const { unmount } = render(<GraphView graph={graph} />);
+  expect(canvas.nodes).toHaveLength(2);
+  expect(
+    canvas.nodes.every(
+      (node) => Number.isFinite(node.position.x) && Number.isFinite(node.position.y),
+    ),
+  ).toBe(true);
+  unmount();
+});
+
 test("shows degraded and unknown impact and the unambiguous failure path", () => {
   const graph = {
     nodes: [
