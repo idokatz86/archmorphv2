@@ -43,7 +43,7 @@ def create_app(web_dist: Path = WEB_DIST) -> FastAPI:
     configure_error_handling(app)
 
     include_features(app)
-    app.mount("/mcp", mcp_app)
+    app.router.routes.extend(mcp_app.routes)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

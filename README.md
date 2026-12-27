@@ -28,6 +28,10 @@ cd server && uv run uvicorn archmorph.app:app --reload
 
 Open <http://localhost:8000>.
 
+MCP clients can connect over Streamable HTTP at `http://localhost:8000/mcp`.
+Set `MCP_ALLOWED_HOSTS` to a comma-separated list of accepted host headers when deploying
+under another hostname. Requests with an `Origin` header are rejected by default.
+
 API responses include an `X-Request-ID` header. Errors use `application/problem+json`
 with `type`, `title`, `status`, `detail`, and a `request_id` matching that header.
 Validation errors also include an `errors` list with `field` and `message` entries.

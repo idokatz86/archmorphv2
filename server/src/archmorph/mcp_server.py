@@ -1,9 +1,11 @@
 import os
-from typing import Any
+from collections.abc import Mapping
+from typing import Annotated, Any, cast
 
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from pydantic import BaseModel, TypeAdapter, ValidationError, WithJsonSchema
 from starlette.applications import Starlette
 
 from archmorph.agent_ready import Access, agent_ready
@@ -14,6 +16,46 @@ from archmorph.compare import compare_graphs
 from archmorph.graph import Graph
 from archmorph.morph import morph_cloud
 from archmorph.stress import Failure, analyze_failure
+
+
+def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
+    definitions = schema.pop("$defs", {})
+
+    def inline(value: Any) -> Any:
+        if isinstance(value, dict):
+            reference = value.get("$ref")
+            if isinstance(reference, str) and reference.startswith("#/$defs/"):
+                return inline(definitions[reference.rsplit("/", 1)[-1]])
+            return {key: inline(item) for key, item in value.items() if key != "$defs"}
+        if isinstance(value, list):
+            return [inline(item) for item in value]
+        return value
+
+    return cast(dict[str, Any], inline(schema))
+
+
+def _model_input(model: type[BaseModel]) -> Any:
+    return WithJsonSchema(_inline_refs(model.model_json_schema()), mode="validation")
+
+
+GraphInput = Annotated[Any, _model_input(Graph)]
+FailureInput = Annotated[Any, _model_input(Failure)]
+AccessInput = Annotated[Any, _model_input(Access)]
+FilesInput = Annotated[
+    Any,
+    WithJsonSchema(
+        {"type": "object", "additionalProperties": {"type": "string"}},
+        mode="validation",
+    ),
+]
+CloudInput = Annotated[
+    Any,
+    WithJsonSchema(TypeAdapter(Cloud).json_schema(), mode="validation"),
+]
+AgentReadyCloudInput = Annotated[
+    Any,
+    WithJsonSchema(TypeAdapter(AgentReadyCloud).json_schema(), mode="validation"),
+]
 
 server = MCPServer("Archmorph", version="0.1.0")
 
@@ -52,9 +94,13 @@ def _allowed_hosts() -> list[str]:
     ),
     annotations=READ_ONLY,
 )
-def capture_terraform_tool(files: dict[str, str]) -> CallToolResult:
+def capture_terraform_tool(files: FilesInput) -> CallToolResult:
+    if not isinstance(files, Mapping) or any(
+        not isinstance(name, str) or not isinstance(text, str) for name, text in files.items()
+    ):
+        return _error("Provide files as an object mapping relative .tf paths to Terraform text.")
     try:
-        graph, warnings = capture_terraform_with_warnings(files)
+        graph, warnings = capture_terraform_with_warnings(cast(dict[str, str], files))
     except CaptureError:
         return _error(
             "Terraform input is invalid. Use up to 50 plain relative .tf files, "
@@ -78,9 +124,13 @@ def capture_terraform_tool(files: dict[str, str]) -> CallToolResult:
     ),
     annotations=READ_ONLY,
 )
-def move_to_cloud_tool(graph: Graph, target_cloud: Cloud) -> CallToolResult:
+def move_to_cloud_tool(graph: GraphInput, target_cloud: CloudInput) -> CallToolResult:
     try:
+        graph = Graph.model_validate(graph)
+        target_cloud = TypeAdapter(Cloud).validate_python(target_cloud)
         result = morph_cloud(graph, target_cloud)
+    except ValidationError:
+        return _error("Provide a valid graph and target_cloud set to aws, azure, or gcp.")
     except Exception:
         return _error("Cloud mapping failed. Check the graph and target cloud, then retry.")
     data = result.model_dump(mode="json")
@@ -101,12 +151,20 @@ def move_to_cloud_tool(graph: Graph, target_cloud: Cloud) -> CallToolResult:
     annotations=READ_ONLY,
 )
 def make_agent_ready_tool(
-    graph: Graph,
-    cloud: AgentReadyCloud,
-    access: list[Access] | None = None,
+    graph: GraphInput,
+    cloud: AgentReadyCloudInput,
+    access: list[AccessInput] | None = None,
 ) -> CallToolResult:
     try:
+        graph = Graph.model_validate(graph)
+        cloud = TypeAdapter(AgentReadyCloud).validate_python(cloud)
+        access = TypeAdapter(list[Access]).validate_python(access or [])
         result = agent_ready(graph, cloud, access or [])
+    except ValidationError:
+        return _error(
+            "Provide a valid graph, cloud set to aws, azure, or gcp, and access targets "
+            "with node_id and read or write access."
+        )
     except ValueError as exc:
         return _error(
             f"Cannot make this graph agent-ready: {exc}. Check the graph and access targets."
@@ -125,14 +183,21 @@ def make_agent_ready_tool(
     name="test_failure",
     title="Test a failure",
     description=(
-        "Use to calculate the impact of a node, zone, or region failure in a graph. "
+        "Use when calculating the impact of a node, zone, or region failure in a graph. "
         "Do not use for penetration testing or exploit attempts."
     ),
     annotations=READ_ONLY,
 )
-def test_failure_tool(graph: Graph, failure: Failure) -> CallToolResult:
+def test_failure_tool(graph: GraphInput, failure: FailureInput) -> CallToolResult:
     try:
+        graph = Graph.model_validate(graph)
+        failure = Failure.model_validate(failure)
         result = analyze_failure(graph, failure)
+    except ValidationError:
+        return _error(
+            "Provide a valid graph and a failure with type node, zone, or region "
+            "and a non-blank value."
+        )
     except ValueError as exc:
         return _error(
             f"Cannot calculate this failure: {exc}. Check the failure value against the graph."
@@ -153,14 +218,20 @@ def test_failure_tool(graph: Graph, failure: Failure) -> CallToolResult:
     name="compare_graphs",
     title="Compare graphs",
     description=(
-        "Use to compare two architecture graphs and report their differences. "
+        "Use when comparing two architecture graphs and reporting their differences. "
         "Do not use when the user asks to modify or deploy either graph."
     ),
     annotations=READ_ONLY,
 )
-def compare_graphs_tool(before: Graph, after: Graph) -> CallToolResult:
+def compare_graphs_tool(before: GraphInput, after: GraphInput) -> CallToolResult:
     try:
+        before = Graph.model_validate(before)
+        after = Graph.model_validate(after)
         result = compare_graphs(before, after)
+    except ValidationError:
+        return _error(
+            "Provide valid before and after graphs with unique IDs and valid connections."
+        )
     except Exception:
         return _error("Graph comparison failed. Check both graphs and retry.")
     data = result.model_dump(mode="json")
@@ -173,7 +244,7 @@ def compare_graphs_tool(before: Graph, after: Graph) -> CallToolResult:
 
 def create_mcp_app() -> Starlette:
     return server.streamable_http_app(
-        streamable_http_path="/",
+        streamable_http_path="/mcp",
         stateless_http=True,
         transport_security=TransportSecuritySettings(
             allowed_hosts=_allowed_hosts(),
