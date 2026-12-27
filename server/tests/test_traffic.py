@@ -86,6 +86,41 @@ def test_buffer_warning_applies_to_each_buffer_kind(kind: str) -> None:
     assert analyze_traffic(graph, "buffer", 2).affected[0].buffer_warning
 
 
+def test_load_balancer_lists_direct_service_receiver() -> None:
+    graph = Graph(
+        nodes=[node("balancer", "aws_lb"), node("service", "aws_ecs_service")],
+        connections=[edge("service", "balancer")],
+    )
+
+    result = analyze_traffic(graph, "balancer", 2)
+
+    assert [effect.node_id for effect in result.affected] == ["balancer"]
+    assert [receiver.model_dump() for receiver in result.affected[0].possible_receivers] == [
+        {"node_id": "service", "depends_on": "balancer"}
+    ]
+    assert "run the test again starting at one of them" in result.assumption
+
+
+def test_queue_lists_producer_and_consumer_without_following_them() -> None:
+    graph = Graph(
+        nodes=[
+            node("queue", "aws_sqs_queue"),
+            node("producer", "aws_ecs_service"),
+            node("consumer", "aws_lambda_function"),
+        ],
+        connections=[edge("producer", "queue"), edge("consumer", "queue")],
+    )
+
+    result = analyze_traffic(graph, "queue", 2)
+
+    assert [effect.node_id for effect in result.affected] == ["queue"]
+    assert [receiver.model_dump() for receiver in result.affected[0].possible_receivers] == [
+        {"node_id": "consumer", "depends_on": "queue"},
+        {"node_id": "producer", "depends_on": "queue"},
+    ]
+    assert "cannot distinguish producers from consumers" in result.assumption
+
+
 def test_api_validation_and_bounds() -> None:
     client = TestClient(create_app())
     graph = Graph(nodes=[node("entry", "aws_instance")]).model_dump()

@@ -23,6 +23,14 @@ STATUSES: dict[ScalingMode, TrafficStatus] = {
     "unknown": "unknown",
 }
 BUFFERS = {"queue", "publish_subscribe_topic", "event_stream"}
+POSSIBLE_RECEIVER_CAPABILITIES = {
+    "load_balancer",
+    "cdn",
+    "api_gateway",
+    "queue",
+    "publish_subscribe_topic",
+    "event_stream",
+}
 
 
 class TrafficRequest(BaseModel):
@@ -33,6 +41,11 @@ class TrafficRequest(BaseModel):
     multiplier: float = Field(strict=True)
 
 
+class PossibleReceiver(BaseModel):
+    node_id: str
+    depends_on: str
+
+
 class TrafficEffect(BaseModel):
     node_id: str
     path: list[str]
@@ -40,6 +53,7 @@ class TrafficEffect(BaseModel):
     note: str
     status: TrafficStatus
     buffer_warning: str | None = None
+    possible_receivers: list[PossibleReceiver] = Field(default_factory=list)
 
 
 class TrafficResult(BaseModel):
@@ -56,10 +70,13 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
         raise ValueError("node_id does not match any node")
 
     dependencies: dict[str, list[str]] = defaultdict(list)
+    dependents: dict[str, list[str]] = defaultdict(list)
     for connection in graph.connections:
         dependencies[connection.source].append(connection.target)
+        dependents[connection.target].append(connection.source)
     for targets in dependencies.values():
         targets.sort()
+    dependents = {target: sorted(set(sources)) for target, sources in dependents.items()}
 
     parents: dict[str, str | None] = {node_id: None}
     pending = deque([node_id])
@@ -89,6 +106,15 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
             mode = "unknown"
             note = "Service type is not in the catalog."
         parent = parents[current]
+        possible_receivers = (
+            [
+                PossibleReceiver(node_id=source, depends_on=current)
+                for source in dependents.get(current, [])
+                if source not in parents
+            ]
+            if match and match[0].name in POSSIBLE_RECEIVER_CAPABILITIES
+            else []
+        )
         crosses_buffer[current] = (parent is not None and crosses_buffer[parent]) or (
             match is not None and match[0].name in BUFFERS
         )
@@ -104,6 +130,7 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
                     if crosses_buffer[current]
                     else None
                 ),
+                possible_receivers=possible_receivers,
             )
         )
     affected.sort(key=lambda effect: (effect.status != "likely_bottleneck", effect.node_id))
@@ -112,7 +139,9 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
         assumption=(
             "The multiplier is passed on unchanged as a worst case because the graph does not "
             "know about caching, batching or queues. Scaling notes describe the catalog's main "
-            "Terraform type; other types may differ."
+            "Terraform type; other types may differ. Possible receivers may also receive the "
+            "load; run the test again starting at one of them. The graph cannot distinguish "
+            "producers from consumers."
         ),
         affected=affected,
     )

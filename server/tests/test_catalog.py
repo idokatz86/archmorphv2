@@ -74,6 +74,25 @@ def test_plan_dependent_scaling_is_configured(terraform_type: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("terraform_type", "mode", "note_fragment"),
+    [
+        ("azurerm_container_app", "automatic", "HTTP ingress"),
+        ("aws_efs_file_system", "configured", "Elastic throughput"),
+        ("azurerm_nat_gateway", "automatic", "SNAT port"),
+    ],
+)
+def test_scaling_facts_match_service_behavior(
+    terraform_type: str, mode: str, note_fragment: str
+) -> None:
+    match = resolve_terraform_type(terraform_type)
+    assert match is not None
+    capability, cloud = match
+    scaling = capability.services[cloud].scaling
+    assert scaling.mode == mode
+    assert note_fragment in scaling.note
+
+
+@pytest.mark.parametrize(
     ("other_type", "capability_name"),
     [
         ("aws_rds_cluster", "postgresql_database"),

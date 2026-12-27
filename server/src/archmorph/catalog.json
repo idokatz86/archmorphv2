@@ -23,7 +23,7 @@
         "aws": {"name": "Amazon ECS on AWS Fargate",         "terraform_type": "aws_ecs_service",
         "scaling": {"mode": "configured", "note": "Check service auto scaling policies and task limits."}, "documentation": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html"},
         "azure": {"name": "Azure Container Apps",         "terraform_type": "azurerm_container_app",
-        "scaling": {"mode": "configured", "note": "Check scale rules and maximum replicas."}, "documentation": "https://learn.microsoft.com/en-us/azure/container-apps/overview"},
+        "scaling": {"mode": "automatic", "note": "HTTP ingress scales by default; check replica limits and custom rules for non-HTTP workloads."}, "documentation": "https://learn.microsoft.com/en-us/azure/container-apps/overview"},
         "gcp": {"name": "Cloud Run",         "terraform_type": "google_cloud_run_v2_service",
         "scaling": {"mode": "automatic", "note": "Check maximum instances and request concurrency."}, "documentation": "https://cloud.google.com/run/docs/overview/what-is-cloud-run", "other_types": ["google_cloud_run_service"]}
       },
@@ -101,7 +101,7 @@
       "name": "file_storage",
       "services": {
         "aws": {"name": "Amazon EFS",         "terraform_type": "aws_efs_file_system",
-        "scaling": {"mode": "automatic", "note": "Check throughput mode and file system quotas."}, "documentation": "https://docs.aws.amazon.com/efs/latest/ug/whatisefs.html"},
+        "scaling": {"mode": "configured", "note": "Check Elastic throughput configuration and file system quotas."}, "documentation": "https://docs.aws.amazon.com/efs/latest/ug/whatisefs.html"},
         "azure": {"name": "Azure Files",         "terraform_type": "azurerm_storage_share",
         "scaling": {"mode": "configured", "note": "Check share billing model, capacity and performance limits."}, "documentation": "https://learn.microsoft.com/en-us/azure/storage/files/storage-files-introduction"},
         "gcp": {"name": "Filestore",         "terraform_type": "google_filestore_instance",
@@ -311,7 +311,7 @@
         "aws": {"name": "Amazon VPC NAT Gateway",         "terraform_type": "aws_nat_gateway",
         "scaling": {"mode": "automatic", "note": "Check bandwidth and connections per destination."}, "documentation": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html"},
         "azure": {"name": "Azure NAT Gateway",         "terraform_type": "azurerm_nat_gateway",
-        "scaling": {"mode": "configured", "note": "Check SNAT port availability and public IP configuration."}, "documentation": "https://learn.microsoft.com/en-us/azure/nat-gateway/nat-overview"},
+        "scaling": {"mode": "automatic", "note": "Check SNAT port availability and public IP configuration."}, "documentation": "https://learn.microsoft.com/en-us/azure/nat-gateway/nat-overview"},
         "gcp": {"name": "Cloud NAT",         "terraform_type": "google_compute_router_nat",
         "scaling": {"mode": "configured", "note": "Check NAT IP and port allocation settings."}, "documentation": "https://cloud.google.com/nat/docs/overview"}
       },
