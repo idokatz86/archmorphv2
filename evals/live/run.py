@@ -46,6 +46,9 @@ def score(answer: dict[str, Any], body: dict[str, Any]) -> tuple[dict[str, int],
     ]
     expected = {tuple(pair) for pair in answer["connections"]}
     actual = {(found.get(c["source"]), found.get(c["target"])) for c in body["connections"]}
+    repeated = len(body["connections"]) - len(actual)
+    if repeated:
+        problems.append(f"the same connection appears again: {repeated}")
     problems += [f"missed connection: {a} -> {b}" for a, b in sorted(expected - actual)]
     problems += [f"invented connection: {a} -> {b}" for a, b in sorted(actual - expected, key=str)]
     kinds = [
@@ -56,12 +59,12 @@ def score(answer: dict[str, Any], body: dict[str, Any]) -> tuple[dict[str, int],
     return {
         "expected": len(answer["components"]) + len(expected),
         "right": sum(kinds) + len(expected & actual),
-        "invented": len(body["nodes"]) - len(found) + len(actual - expected),
+        "invented": len(body["nodes"]) - len(found) + len(actual - expected) + repeated,
     }, problems
 
 
 def main() -> int:
-    repeats = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+    repeats = max(1, int(sys.argv[1])) if len(sys.argv) > 1 else 1
     answers = json.loads((HERE / "answers.json").read_text())
     files = {path.stem: path for path in (HERE / "cases").iterdir()}
     if files.keys() != answers.keys():
