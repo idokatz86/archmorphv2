@@ -42,20 +42,24 @@ def test_traffic_paths_modes_cycles_and_buffers() -> None:
     result = analyze_traffic(graph, "entry", 10)
     effects = {effect.node_id: effect for effect in result.affected}
     assert [effect.node_id for effect in result.affected] == [
-        "database", "a", "b", "entry", "network", "queue", "unknown"
+        "database",
+        "a",
+        "b",
+        "entry",
+        "network",
+        "queue",
+        "unknown",
     ]
     assert effects["database"].path == ["entry", "queue", "a", "database"]
     assert (effects["database"].scaling_mode, effects["database"].status) == (
-        "fixed", "likely_bottleneck"
+        "fixed",
+        "likely_bottleneck",
     )
-    assert (effects["a"].scaling_mode, effects["a"].status) == (
-        "configured", "needs_configuration"
-    )
-    assert (effects["entry"].scaling_mode, effects["entry"].status) == (
-        "automatic", "check_limits"
-    )
+    assert (effects["a"].scaling_mode, effects["a"].status) == ("configured", "needs_configuration")
+    assert (effects["entry"].scaling_mode, effects["entry"].status) == ("automatic", "check_limits")
     assert (effects["network"].scaling_mode, effects["network"].status) == (
-        "not_applicable", "not_affected"
+        "not_applicable",
+        "not_affected",
     )
     assert (effects["unknown"].scaling_mode, effects["unknown"].status) == ("unknown", "unknown")
     assert effects["database"].buffer_warning
@@ -63,17 +67,22 @@ def test_traffic_paths_modes_cycles_and_buffers() -> None:
     assert effects["entry"].buffer_warning is None
     assert "unchanged" in result.assumption
     assert "caching, batching or queues" in result.assumption
-    assert analyze_traffic(
-        Graph(nodes=list(reversed(graph.nodes)), connections=list(reversed(graph.connections))),
-        "entry",
-        10,
-    ) == result
+    assert (
+        analyze_traffic(
+            Graph(nodes=list(reversed(graph.nodes)), connections=list(reversed(graph.connections))),
+            "entry",
+            10,
+        )
+        == result
+    )
 
 
 @pytest.mark.parametrize("kind", ["aws_sqs_queue", "aws_sns_topic", "aws_kinesis_stream"])
 def test_buffer_warning_applies_to_each_buffer_kind(kind: str) -> None:
-    graph = Graph(nodes=[node("buffer", kind), node("consumer", "aws_instance")],
-                  connections=[edge("buffer", "consumer")])
+    graph = Graph(
+        nodes=[node("buffer", kind), node("consumer", "aws_instance")],
+        connections=[edge("buffer", "consumer")],
+    )
     assert analyze_traffic(graph, "buffer", 2).affected[0].buffer_warning
 
 
@@ -88,10 +97,13 @@ def test_api_validation_and_bounds() -> None:
         response = client.post("/api/stress/traffic", json={**request, "multiplier": multiplier})
         assert response.status_code == 422
         assert "greater than 1 and at most 1000" in response.json()["detail"]
-    for multiplier in ["2", True, None]:
-        assert client.post(
-            "/api/stress/traffic", json={**request, "multiplier": multiplier}
-        ).status_code == 422
+    for invalid_multiplier in ["2", True, None]:
+        assert (
+            client.post(
+                "/api/stress/traffic", json={**request, "multiplier": invalid_multiplier}
+            ).status_code
+            == 422
+        )
     response = client.post("/api/stress/traffic", json={**request, "node_id": "missing"})
     assert response.status_code == 422
     assert "node_id" in response.json()["detail"]

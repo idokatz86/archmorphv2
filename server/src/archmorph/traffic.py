@@ -71,6 +71,7 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
                 pending.append(target)
 
     affected = []
+    crosses_buffer: dict[str, bool] = {}
     for current in parents:
         path = []
         ancestor: str | None = current
@@ -87,10 +88,9 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
         else:
             mode = "unknown"
             note = "Service type is not in the catalog."
-        crosses_buffer = any(
-            (path_match := resolve_terraform_type(nodes[item].kind)) is not None
-            and path_match[0].name in BUFFERS
-            for item in path
+        parent = parents[current]
+        crosses_buffer[current] = (parent is not None and crosses_buffer[parent]) or (
+            match is not None and match[0].name in BUFFERS
         )
         affected.append(
             TrafficEffect(
@@ -101,7 +101,7 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
                 status=STATUSES[mode],
                 buffer_warning=(
                     "A queue, topic or stream can absorb a peak, but not lasting growth."
-                    if crosses_buffer
+                    if crosses_buffer[current]
                     else None
                 ),
             )
@@ -111,7 +111,8 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
         multiplier=multiplier,
         assumption=(
             "The multiplier is passed on unchanged as a worst case because the graph does not "
-            "know about caching, batching or queues."
+            "know about caching, batching or queues. Scaling notes describe the catalog's main "
+            "Terraform type; other types may differ."
         ),
         affected=affected,
     )
