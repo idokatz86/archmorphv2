@@ -111,26 +111,30 @@ def _literal_string(tree: Tree[Any]) -> str | None:
     return "".join(result)
 
 
-def _literal_zone_values(tree: Tree[Any]) -> tuple[list[str], bool]:
+def _literal_zone_values(tree: Tree[Any]) -> tuple[list[str], bool, bool]:
     if tree.data == "expr_term" and len(tree.children) == 1 and isinstance(tree.children[0], Tree):
         tree = tree.children[0]
     if tree.data == "tuple":
         values: list[str] = []
         not_literal = False
+        blank = False
         for child in tree.children:
             if not isinstance(child, Tree):
                 not_literal = True
                 continue
-            value, invalid = _literal_zone_values(child)
+            if child.data == "new_line_or_comment":
+                continue
+            value, invalid, child_blank = _literal_zone_values(child)
             values.extend(value)
             not_literal = not_literal or invalid
-        return values, not_literal
+            blank = blank or child_blank
+        return values, not_literal, blank
     string_value = _literal_string(tree)
     if string_value is not None:
-        return [string_value], False
+        return ([string_value], False, False) if string_value.strip() else ([], False, True)
     if tree.data == "int_lit" and len(tree.children) == 1:
-        return [str(tree.children[0])], False
-    return [], True
+        return [str(tree.children[0])], False, False
+    return [], True, False
 
 
 def _attributes(body: Tree[Any]) -> dict[str, Tree[Any]]:
@@ -560,11 +564,17 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
             providers.get(provider_key),
         )
         zones: list[str] = []
+        incomplete_zone_list = False
         for key in ("availability_zone", "availability_zones", "zone", "zones"):
             if key in attrs:
-                values, not_literal = _literal_zone_values(_value(attrs[key]))
+                value = _value(attrs[key])
+                values, not_literal, blank = _literal_zone_values(value)
                 zones.extend(values)
-                if not_literal:
+                if value.data == "expr_term" and len(value.children) == 1:
+                    value = value.children[0] if isinstance(value.children[0], Tree) else value
+                if value.data == "tuple" and not_literal:
+                    incomplete_zone_list = True
+                if not_literal or blank:
                     warnings.append(f"{filename}:{attrs[key].meta.line}: {key} was not expanded")
         nodes.append(
             Node(
@@ -573,7 +583,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 kind=kind,
                 provider=_provider(kind),
                 region=region,
-                zones=zones,
+                zones=[] if incomplete_zone_list else zones,
                 evidence=Evidence(source=f"{filename}:{block.meta.line}", status="observed"),
             )
         )
