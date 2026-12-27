@@ -1,0 +1,111 @@
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from archmorph.app import create_app
+from archmorph.catalog import Catalog, catalog, lookup_terraform_type
+
+
+def catalog_data() -> dict[str, Any]:
+    return catalog.model_dump(mode="json")
+
+
+def test_catalog_contents_and_lookup() -> None:
+    assert len(catalog.capabilities) == 16
+    resource_types = set()
+    for capability in catalog.capabilities:
+        assert set(capability.services) == {"aws", "azure", "gcp"}
+        assert len(capability.comparisons) == 3
+        assert {frozenset(pair.clouds) for pair in capability.comparisons} == {
+            frozenset(("aws", "azure")),
+            frozenset(("aws", "gcp")),
+            frozenset(("azure", "gcp")),
+        }
+        for comparison in capability.comparisons:
+            assert comparison.verdict in {"equivalent", "works_with_changes"}
+            assert comparison.differences
+            assert all(difference.strip() for difference in comparison.differences)
+        for service in capability.services.values():
+            assert str(service.documentation).startswith("https://")
+            assert service.terraform_type not in resource_types
+            resource_types.add(service.terraform_type)
+            assert lookup_terraform_type(service.terraform_type) == capability
+
+    assert lookup_terraform_type("aws_unknown") is None
+    assert lookup_terraform_type(" AWS_LAMBDA_FUNCTION ") is None
+
+
+def test_aws_to_azure_cache_engine_migration() -> None:
+    capability = next(item for item in catalog.capabilities if item.name == "in_memory_cache")
+    comparison = next(
+        pair for pair in capability.comparisons if set(pair.clouds) == {"aws", "azure"}
+    )
+    difference = " ".join(comparison.differences)
+
+    assert "Valkey" in difference
+    assert "Redis OSS" in difference
+    assert "Redis Enterprise" in difference
+    assert "engine change" in difference
+    assert "compatibility" in difference
+
+
+def test_api_serves_catalog_before_static_files(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text("web")
+    response = TestClient(create_app(tmp_path)).get("/api/catalog")
+
+    assert response.status_code == 200
+    assert response.json() == catalog_data()
+    assert response.json()["last_verified"]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "missing_capability",
+        "duplicate_capability",
+        "missing_cloud",
+        "duplicate_resource",
+        "wrong_resource_provider",
+        "duplicate_pair",
+        "same_cloud_pair",
+        "missing_difference",
+        "blank_difference",
+        "invalid_verdict",
+        "insecure_link",
+    ],
+)
+def test_invalid_catalog_is_rejected(mutation: str) -> None:
+    data = deepcopy(catalog_data())
+    capabilities = data["capabilities"]
+    first = capabilities[0]
+    if mutation == "missing_capability":
+        capabilities.pop()
+    elif mutation == "duplicate_capability":
+        capabilities[-1] = deepcopy(first)
+    elif mutation == "missing_cloud":
+        del first["services"]["gcp"]
+    elif mutation == "duplicate_resource":
+        capabilities[1]["services"]["aws"]["terraform_type"] = first["services"]["aws"][
+            "terraform_type"
+        ]
+    elif mutation == "wrong_resource_provider":
+        first["services"]["aws"]["terraform_type"] = "google_compute_instance"
+    elif mutation == "duplicate_pair":
+        first["comparisons"][1] = deepcopy(first["comparisons"][0])
+    elif mutation == "same_cloud_pair":
+        first["comparisons"][0]["clouds"] = ["aws", "aws"]
+    elif mutation == "missing_difference":
+        first["comparisons"][0]["differences"] = []
+    elif mutation == "blank_difference":
+        first["comparisons"][0]["differences"] = ["  "]
+    elif mutation == "invalid_verdict":
+        first["comparisons"][0]["verdict"] = "unsupported"
+    elif mutation == "insecure_link":
+        first["services"]["aws"]["documentation"] = "http://example.com"
+
+    with pytest.raises(ValidationError):
+        Catalog.model_validate(data)
