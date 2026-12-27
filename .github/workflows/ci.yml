@@ -31,6 +31,7 @@ jobs:
       - run: uv run ruff format --check --config ruff.toml .
       - run: uv run mypy --config-file mypy.ini
       - run: uv run pytest -c pytest.ini
+      - run: uv run python ../evals/run.py
 
   web:
     runs-on: ubuntu-latest

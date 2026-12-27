@@ -1,0 +1,66 @@
+{
+  "about": "References in nested blocks, a transitive dependency, and one location written as plain text while another is a reference.",
+  "nodes": {
+    "azurerm_resource_group.app": "azurerm_resource_group",
+    "azurerm_servicebus_namespace.bus": "azurerm_servicebus_namespace",
+    "azurerm_servicebus_queue.incoming": "azurerm_servicebus_queue",
+    "azurerm_postgresql_flexible_server.orders": "azurerm_postgresql_flexible_server",
+    "azurerm_container_app.api": "azurerm_container_app"
+  },
+  "providers": {
+    "azurerm_resource_group.app": "azure",
+    "azurerm_servicebus_namespace.bus": "azure",
+    "azurerm_servicebus_queue.incoming": "azure",
+    "azurerm_postgresql_flexible_server.orders": "azure",
+    "azurerm_container_app.api": "azure"
+  },
+  "regions": {
+    "azurerm_resource_group.app": "swedencentral",
+    "azurerm_servicebus_namespace.bus": null,
+    "azurerm_servicebus_queue.incoming": null,
+    "azurerm_postgresql_flexible_server.orders": "swedencentral",
+    "azurerm_container_app.api": null
+  },
+  "connections": [
+    [
+      "azurerm_servicebus_namespace.bus",
+      "azurerm_resource_group.app"
+    ],
+    [
+      "azurerm_servicebus_queue.incoming",
+      "azurerm_servicebus_namespace.bus"
+    ],
+    [
+      "azurerm_postgresql_flexible_server.orders",
+      "azurerm_resource_group.app"
+    ],
+    [
+      "azurerm_container_app.api",
+      "azurerm_resource_group.app"
+    ],
+    [
+      "azurerm_container_app.api",
+      "azurerm_postgresql_flexible_server.orders"
+    ],
+    [
+      "azurerm_container_app.api",
+      "azurerm_servicebus_queue.incoming"
+    ]
+  ],
+  "node_failure": {
+    "fail": "azurerm_servicebus_namespace.bus",
+    "failed": [
+      "azurerm_container_app.api",
+      "azurerm_servicebus_namespace.bus",
+      "azurerm_servicebus_queue.incoming"
+    ]
+  },
+  "morph": {
+    "target": "aws",
+    "unsupported": [
+      "azurerm_resource_group.app",
+      "azurerm_servicebus_namespace.bus"
+    ]
+  },
+  "warnings_at": []
+}

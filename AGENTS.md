@@ -12,6 +12,7 @@ uv sync --locked
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest
+uv run python ../evals/run.py
 
 # in web/
 npm ci
@@ -27,6 +28,7 @@ uv run --no-project --with pytest==9.2.0 pytest scripts/tests
 
 - **Stay simple.** Prefer deleting to adding. No new service, database, framework or abstraction without a reason written in the issue.
 - **One place for logic.** Web, REST, MCP and A2A call the same operations.
+- **One module per feature.** A server feature is a module with a `router`. `create_app` finds it, so do not edit `app.py`.
 - **Evidence.** Every fact in the graph records its source and whether it was observed, inferred or stated by the user.
 - **Calculate, then explain.** Costs, capacity and failure results come from code. Models explain and propose.
 - **No fake success.** If a model, price or tool is unavailable, return a clear error or degraded state.

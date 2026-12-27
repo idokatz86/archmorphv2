@@ -1,0 +1,36 @@
+{
+  "about": "A reference inside a string template, the same target twice, a commented resource, and text that only looks like a reference.",
+  "nodes": {
+    "google_pubsub_topic.events": "google_pubsub_topic",
+    "google_cloud_run_v2_service.worker": "google_cloud_run_v2_service",
+    "google_storage_bucket.note": "google_storage_bucket"
+  },
+  "providers": {
+    "google_pubsub_topic.events": "gcp",
+    "google_cloud_run_v2_service.worker": "gcp",
+    "google_storage_bucket.note": "gcp"
+  },
+  "regions": {
+    "google_pubsub_topic.events": "europe-west1",
+    "google_cloud_run_v2_service.worker": "europe-west4",
+    "google_storage_bucket.note": "EU"
+  },
+  "connections": [
+    [
+      "google_cloud_run_v2_service.worker",
+      "google_pubsub_topic.events"
+    ]
+  ],
+  "node_failure": {
+    "fail": "google_pubsub_topic.events",
+    "failed": [
+      "google_cloud_run_v2_service.worker",
+      "google_pubsub_topic.events"
+    ]
+  },
+  "morph": {
+    "target": "azure",
+    "unsupported": []
+  },
+  "warnings_at": []
+}
