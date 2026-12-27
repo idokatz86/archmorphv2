@@ -53,6 +53,24 @@ def test_paths_are_shortest_stable_and_follow_dependency_direction() -> None:
     )
 
 
+def test_shorter_path_wins_over_lexically_earlier_longer_path() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ("root", "a", "b", "middle", "end")],
+        connections=[
+            edge("root", "a"),
+            edge("a", "middle"),
+            edge("middle", "end"),
+            edge("root", "b"),
+            edge("b", "end"),
+        ],
+    )
+
+    result = analyze_compromise(graph, "root")
+    end = next(item for item in result.reachable if item.node_id == "end")
+    assert end.path == ["root", "b", "end"]
+    assert end.steps == 2
+
+
 def test_classifies_sensitive_non_sensitive_and_unknown_catalog_types() -> None:
     graph = Graph(
         nodes=[
@@ -94,6 +112,8 @@ def test_marks_approval_and_tool_gateway_on_the_path() -> None:
     assert result.limits == [
         "Reach is based on dependencies only.",
         "Network rules, permissions and software flaws are not checked.",
+        "Components that only depend on this one, such as a service behind a load balancer, "
+        "are not listed.",
     ]
 
 
@@ -126,6 +146,8 @@ def test_api_accepts_graph_and_returns_compromise_paths() -> None:
     assert body["limits"] == [
         "Reach is based on dependencies only.",
         "Network rules, permissions and software flaws are not checked.",
+        "Components that only depend on this one, such as a service behind a load balancer, "
+        "are not listed.",
     ]
 
 

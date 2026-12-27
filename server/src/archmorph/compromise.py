@@ -12,6 +12,8 @@ router = APIRouter(prefix="/api/stress", tags=["stress"])
 LIMITS = [
     "Reach is based on dependencies only.",
     "Network rules, permissions and software flaws are not checked.",
+    "Components that only depend on this one, such as a service behind a load balancer, "
+    "are not listed.",
 ]
 
 
