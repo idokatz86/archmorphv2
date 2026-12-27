@@ -85,7 +85,7 @@ def test_zone_failure_distinguishes_failed_degraded_and_unknown() -> None:
         ("lost", "failed", ["lost"]),
         ("partial", "degraded", ["partial"]),
     ]
-    assert result.unknown == ["unknown"]
+    assert result.unknown == ["known-affected", "unknown"]
     assert (result.total, result.affected_count, result.unaffected_count) == (7, 5, 1)
 
 

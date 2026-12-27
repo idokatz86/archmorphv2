@@ -39,8 +39,8 @@ class Effect(BaseModel):
 class FailureResult(BaseModel):
     """Paths run from the directly impacted node to the affected node.
 
-    Unknown nodes are not included in the unaffected count. Nodes with unknown
-    locations that are affected through dependencies appear only in affected.
+    Unknown nodes are not included in the unaffected count. A node can be both
+    unknown by location and affected through a dependency.
     """
 
     affected: list[Effect]
@@ -110,13 +110,12 @@ def analyze_failure(graph: Graph, failure: Failure) -> FailureResult:
             current = parents[current]
         affected.append(Effect(node_id=node_id, status=statuses[node_id], path=path[::-1]))
 
-    unknown.difference_update(statuses)
     return FailureResult(
         affected=affected,
         unknown=sorted(unknown),
         total=len(graph.nodes),
         affected_count=len(affected),
-        unaffected_count=len(graph.nodes) - len(affected) - len(unknown),
+        unaffected_count=len(graph.nodes) - len(statuses.keys() | unknown),
     )
 
 
