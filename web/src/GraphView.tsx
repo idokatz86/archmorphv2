@@ -30,6 +30,7 @@ type GraphNode = {
   kind: string;
   provider: Provider;
   region: string | null;
+  zones?: string[];
   evidence: Evidence;
 };
 

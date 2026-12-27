@@ -37,6 +37,9 @@ resource "aws_iam_role" "application" {}
   await expect(page.getByText(/module block was not expanded/)).toBeVisible();
   await page.getByRole("button", { name: "Morph graph" }).click();
   await expect(page.getByRole("status")).toContainText("Morph complete. Request ID:");
+  await expect(page.getByText(/New version: Cloud morph · AZURE/)).toBeVisible();
+  await page.getByLabel("Cloud", { exact: true }).selectOption("gcp");
+  await expect(page.getByText(/New version: Cloud morph · AZURE/)).toBeVisible();
   await expect(page.locator('.react-flow__node[data-id="aws_iam_role.application"]')).toContainText(
     "Unsupported",
   );
@@ -68,6 +71,9 @@ resource "aws_iam_role" "application" {}
     path: testInfo.outputPath("studio-failure.png"),
     contentType: "image/png",
   });
+  await page.getByLabel("Fail a").selectOption("region");
+  await expect(page.getByText(/Failure path:/)).toHaveCount(0);
+  await expect(page.getByText(/affected;.*unaffected/)).toHaveCount(0);
 });
 
 test("invalid Terraform keeps the input and can be retried", async ({ page }) => {
@@ -93,6 +99,11 @@ test("agent-ready morph and location failures use the captured graph", async ({ 
   await expect(
     page.locator(".react-flow__node").filter({ hasText: "Agent runtime" }),
   ).toContainText("Added");
+  await page.getByLabel("Fail a").selectOption("zone");
+  await expect(page.getByText(/This graph has no zone information/)).toBeVisible();
+  await page.getByLabel("Zone name").fill("us-east-1a");
+  await page.getByRole("button", { name: "Test failure" }).click();
+  await expect(page.getByRole("alert")).toContainText("failure does not match any node");
   await page.getByLabel("Fail a").selectOption("region");
   await page.getByLabel("Region name").fill("us-east-1");
   await page.getByRole("button", { name: "Test failure" }).click();

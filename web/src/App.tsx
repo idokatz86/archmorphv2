@@ -43,6 +43,7 @@ export function App() {
   const [original, setOriginal] = useState<GraphData | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [variant, setVariant] = useState<MorphResult | null>(null);
+  const [variantDescription, setVariantDescription] = useState("");
   const [version, setVersion] = useState<"original" | "variant">("original");
   const [cloud, setCloud] = useState<Cloud>("azure");
   const [morphType, setMorphType] = useState<"cloud" | "agent-ready">("cloud");
@@ -116,6 +117,9 @@ export function App() {
         : { graph: original, cloud, access: [] };
     void post<MorphResult>(`/api/morph/${morphType}`, body, "Morph complete.", (data) => {
       setVariant(data);
+      setVariantDescription(
+        `${morphType === "cloud" ? "Cloud morph" : "Agent-ready"} · ${cloud.toUpperCase()}`,
+      );
       setVersion("variant");
       setStress(null);
       setFailureValue("");
@@ -265,12 +269,16 @@ export function App() {
                 invalidate();
                 setFailureType(event.target.value as typeof failureType);
                 setFailureValue("");
+                setStress(null);
               }}
             >
               <option value="node">Node</option>
               <option value="zone">Zone</option>
               <option value="region">Region</option>
             </select>
+            {failureType === "zone" && graph?.nodes.every((node) => !node.zones?.length) && (
+              <p>This graph has no zone information, so a zone failure cannot be matched.</p>
+            )}
             <label htmlFor="failure-value">
               {failureType === "node"
                 ? "Component"
@@ -285,6 +293,7 @@ export function App() {
                 onChange={(event) => {
                   invalidate();
                   setFailureValue(event.target.value);
+                  setStress(null);
                 }}
               >
                 {!graph?.nodes.length && <option value="">No components</option>}
@@ -301,6 +310,7 @@ export function App() {
                 onChange={(event) => {
                   invalidate();
                   setFailureValue(event.target.value);
+                  setStress(null);
                 }}
               />
             )}
@@ -363,6 +373,12 @@ export function App() {
               New version
             </label>
           </fieldset>
+        )}
+        {variant && (
+          <p>
+            New version: {variantDescription}. Verdicts and differences describe this morph, even
+            when viewing the original.
+          </p>
         )}
         <GraphView graph={graph ?? exampleGraph} annotations={graph ? annotations : undefined} />
       </section>
