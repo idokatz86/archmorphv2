@@ -14,7 +14,7 @@ People decide what to build. Copilot cloud agents write the code. Code checks th
 
 All of these must be true:
 
-- The author is the Copilot cloud agent, and the pull request closes an `autopilot` issue opened by the owner.
+- The Copilot cloud agent opened it, and it closes an `autopilot` issue opened by the owner. GitHub may show the owner as the author, so the conductor checks which app opened it.
 - The agent has finished, and Copilot has reviewed the latest commit.
 - `ci-ok` passed on that commit, and no other check is failing or still running.
 - There are no unresolved comments and no requested changes.

@@ -26,6 +26,7 @@ GOOD = PullRequest(
     number=7,
     node_id="PR_7",
     author="copilot-swe-agent[bot]",
+    by_agent=True,
     base="main",
     branch="copilot/x",
     head="abc",
@@ -51,6 +52,7 @@ HELD_RUN = {
 REVERT = replace(
     GOOD,
     author=f"{APP}[bot]",
+    by_agent=False,
     has_owner_task=False,
     agent_finished=False,
     reviewed_heads=set(),
@@ -64,8 +66,7 @@ def test_finished_green_agent_pull_request_is_ready() -> None:
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ({"author": "copilot-swe-agent"}, "not the Copilot cloud agent"),
-        ({"author": "stranger"}, "not the Copilot cloud agent"),
+        ({"author": "idokatz86", "by_agent": False}, "not by the Copilot cloud agent"),
         ({"from_fork": True}, "same-repository"),
         ({"base": "other"}, "same-repository"),
         ({"has_owner_task": False}, "no linked issue"),
@@ -226,7 +227,24 @@ def test_a_refused_start_does_not_stop_other_merges() -> None:
     assert "pulls/8/merge" in writes
 
 
-def test_details_are_loaded_only_for_the_agent_and_the_conductor() -> None:
+@pytest.mark.parametrize(
+    ("author", "app", "expected"),
+    [
+        ("copilot-swe-agent[bot]", None, True),
+        ("idokatz86", {"slug": "copilot-swe-agent"}, True),
+        ("idokatz86", None, False),
+        ("idokatz86", {"slug": "another-app"}, False),
+        ("stranger", {"slug": "copilot-swe-agent"}, False),
+        ("copilot-swe-agent", None, False),
+    ],
+)
+def test_who_opened_the_pull_request(author: str, app: Any, expected: bool) -> None:
+    issue = {"performed_via_github_app": app}
+    conductor = Conductor("idokatz86/archmorphv2", APP, True, lambda *_: issue)
+    assert conductor.opened_by_agent(7, author) is expected
+
+
+def test_details_are_not_loaded_for_strangers() -> None:
     authors = [("copilot-swe-agent", "Bot"), ("copilot-swe-agent", "User"), (APP, "Bot")]
     nodes = [
         {"number": i, "author": {"login": name, "__typename": kind}}
