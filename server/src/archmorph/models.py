@@ -1,7 +1,9 @@
+import atexit
 import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -10,7 +12,7 @@ from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from openai import OpenAI
 from openai.types.responses import ResponseInputContentParam
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error.archmorph.models")
 logging.getLogger("openai").setLevel(logging.WARNING)
 
 
@@ -23,6 +25,8 @@ class ModelSettings:
 
 ROLES = {"capture": ModelSettings("capture", "low", 16000)}
 _slots = threading.BoundedSemaphore(4)
+_credential_lock = threading.Lock()
+_token_provider: Callable[[], str] | None = None
 
 
 class ModelError(Exception):
@@ -30,6 +34,21 @@ class ModelError(Exception):
         self.detail = detail
         self.retry_after = retry_after
         super().__init__(detail)
+
+
+def token_provider() -> Callable[[], str]:
+    global _token_provider
+    with _credential_lock:
+        if _token_provider is None:
+            credential = DefaultAzureCredential()
+            try:
+                provider = get_bearer_token_provider(credential, "https://ai.azure.com/.default")
+            except Exception:
+                credential.close()
+                raise
+            atexit.register(credential.close)
+            _token_provider = provider
+        return _token_provider
 
 
 def read(
@@ -46,30 +65,25 @@ def read(
     input_tokens = output_tokens = 0
     try:
         settings = ROLES[role]
-        credential = DefaultAzureCredential()
-        try:
-            token_provider = get_bearer_token_provider(credential, "https://ai.azure.com/.default")
-            with OpenAI(
-                base_url=endpoint, api_key=token_provider, timeout=60, max_retries=1
-            ) as client:
-                response = client.responses.create(
-                    model=settings.deployment,
-                    store=False,
-                    instructions=instructions,
-                    reasoning={"effort": settings.reasoning_effort},
-                    max_output_tokens=settings.max_output_tokens,
-                    input=[{"role": "user", "content": content}],
-                    text={
-                        "format": {
-                            "type": "json_schema",
-                            "name": "architecture",
-                            "strict": True,
-                            "schema": schema,
-                        }
-                    },
-                )
-        finally:
-            credential.close()
+        with OpenAI(
+            base_url=endpoint, api_key=token_provider(), timeout=60, max_retries=1
+        ) as client:
+            response = client.responses.create(
+                model=settings.deployment,
+                store=False,
+                instructions=instructions,
+                reasoning={"effort": settings.reasoning_effort},
+                max_output_tokens=settings.max_output_tokens,
+                input=[{"role": "user", "content": content}],
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "architecture",
+                        "strict": True,
+                        "schema": schema,
+                    }
+                },
+            )
         if response.usage:
             input_tokens = response.usage.input_tokens
             output_tokens = response.usage.output_tokens

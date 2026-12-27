@@ -1,6 +1,9 @@
 import base64
 import json
 import logging
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -102,13 +105,47 @@ def test_schema_contains_exact_catalog_types() -> None:
     schema = model_schema()
     allowed = schema["$defs"]["ModelNode"]["properties"]["kind"]["anyOf"]
     expected = {
-        value
+        service.terraform_type
         for capability in catalog.capabilities
         for service in capability.services.values()
-        for value in [service.terraform_type, *service.other_types]
     }
     assert set(allowed[0]["enum"]) == expected
     assert allowed[1] == {"type": "null"}
+
+
+def test_instructions_offer_catalog_services_and_main_types(
+    client: TestClient, fake_model: list[dict[str, Any]]
+) -> None:
+    assert client.post("/api/capture/description", json={"text": TEXT}).status_code == 200
+    instructions = fake_model[0]["instructions"]
+    services = [
+        service for capability in catalog.capabilities for service in capability.services.values()
+    ]
+    lines = instructions.split("Services:\n", 1)[1].splitlines()
+    assert lines == [f"{service.name} = {service.terraform_type}" for service in services]
+    offered_types = {line.rsplit(" = ", 1)[1] for line in lines}
+    for service in services:
+        for other_type in service.other_types:
+            assert other_type not in offered_types
+    assert "common short name or older name" in instructions
+    assert "never choose a similar service" in instructions
+    assert "component's own name" in instructions
+    assert "supporting quote should include both" in instructions
+
+
+def test_alternate_catalog_type_still_accepted(
+    client: TestClient, fake_model: list[dict[str, Any]], answer: dict[str, Any]
+) -> None:
+    alternate = next(
+        service.other_types[0]
+        for capability in catalog.capabilities
+        for service in capability.services.values()
+        if service.other_types
+    )
+    answer["nodes"][0]["kind"] = alternate
+    response = client.post("/api/capture/description", json={"text": TEXT})
+    assert response.status_code == 200
+    assert response.json()["nodes"][0]["kind"] == alternate
 
 
 def test_missing_node_is_removed_with_warning(
@@ -224,6 +261,7 @@ def test_model_failures_and_safe_logs(
     outcome: str,
 ) -> None:
     monkeypatch.setenv("ARCHMORPH_MODEL_ENDPOINT", "https://example.test")
+    monkeypatch.setattr(models, "_token_provider", None)
     monkeypatch.setattr(
         models, "DefaultAzureCredential", lambda: SimpleNamespace(close=lambda: None)
     )
@@ -269,3 +307,67 @@ def test_model_failures_and_safe_logs(
     assert "application" not in caplog.text
     assert "private answer" not in caplog.text
     assert "role=capture" in caplog.text
+
+
+def test_credential_and_provider_reused_across_concurrent_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    credentials: list[Any] = []
+    providers: list[Any] = []
+    monkeypatch.setattr(models, "_token_provider", None)
+
+    def credential() -> Any:
+        instance = SimpleNamespace(close=lambda: None)
+        credentials.append(instance)
+        return instance
+
+    def provider(instance: Any, scope: str) -> Any:
+        assert instance is credentials[0]
+        assert scope == "https://ai.azure.com/.default"
+
+        def result() -> str:
+            return "token"
+
+        providers.append(result)
+        return result
+
+    monkeypatch.setattr(models, "DefaultAzureCredential", credential)
+    monkeypatch.setattr(models, "get_bearer_token_provider", provider)
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(lambda _: models.token_provider(), range(32)))
+    assert len(credentials) == len(providers) == 1
+    assert all(result is providers[0] for result in results)
+
+
+def test_model_log_uses_uvicorn_configuration() -> None:
+    script = """
+import logging
+import logging.config
+from types import SimpleNamespace
+from uvicorn.config import LOGGING_CONFIG
+from archmorph import models
+
+logging.config.dictConfig(LOGGING_CONFIG)
+models.os.environ["ARCHMORPH_MODEL_ENDPOINT"] = "https://example.test"
+models.token_provider = lambda: lambda: "token"
+class Client:
+    def __init__(self, **kwargs):
+        self.responses = self
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        pass
+    def create(self, **kwargs):
+        logging.getLogger("openai").info("SDK payload")
+        return SimpleNamespace(status="completed", output=[], output_text="ok",
+                               usage=SimpleNamespace(input_tokens=42, output_tokens=7))
+models.OpenAI = Client
+models.read("capture", "private input", [], {})
+"""
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True
+    )
+    assert result.stderr.count("model role=capture input_tokens=42 output_tokens=7") == 1
+    assert "result=success" in result.stderr
+    assert "private input" not in result.stderr
+    assert "SDK payload" not in result.stderr
