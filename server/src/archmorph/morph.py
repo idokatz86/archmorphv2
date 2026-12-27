@@ -54,7 +54,9 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
         differences: list[str] = []
         location_required = False
 
-        if capability is None:
+        if node.provider == target_cloud:
+            verdict = "unchanged"
+        elif capability is None:
             verdict = "unsupported"
         elif capability.services[target_cloud].terraform_type == original_kind:
             verdict = "unchanged"
