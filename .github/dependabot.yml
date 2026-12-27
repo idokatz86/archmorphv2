@@ -18,3 +18,4 @@ updates:
     cooldown: { default-days: 7 }
     groups:
       web: { patterns: ["*"], update-types: [minor, patch] }
+# probe
