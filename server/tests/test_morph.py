@@ -64,7 +64,8 @@ def test_mixed_graph_preserves_unsupported_and_unchanged_nodes_and_connections()
     graph = Graph(
         nodes=[
             node("convert", "aws_instance", "aws"),
-            node("unknown", "custom_service", "azure"),
+            node("unknown", "custom_service", "gcp"),
+            node("target-unknown", "custom_service", "azure"),
             node("same", "azurerm_linux_virtual_machine", "azure"),
             node("gcp", "google_compute_instance", "gcp"),
         ],
@@ -84,22 +85,29 @@ def test_mixed_graph_preserves_unsupported_and_unchanged_nodes_and_connections()
     assert result.graph.connections == graph.connections
     assert result.graph.nodes[1] == graph.nodes[1]
     assert result.graph.nodes[2] == graph.nodes[2]
+    assert result.graph.nodes[3] == graph.nodes[3]
     assert [entry.node_id for entry in result.report.entries] == [
         "convert",
         "unknown",
+        "target-unknown",
         "same",
         "gcp",
     ]
     assert result.report.entries[1].verdict == "unsupported"
     assert result.report.entries[2].verdict == "unchanged"
+    assert result.report.entries[3].verdict == "unchanged"
     assert result.report.entries[1].differences == result.report.entries[2].differences == []
     assert not result.report.entries[1].location_required
     assert not result.report.entries[2].location_required
+    assert result.graph.nodes[2].region == "original-region"
+    assert result.graph.nodes[2].zones == ["original-zone"]
+    assert result.graph.nodes[2].evidence == graph.nodes[2].evidence
     assert result.report.totals["unsupported"] == 1
-    assert result.report.totals["unchanged"] == 1
-    assert sum(result.report.totals.values()) == 4
+    assert result.report.totals["unchanged"] == 2
+    assert sum(result.report.totals.values()) == 5
 
     result.graph.nodes[1].zones.append("new-zone")
+    result.graph.nodes[2].zones.append("new-zone")
     result.graph.connections[0].evidence.source = "changed"
     assert graph == before
 
