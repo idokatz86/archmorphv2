@@ -1,9 +1,11 @@
 from datetime import date
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from hcl2.api import loads
 
+import archmorph.ship as ship_module
 from archmorph.app import create_app
 from archmorph.graph import Graph
 from archmorph.ship import ship_graph
@@ -111,6 +113,41 @@ def test_names_are_valid_unique_and_order_independent() -> None:
     names = [next(iter(resource["aws_instance"])) for resource in resources]
     assert len(set(names)) == len(nodes)
     assert all(name.isascii() and name.isidentifier() for name in names)
+
+
+def test_names_preserve_suffix_collisions_across_bases() -> None:
+    names = ["x_2", "x", "x", "x", "x_2", "x", "x_3"]
+    graph = Graph.model_validate(
+        {"nodes": [node(str(i), name, "aws_instance", "aws") for i, name in enumerate(names)]}
+    )
+    resources = loads(ship_graph(graph).files["main.tf"])["resource"]
+    assert [next(iter(resource["aws_instance"])) for resource in resources] == [
+        "r_x_2",
+        "r_x",
+        "r_x_3",
+        "r_x_4",
+        "r_x_2_2",
+        "r_x_5",
+        "r_x_3_2",
+    ]
+
+
+def test_duplicate_names_do_not_restart_suffix_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    class CountingSet(set[str]):
+        checks = 0
+
+        def __contains__(self, value: object) -> bool:
+            type(self).checks += 1
+            return super().__contains__(value)
+
+    monkeypatch.setattr(ship_module, "set", CountingSet, raising=False)
+    graph = Graph.model_validate(
+        {"nodes": [node(f"{i:04}", "Web", "aws_instance", "aws") for i in range(200)]}
+    )
+    resources = loads(ship_graph(graph).files["main.tf"])["resource"]
+    names = [next(iter(resource["aws_instance"])) for resource in resources]
+    assert names == ["r_Web", *(f"r_Web_{i}" for i in range(2, 201))]
+    assert CountingSet.checks <= 3 * len(names)
 
 
 def test_hostile_text_cannot_escape_comments_or_markdown() -> None:

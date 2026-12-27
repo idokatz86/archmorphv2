@@ -61,6 +61,7 @@ def ship_graph(graph: Graph) -> ShipResult:
     unsupported: list[str] = []
     open_decisions: list[str] = []
     names: set[str] = set()
+    next_suffix: dict[str, int] = {}
     providers: set[Cloud] = set()
 
     for node in nodes:
@@ -92,10 +93,11 @@ def ship_graph(graph: Graph) -> ShipResult:
             )
         base = "r_" + (re.sub(r"[^a-zA-Z0-9_]+", "_", node.name).strip("_") or "resource")
         name = base
-        suffix = 2
+        suffix = next_suffix.get(base, 2)
         while name in names:
             name = f"{base}_{suffix}"
             suffix += 1
+        next_suffix[base] = suffix
         names.add(name)
         main.extend(
             [
