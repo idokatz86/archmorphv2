@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import type { CaptureKind } from "./CaptureStep";
 import { type GraphData, isGraph } from "./GraphView";
 import type { Cloud } from "./StudioSteps";
 
@@ -20,6 +21,8 @@ export type MorphResult = {
 export type Design = {
   formatVersion: 1;
   terraform: string;
+  captureKind?: CaptureKind;
+  description?: string;
   original: GraphData | null;
   warnings: string[];
   variant: MorphResult | null;
@@ -74,6 +77,12 @@ function isDesign(value: unknown): value is Design {
     isRecord(value) &&
     value.formatVersion === 1 &&
     typeof value.terraform === "string" &&
+    (value.captureKind === undefined ||
+      value.captureKind === "terraform" ||
+      value.captureKind === "diagram" ||
+      value.captureKind === "description") &&
+    (value.description === undefined ||
+      (typeof value.description === "string" && value.description.length <= 20000)) &&
     (value.original === null || isGraph(value.original)) &&
     strings(value.warnings) &&
     (value.variant === null || (value.original !== null && isMorph(value.variant))) &&
@@ -151,6 +160,8 @@ export function DesignFiles({
         saved.current = JSON.stringify({
           formatVersion: data.formatVersion,
           terraform: data.terraform,
+          captureKind: data.captureKind ?? "terraform",
+          description: data.description ?? "",
           original: data.original,
           warnings: data.warnings,
           variant: data.variant,
@@ -173,7 +184,10 @@ export function DesignFiles({
   return (
     <section className="studio-step" aria-labelledby="design-files-title">
       <h3 id="design-files-title">Design file</h3>
-      <p>The saved file contains your Terraform text. Keep it somewhere safe.</p>
+      <p>
+        The saved file contains your input kind, Terraform and description text, but not the
+        picture. Keep it somewhere safe.
+      </p>
       <div className="button-row">
         <button type="button" onClick={save}>
           Save design

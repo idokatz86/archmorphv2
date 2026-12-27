@@ -1,17 +1,17 @@
 import { useRef, useState } from "react";
 import exampleGraphJson from "../public/examples/three-tier.json?raw";
+import { type CaptureKind, CaptureStep } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
 import { type GraphData, GraphView, type NodeAnnotation } from "./GraphView";
+import { type Answer, type Question, StressStep } from "./StressStep";
 import {
-  CaptureStep,
   type Cloud,
   MorphStep,
   type RequestState,
   type ShipResult,
   ShipStep,
   type StressResult,
-  StressStep,
 } from "./StudioSteps";
 
 const exampleTerraform = `provider "aws" {
@@ -41,6 +41,9 @@ const exampleGraph: unknown = JSON.parse(exampleGraphJson);
 
 export function App() {
   const [terraform, setTerraform] = useState("");
+  const [captureKind, setCaptureKind] = useState<CaptureKind>("terraform");
+  const [description, setDescription] = useState("");
+  const [diagram, setDiagram] = useState<File | null>(null);
   const [original, setOriginal] = useState<GraphData | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [variant, setVariant] = useState<MorphResult | null>(null);
@@ -50,7 +53,9 @@ export function App() {
   const [morphType, setMorphType] = useState<"cloud" | "agent-ready">("cloud");
   const [failureType, setFailureType] = useState<"node" | "zone" | "region">("node");
   const [failureValue, setFailureValue] = useState("");
-  const [stress, setStress] = useState<StressResult | null>(null);
+  const [question, setQuestion] = useState<Question>("failure");
+  const [multiplier, setMultiplier] = useState("2");
+  const [stress, setStress] = useState<Answer | null>(null);
   const [ship, setShip] = useState<ShipResult | null>(null);
   const [graphRevision, setGraphRevision] = useState(0);
   const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
@@ -61,10 +66,14 @@ export function App() {
     ship: emptyRequest,
   });
   const sequence = useRef<Record<Operation, number>>({ capture: 0, morph: 0, stress: 0, ship: 0 });
+  const controllers = useRef<Partial<Record<Operation, AbortController>>>({});
   const graph = version === "variant" && variant ? variant.graph : original;
 
   function invalidate(...operations: Operation[]) {
-    for (const operation of operations) sequence.current[operation] += 1;
+    for (const operation of operations) {
+      sequence.current[operation] += 1;
+      controllers.current[operation]?.abort();
+    }
     setRequests((previous) => {
       const next = { ...previous };
       for (const operation of operations) next[operation] = emptyRequest;
@@ -76,11 +85,14 @@ export function App() {
   async function post<T>(
     operation: Operation,
     path: string,
-    body: unknown,
+    body: unknown | Promise<unknown>,
     success: string,
     apply: (data: T) => void,
   ) {
     const current = ++sequence.current[operation];
+    controllers.current[operation]?.abort();
+    const controller = new AbortController();
+    controllers.current[operation] = controller;
     setRequests((previous) => ({
       ...previous,
       [operation]: { loading: true, message: "Working…" },
@@ -88,10 +100,13 @@ export function App() {
     const updateRequest = (state: RequestState) =>
       setRequests((previous) => ({ ...previous, [operation]: state }));
     try {
+      const payload = body instanceof Promise ? await body : body;
+      if (current !== sequence.current[operation]) return;
       const response = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(payload),
+        signal: controller.signal,
       });
       const data = await response.json();
       if (current !== sequence.current[operation]) return;
@@ -119,10 +134,22 @@ export function App() {
   }
 
   function capture() {
+    let body: unknown | Promise<unknown> = { files: { "main.tf": terraform } };
+    if (captureKind === "description") body = { text: description };
+    if (captureKind === "diagram") {
+      if (!diagram) return;
+      body = new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          resolve({ name: diagram.name, data: String(reader.result).split(",")[1] });
+        reader.onerror = () => reject(new Error("Could not read the image."));
+        reader.readAsDataURL(diagram);
+      });
+    }
     void post<Capture>(
       "capture",
-      "/api/capture/terraform",
-      { files: { "main.tf": terraform } },
+      `/api/capture/${captureKind}`,
+      body,
       "Capture complete.",
       (data) => {
         invalidate("morph", "stress", "ship");
@@ -160,16 +187,39 @@ export function App() {
     });
   }
 
-  function runStress() {
+  function runStress(receiver?: string) {
     if (!graph) return;
-    const value = failureType === "node" ? failureValue || graph.nodes[0]?.id || "" : failureValue;
-    void post<StressResult>(
-      "stress",
-      "/api/stress/failure",
-      { graph, failure: { type: failureType, value } },
-      "Stress test complete.",
-      setStress,
-    );
+    const value =
+      receiver ??
+      (question !== "failure" || failureType === "node"
+        ? failureValue || graph.nodes[0]?.id || ""
+        : failureValue);
+    setStress(null);
+    if (question === "failure") {
+      void post<StressResult>(
+        "stress",
+        "/api/stress/failure",
+        { graph, failure: { type: failureType, value } },
+        "Stress test complete.",
+        (data) => setStress({ kind: "failure", data }),
+      );
+    } else if (question === "compromise") {
+      void post<Extract<Answer, { kind: "compromise" }>["data"]>(
+        "stress",
+        "/api/stress/compromise",
+        { graph, node_id: value },
+        "Stress test complete.",
+        (data) => setStress({ kind: "compromise", data }),
+      );
+    } else {
+      void post<Extract<Answer, { kind: "traffic" }>["data"]>(
+        "stress",
+        "/api/stress/traffic",
+        { graph, node_id: value, multiplier: Number(multiplier) },
+        "Stress test complete.",
+        (data) => setStress({ kind: "traffic", data }),
+      );
+    }
   }
 
   function runShip() {
@@ -181,6 +231,9 @@ export function App() {
   function openDesign(design: Design) {
     invalidate("capture", "morph", "stress", "ship");
     setTerraform(design.terraform);
+    setCaptureKind(design.captureKind ?? "terraform");
+    setDescription(design.description ?? "");
+    setDiagram(null);
     setOriginal(design.original);
     setWarnings(design.warnings);
     setVariant(design.variant);
@@ -226,15 +279,35 @@ export function App() {
       annotations[part.node_id] = { verdict: "added", differences: [part.risk, part.control] };
     }
   }
-  for (const id of stress?.unknown ?? []) {
+  for (const id of stress?.kind === "failure" ? stress.data.unknown : []) {
     annotations[id] = { ...annotations[id], unknown: true };
   }
-  for (const effect of stress?.affected ?? []) {
+  for (const effect of stress?.kind === "failure" ? stress.data.affected : []) {
     annotations[effect.node_id] = {
       ...annotations[effect.node_id],
       status: effect.status,
       path: effect.path,
     };
+  }
+  if (stress?.kind === "compromise") {
+    for (const entry of stress.data.reachable) {
+      annotations[entry.node_id] = {
+        ...annotations[entry.node_id],
+        result: `Reachable: ${entry.sensitivity}`,
+        path: entry.path,
+        note: `Steps: ${entry.steps}; tool gateway: ${entry.crosses_tool_gateway ? "yes" : "no"}; approval step: ${entry.crosses_approval_step ? "yes" : "no"}.`,
+      };
+    }
+  }
+  if (stress?.kind === "traffic") {
+    for (const entry of stress.data.affected) {
+      annotations[entry.node_id] = {
+        ...annotations[entry.node_id],
+        result: entry.status,
+        path: entry.path,
+        note: [entry.note, entry.buffer_warning].filter(Boolean).join(" "),
+      };
+    }
   }
 
   return (
@@ -255,6 +328,8 @@ export function App() {
               design={{
                 formatVersion: 1,
                 terraform,
+                captureKind,
+                description,
                 original,
                 warnings,
                 variant,
@@ -268,6 +343,11 @@ export function App() {
               onOpen={openDesign}
             />
             <CaptureStep
+              kind={captureKind}
+              onKind={(value) => {
+                if (value !== captureKind) invalidate("capture");
+                setCaptureKind(value);
+              }}
               terraform={terraform}
               onChange={(value) => {
                 if (value !== terraform) invalidate("capture");
@@ -278,7 +358,25 @@ export function App() {
                 setTerraform(exampleTerraform);
               }}
               onCapture={capture}
+              description={description}
+              onDescription={(value) => {
+                if (value !== description) invalidate("capture");
+                setDescription(value);
+              }}
+              file={diagram}
+              onFile={(value) => {
+                invalidate("capture");
+                setDiagram(value);
+              }}
+              onCancel={() => {
+                invalidate("capture");
+                setRequests((previous) => ({
+                  ...previous,
+                  capture: { loading: false, message: "Capture cancelled." },
+                }));
+              }}
               warnings={warnings}
+              graph={original}
               request={requests.capture}
             />
             <MorphStep
@@ -298,6 +396,23 @@ export function App() {
             />
             <StressStep
               graph={graph}
+              question={question}
+              onQuestion={(value) => {
+                if (value !== question) {
+                  invalidate("stress");
+                  setStress(null);
+                  setFailureValue("");
+                }
+                setQuestion(value);
+              }}
+              multiplier={multiplier}
+              onMultiplier={(value) => {
+                if (value !== multiplier) {
+                  invalidate("stress");
+                  setStress(null);
+                }
+                setMultiplier(value);
+              }}
               failureType={failureType}
               failureValue={failureValue}
               onFailureType={(value) => {
@@ -311,7 +426,14 @@ export function App() {
                 setFailureValue(value);
                 setStress(null);
               }}
-              onStress={runStress}
+              onStress={() => runStress()}
+              onReceiver={(id) => {
+                setFailureValue(id);
+                runStress(id);
+              }}
+              onSelect={(id) =>
+                setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }))
+              }
               stress={stress}
               request={requests.stress}
             />
