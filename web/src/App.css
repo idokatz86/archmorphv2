@@ -39,13 +39,13 @@ body {
 }
 
 .page-shell {
-  width: min(100% - 40px, 1120px);
+  width: min(100% - 40px, 1800px);
   margin-inline: auto;
 }
 
 .masthead {
   display: flex;
-  min-height: 76px;
+  min-height: 52px;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -74,7 +74,7 @@ body {
 }
 
 .hero {
-  padding-block: clamp(56px, 10vw, 112px) 72px;
+  padding-block: 16px;
 }
 
 .eyebrow {
@@ -94,9 +94,8 @@ p {
 }
 
 h1 {
-  max-width: 13ch;
   margin: 0;
-  font-size: clamp(2.5rem, 7.2vw, 5rem);
+  font-size: clamp(1.25rem, 2vw, 1.75rem);
   font-weight: 680;
   letter-spacing: -0.065em;
   line-height: 1.04;
@@ -118,7 +117,7 @@ h1 {
 }
 
 .example-section {
-  margin-bottom: 56px;
+  min-width: 0;
   padding: 24px;
   background: var(--color-surface);
   border: 1px solid var(--color-rule);
@@ -126,12 +125,19 @@ h1 {
 }
 
 .studio {
-  margin-bottom: 32px;
+  min-width: 0;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
 }
 
 .studio-steps {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   margin-top: 24px;
 }
@@ -169,6 +175,23 @@ h1 {
 
 .studio-step textarea {
   resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.ship-result pre {
+  max-height: 240px;
+  overflow: auto;
+  padding: 12px;
+  background: var(--color-page);
+  border: 1px solid var(--color-rule);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.export-file h4 {
+  overflow-wrap: anywhere;
 }
 
 .studio-step button {
@@ -299,10 +322,6 @@ h2 {
     width: min(100% - 32px, 1120px);
   }
 
-  .hero {
-    padding-block: 56px 56px;
-  }
-
   .section-heading {
     align-items: start;
     flex-direction: column;
@@ -323,7 +342,44 @@ h2 {
 }
 
 @media (max-width: 800px) {
-  .studio-steps {
+  .workspace {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 801px) {
+  .studio,
+  .example-section {
+    max-height: calc(100vh - 130px);
+    overflow: auto;
+  }
+
+  .example-section {
+    padding: 16px;
+  }
+
+  .example-section .section-heading {
+    margin-bottom: 8px;
+  }
+
+  .example-section .eyebrow {
+    margin-bottom: 2px;
+  }
+
+  .example-section h2 {
+    font-size: 1.4rem;
+  }
+
+  .example-section > p {
+    margin: 8px 0;
+  }
+
+  .version-picker {
+    margin-bottom: 8px;
+    padding-block: 0;
+  }
+
+  .version-picker label {
+    padding-block: 4px;
   }
 }

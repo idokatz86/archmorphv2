@@ -197,7 +197,7 @@ function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNo
       height: nodeHeight,
       data: {
         label: node.name,
-        kind: readable(node.kind),
+        kind: node.kind,
         provider: readableProvider(node.provider),
         region: node.region ?? "Region not specified",
         status: node.evidence.status,
@@ -398,7 +398,7 @@ export function GraphView({
             </button>
           </div>
           <p>
-            {readable(selectedNode.kind)} · {readableProvider(selectedNode.provider)} ·{" "}
+            {selectedNode.kind} · {readableProvider(selectedNode.provider)} ·{" "}
             {selectedNode.region ?? "Region not specified"}
           </p>
           <p>
@@ -499,7 +499,7 @@ export function GraphView({
                       {node.name}
                     </button>
                   </th>
-                  <td>{readable(node.kind)}</td>
+                  <td>{node.kind}</td>
                   <td>{readableProvider(node.provider)}</td>
                   <td>{node.region ?? "Region not specified"}</td>
                   <td>
