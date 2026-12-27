@@ -66,7 +66,7 @@ class PullRequest:
     reviewed_heads: set[str]
     open_threads: bool
     changes_requested: bool
-    failed_runs: int
+    failed_runs: int  # since a person last removed the needs-human label
     checks: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -222,8 +222,14 @@ class Conductor:
         runs = self.get(f"commits/{head}/check-runs?per_page=100&filter=latest")
         if runs["total_count"] > len(runs["check_runs"]):
             raise RuntimeError(f"#{number} has too many check runs to verify")
+        resumed = [
+            e["created_at"]
+            for e in events
+            if e.get("event") == "unlabeled" and e["label"]["name"] == HUMAN_LABEL
+        ]
         failed = self.get(
             f"actions/workflows/ci.yml/runs?branch={node['headRefName']}&status=failure&per_page=1"
+            + (f"&created=>{resumed[-1]}" if resumed else "")
         )
         reviews = node["reviews"]["nodes"]
         latest_state = {
