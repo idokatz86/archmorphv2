@@ -21,7 +21,7 @@ All of these must be true:
 - No protected file changed. The list is in [CODEOWNERS](../.github/CODEOWNERS).
 - `main` is healthy.
 
-It merges one pull request at a time, then waits for `main` to pass.
+It starts when a task is assigned and watches while agent pull requests are open. It merges one pull request at a time, then waits for `main` to pass.
 
 ## When it stops
 

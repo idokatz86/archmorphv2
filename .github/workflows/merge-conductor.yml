@@ -1,7 +1,11 @@
 name: Merge conductor
 
 # Always runs the version on main, never code from a pull request.
+# CI that GitHub holds back does not trigger other workflows, so the conductor starts when
+# a task is assigned and then keeps watching while agent pull requests are open.
 on:
+  issues:
+    types: [assigned]
   workflow_run:
     workflows: [CI]
     types: [completed]
@@ -19,9 +23,10 @@ jobs:
     # Repository variable AUTOPILOT_MERGE: "on", "dry-run", or anything else for off.
     if: vars.AUTOPILOT_MERGE == 'on' || vars.AUTOPILOT_MERGE == 'dry-run'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 58
     environment: merge-conductor
     permissions:
+      actions: write # to start the next watch
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,8 +38,15 @@ jobs:
         with:
           client-id: ${{ vars.CONDUCTOR_CLIENT_ID }}
           private-key: ${{ secrets.CONDUCTOR_PRIVATE_KEY }}
-      - run: python3 scripts/merge_conductor.py ${{ vars.AUTOPILOT_MERGE == 'dry-run' && '--dry-run' || '' }}
+      # The app token lasts one hour, so each watch is shorter and hands over to the next.
+      - id: watch
+        run: python3 scripts/merge_conductor.py --watch 50 ${{ vars.AUTOPILOT_MERGE == 'dry-run' && '--dry-run' || '' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REPO: ${{ github.repository }}
+      - if: steps.watch.outputs.more == 'true'
+        run: gh workflow run merge-conductor.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

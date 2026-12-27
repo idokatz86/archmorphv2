@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,8 @@ TASK_LABEL = "autopilot"
 HUMAN_LABEL = "needs-human"
 BROKEN_LABEL = "main-broken"
 MAX_FAILED_RUNS = 3
+WATCH_SECONDS = 75
+IDLE_ROUNDS = 6
 GOOD_CONCLUSIONS = {"success", "neutral", "skipped"}
 
 PULLS_QUERY = """
@@ -357,7 +360,8 @@ class Conductor:
             "merge_method=squash",
         )
 
-    def run(self) -> None:
+    def run(self) -> bool:
+        """Do one round. Return whether any pull request may still need the conductor."""
         status, sha = self.main_status()
         print(f"main: {status}")
         if status == "failure":
@@ -380,14 +384,39 @@ class Conductor:
                 self.ask_for_human(pr)
             if not reasons:
                 self.merge(pr)
-                return  # Let main's CI finish before the next merge.
+                return True  # Let main's CI finish before the next merge.
+        return any(
+            HUMAN_LABEL not in pr.labels and (pr.by_agent or pr.author == f"{self.app}[bot]")
+            for pr in pulls
+        )
+
+    def watch(self, minutes: int, sleep: Callable[[float], None] = time.sleep) -> bool:
+        """Repeat until nothing is open for a while. Return whether work was left at the end."""
+        idle = 0
+        for _ in range(minutes * 60 // WATCH_SECONDS):
+            try:
+                idle = 0 if self.run() else idle + 1
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                print(f"::warning::{error}")
+            if idle >= IDLE_ROUNDS:
+                return False
+            sys.stdout.flush()
+            sleep(WATCH_SECONDS)
+        return True
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--watch", type=int, metavar="MINUTES")
     options = parser.parse_args()
     try:
-        Conductor(os.environ["REPO"], os.environ["APP_SLUG"], options.dry_run).run()
+        conductor = Conductor(os.environ["REPO"], os.environ["APP_SLUG"], options.dry_run)
+        if options.watch:
+            more = conductor.watch(options.watch)
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                output.write(f"more={str(more).lower()}\n")
+        else:
+            conductor.run()
     except RuntimeError as error:
         sys.exit(str(error))

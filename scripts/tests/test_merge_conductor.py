@@ -190,6 +190,32 @@ def test_merges_one_pull_request_at_the_checked_commit() -> None:
     assert "pulls/8" not in writes
 
 
+def test_watch_stops_when_nothing_is_open_and_survives_a_failed_read() -> None:
+    conductor = Conductor("idokatz86/archmorphv2", APP, False, FakeGitHub("success"))
+    rounds: list[Any] = [True, RuntimeError("dropped connection"), *[False] * 6, True]
+
+    def run() -> bool:
+        result = rounds.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return bool(result)
+
+    conductor.run = run  # type: ignore[method-assign]
+    assert conductor.watch(50, sleep=lambda _: None) is False
+    assert rounds == [True]
+    conductor.run = lambda: True  # type: ignore[method-assign]
+    assert conductor.watch(5, sleep=lambda _: None) is True
+
+
+def test_pull_requests_waiting_for_a_person_do_not_keep_the_watch_alive() -> None:
+    conductor = Conductor("idokatz86/archmorphv2", APP, False, FakeGitHub("success"))
+    waiting = replace(GOOD, labels={"needs-human"})
+    conductor.pull_requests = lambda: [waiting]  # type: ignore[method-assign]
+    assert conductor.run() is False
+    conductor.pull_requests = lambda: [replace(GOOD, checks=[])]  # type: ignore[method-assign]
+    assert conductor.run() is True
+
+
 def test_dry_run_writes_nothing() -> None:
     assert conduct(FakeGitHub("success"), GOOD, dry_run=True) == ""
     assert conduct(FakeGitHub("failure"), GOOD, dry_run=True) == ""
