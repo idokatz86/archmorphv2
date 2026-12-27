@@ -254,7 +254,7 @@ def _template_expression(
         parsed = parses(source)
     except UnexpectedInput as exc:
         raise CaptureError(f"{filename}:{line}: Invalid Terraform template expression") from exc
-    bindings = frozenset()
+    bindings: frozenset[str] = frozenset()
     if for_directive:
         for loop in parsed.find_data("for_tuple_expr"):
             intro = next(iter(_children(loop, "for_intro")), None)
