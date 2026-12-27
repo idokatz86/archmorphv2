@@ -150,6 +150,35 @@ def test_tool_errors_explain_invalid_and_oversized_input() -> None:
     anyio.run(exercise)
 
 
+def test_all_tools_reject_unknown_arguments() -> None:
+    arguments: dict[str, dict[str, object]] = {
+        "capture_terraform": {"files": {"main.tf": ""}},
+        "move_to_cloud": {"graph": GRAPH, "target_cloud": "aws"},
+        "make_agent_ready": {"graph": GRAPH, "cloud": "aws"},
+        "test_failure": {"graph": GRAPH, "failure": {"type": "node", "value": "vm"}},
+        "compare_graphs": {"before": GRAPH, "after": GRAPH},
+        "export_terraform": {"graph": GRAPH},
+    }
+
+    async def exercise() -> None:
+        async with Client(server) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            assert set(tools) == set(arguments)
+            for name, valid in arguments.items():
+                schema = tools[name].input_schema
+                assert schema["additionalProperties"] is False
+                allowed = set(schema["properties"])
+                unknown = {"acess": "read", "unexpected": True}
+                result = await client.call_tool(name, {**valid, **unknown})
+                assert result.is_error
+                message = tool_text(result)
+                assert all(argument in message for argument in unknown)
+                assert all(argument in message for argument in allowed)
+                assert "Allowed" in message
+
+    anyio.run(exercise)
+
+
 def test_unexpected_tool_errors_remain_generic(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(*args: object, **kwargs: object) -> None:
         raise RuntimeError("internal detail")

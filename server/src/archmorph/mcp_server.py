@@ -3,8 +3,9 @@ from collections.abc import Mapping
 from typing import Annotated, Any, cast
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.context import Context
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from mcp.types import CallToolResult, InputRequiredResult, TextContent, Tool, ToolAnnotations
 from pydantic import BaseModel, TypeAdapter, ValidationError, WithJsonSchema
 from starlette.applications import Starlette
 from starlette.routing import Route
@@ -59,7 +60,31 @@ AgentReadyCloudInput = Annotated[
     WithJsonSchema(TypeAdapter(AgentReadyCloud).json_schema(), mode="validation"),
 ]
 
-server = MCPServer("Archmorph", version="0.1.0")
+
+class ArchmorphMCPServer(MCPServer[Any]):
+    async def list_tools(self) -> list[Tool]:
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.input_schema = {**tool.input_schema, "additionalProperties": False}
+        return tools
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        for tool in await self.list_tools():
+            if tool.name == name:
+                allowed = set(tool.input_schema.get("properties", {}))
+                unknown = arguments.keys() - allowed
+                if unknown:
+                    return _error(
+                        f"Unknown arguments: {', '.join(sorted(unknown))}. "
+                        f"Allowed arguments: {', '.join(sorted(allowed))}."
+                    )
+                break
+        return await super().call_tool(name, arguments, context)
+
+
+server = ArchmorphMCPServer("Archmorph", version="0.1.0")
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True,
