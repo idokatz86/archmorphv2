@@ -127,10 +127,18 @@ def test_instructions_offer_catalog_services_and_main_types(
     for service in services:
         for other_type in service.other_types:
             assert other_type not in offered_types
-    assert "common short name or older name" in instructions
+    assert (
+        "including a common short name or older name, or a name that leaves out "
+        "a detail of the listed one."
+    ) in instructions
     assert "never choose a similar service" in instructions
     assert "component's own name" in instructions
     assert "supporting quote should include both" in instructions
+    assert (
+        "Add a connection only when the input shows or says that the two are connected; "
+        "if they only seem related, list that as unclear instead. Use observed when shown "
+        "and inferred when only the direction or a detail was concluded."
+    ) in instructions
 
 
 def test_alternate_catalog_type_still_accepted(
