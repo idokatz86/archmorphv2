@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { CaptureKind } from "./CaptureStep";
 import { type GraphData, isGraph } from "./GraphView";
+import type { Question } from "./StressStep";
 import type { Cloud } from "./StudioSteps";
 
 type MorphEntry = {
@@ -30,6 +31,8 @@ export type Design = {
   version: "original" | "variant";
   cloud: Cloud;
   morphType: "cloud" | "agent-ready";
+  question?: Question;
+  multiplier?: string;
   failureType: "node" | "zone" | "region";
   failureValue: string;
 };
@@ -90,6 +93,14 @@ function isDesign(value: unknown): value is Design {
     (value.version === "original" || (value.version === "variant" && value.variant !== null)) &&
     (value.cloud === "aws" || value.cloud === "azure" || value.cloud === "gcp") &&
     (value.morphType === "cloud" || value.morphType === "agent-ready") &&
+    (value.question === undefined ||
+      value.question === "failure" ||
+      value.question === "compromise" ||
+      value.question === "traffic") &&
+    (value.multiplier === undefined || typeof value.multiplier === "string") &&
+    (value.question === undefined ||
+      value.question === "failure" ||
+      value.failureType === "node") &&
     (value.failureType === "node" ||
       value.failureType === "zone" ||
       value.failureType === "region") &&
@@ -169,6 +180,8 @@ export function DesignFiles({
           version: data.version,
           cloud: data.cloud,
           morphType: data.morphType,
+          question: data.question ?? "failure",
+          multiplier: data.multiplier ?? "2",
           failureType: data.failureType,
           failureValue: data.failureValue,
         });

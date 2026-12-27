@@ -255,6 +255,15 @@ h1 {
   overflow-wrap: anywhere;
 }
 
+.stress-step {
+  overflow-wrap: anywhere;
+}
+
+.stress-step button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .studio-step button:disabled {
   opacity: 0.6;
   cursor: not-allowed;

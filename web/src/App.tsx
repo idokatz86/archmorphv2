@@ -242,6 +242,8 @@ export function App() {
     setCloud(design.cloud);
     setMorphType(design.morphType);
     setStress(null);
+    setQuestion(design.question ?? "failure");
+    setMultiplier(design.multiplier ?? "2");
     setFailureType(design.failureType);
     setFailureValue(design.failureValue);
     setSelection(null);
@@ -337,6 +339,8 @@ export function App() {
                 version,
                 cloud,
                 morphType,
+                question,
+                multiplier,
                 failureType,
                 failureValue,
               }}
@@ -401,6 +405,7 @@ export function App() {
                 if (value !== question) {
                   invalidate("stress");
                   setStress(null);
+                  setFailureType("node");
                   setFailureValue("");
                 }
                 setQuestion(value);

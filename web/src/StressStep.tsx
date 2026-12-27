@@ -67,7 +67,7 @@ export function StressStep({
       : stress.data.affected
     : [];
   return (
-    <section className="studio-step" aria-labelledby="stress-title">
+    <section className="studio-step stress-step" aria-labelledby="stress-title">
       <p className="eyebrow">03</p>
       <h3 id="stress-title">Stress</h3>
       {!graph?.nodes.length && <p>Capture a graph with components first.</p>}
