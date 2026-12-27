@@ -52,8 +52,9 @@ def run_case(client: TestClient, name: str) -> list[str]:
     )
     if response.status_code != 200:
         return [*problems, f"stress: {response.status_code} {response.text}"]
-    failed = {e["node_id"] for e in response.json()["affected"] if e["status"] == "failed"}
-    problems += compare("failed", set(answer["node_failure"]["failed"]), failed)
+    affected = {(e["node_id"], e["status"]) for e in response.json()["affected"]}
+    expected = {(i, "failed") for i in answer["node_failure"]["failed"]}
+    problems += compare("affected", expected, affected)
 
     response = client.post(
         "/api/morph/cloud",
