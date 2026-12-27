@@ -248,12 +248,16 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     return MorphResult(graph=result, added=added)
 
 
+def agent_ready(graph: Graph, cloud: Cloud, access: list[Access]) -> AgentReadyResponse:
+    result = morph(graph, cloud, access)
+    return AgentReadyResponse(
+        assessment=assess(graph, cloud), graph=result.graph, added=result.added
+    )
+
+
 @router.post("/agent-ready", response_model=AgentReadyResponse)
 def agent_ready_endpoint(request: MorphRequest) -> AgentReadyResponse:
     try:
-        result = morph(request.graph, request.cloud, request.access)
+        return agent_ready(request.graph, request.cloud, request.access)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return AgentReadyResponse(
-        assessment=assess(request.graph, request.cloud), graph=result.graph, added=result.added
-    )

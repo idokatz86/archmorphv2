@@ -1,0 +1,280 @@
+from copy import deepcopy
+from pathlib import Path
+
+import anyio
+import pytest
+from fastapi.testclient import TestClient
+from mcp import Client
+from mcp.types import CallToolResult, TextContent
+
+from archmorph.app import create_app
+from archmorph.graph import Graph
+from archmorph.mcp_server import server
+from archmorph.ship import ship_graph
+
+GRAPH = {
+    "nodes": [
+        {
+            "id": "vm",
+            "name": "VM",
+            "kind": "aws_instance",
+            "provider": "aws",
+            "region": "us-east-1",
+            "zones": ["us-east-1a"],
+            "evidence": {"source": "diagram", "status": "observed"},
+        }
+    ],
+    "connections": [],
+}
+
+
+def tool_text(result: CallToolResult) -> str:
+    return "\n".join(item.text for item in result.content if isinstance(item, TextContent))
+
+
+def test_tools_share_operations_and_return_structured_results() -> None:
+    async def exercise() -> None:
+        async with Client(server) as client:
+            response = await client.list_tools()
+            tools = {tool.name: tool for tool in response.tools}
+            assert set(tools) == {
+                "capture_terraform",
+                "move_to_cloud",
+                "make_agent_ready",
+                "test_failure",
+                "compare_graphs",
+                "export_terraform",
+            }
+            assert all(
+                tool.annotations is not None and tool.annotations.read_only_hint
+                for tool in tools.values()
+            )
+            assert all(
+                tool.description is not None
+                and "Use when" in tool.description
+                and "Do not use" in tool.description
+                for tool in tools.values()
+            )
+
+            captured = await client.call_tool(
+                "capture_terraform",
+                {"files": {"main.tf": 'resource "aws_instance" "vm" {}'}},
+            )
+            assert not captured.is_error
+            assert captured.structured_content["nodes"][0]["kind"] == "aws_instance"
+            assert "Captured 1 resources" in tool_text(captured)
+
+            moved = await client.call_tool("move_to_cloud", {"graph": GRAPH, "target_cloud": "gcp"})
+            assert not moved.is_error
+            assert moved.structured_content["graph"]["nodes"][0]["provider"] == "gcp"
+
+            agent_ready = await client.call_tool(
+                "make_agent_ready",
+                {
+                    "graph": GRAPH,
+                    "cloud": "aws",
+                    "access": [{"node_id": "vm", "access": "read"}],
+                },
+            )
+            assert not agent_ready.is_error
+            assert len(agent_ready.structured_content["added"]) == 8
+            assert len(agent_ready.structured_content["graph"]["nodes"]) == 9
+
+            failed = await client.call_tool(
+                "test_failure",
+                {"graph": GRAPH, "failure": {"type": "node", "value": "vm"}},
+            )
+            assert not failed.is_error
+            assert failed.structured_content["affected_count"] == 1
+
+            after = deepcopy(GRAPH)
+            after["nodes"][0]["name"] = "Updated VM"
+            compared = await client.call_tool("compare_graphs", {"before": GRAPH, "after": after})
+            assert not compared.is_error
+            assert len(compared.structured_content["nodes"]["changed"]) == 1
+
+            exported = await client.call_tool("export_terraform", {"graph": GRAPH})
+            assert not exported.is_error
+            expected = ship_graph(Graph.model_validate(GRAPH)).model_dump(mode="json")
+            assert exported.structured_content == expected
+            assert exported.structured_content["validated"] is False
+            assert "not been checked by Terraform" in tool_text(exported)
+
+    anyio.run(exercise)
+
+
+def test_tool_errors_explain_invalid_and_oversized_input() -> None:
+    async def exercise() -> None:
+        async with Client(server) as client:
+            invalid = await client.call_tool(
+                "test_failure",
+                {
+                    "graph": GRAPH,
+                    "failure": {"type": "region", "value": "not-a-region"},
+                },
+            )
+            assert invalid.is_error
+            assert "does not match any node" in tool_text(invalid)
+            assert "Check the failure value" in tool_text(invalid)
+
+            malformed = await client.call_tool(
+                "test_failure",
+                {"graph": GRAPH, "failure": {"type": "region", "value": " "}},
+            )
+            assert malformed.is_error
+            assert "non-blank value" in tool_text(malformed)
+            assert "ValidationError" not in tool_text(malformed)
+
+            oversized = await client.call_tool(
+                "capture_terraform",
+                {"files": {"main.tf": " " * 1_000_001}},
+            )
+            assert oversized.is_error
+            assert "Terraform files must total at most 1 MB" in tool_text(oversized)
+            assert "Correct the Terraform files" in tool_text(oversized)
+
+            duplicate = await client.call_tool(
+                "capture_terraform",
+                {"files": {"main.tf": 'resource "aws_instance" "vm" {}\n' * 2}},
+            )
+            assert duplicate.is_error
+            assert "main.tf:2: Duplicate resource aws_instance.vm" in tool_text(duplicate)
+            assert "Correct the Terraform files" in tool_text(duplicate)
+
+            invalid_graph = await client.call_tool(
+                "export_terraform", {"graph": {"nodes": [GRAPH["nodes"][0]] * 2}}
+            )
+            assert invalid_graph.is_error
+            assert "unique IDs" in tool_text(invalid_graph)
+
+    anyio.run(exercise)
+
+
+def test_all_tools_reject_unknown_arguments() -> None:
+    arguments: dict[str, dict[str, object]] = {
+        "capture_terraform": {"files": {"main.tf": ""}},
+        "move_to_cloud": {"graph": GRAPH, "target_cloud": "aws"},
+        "make_agent_ready": {"graph": GRAPH, "cloud": "aws"},
+        "test_failure": {"graph": GRAPH, "failure": {"type": "node", "value": "vm"}},
+        "compare_graphs": {"before": GRAPH, "after": GRAPH},
+        "export_terraform": {"graph": GRAPH},
+    }
+
+    async def exercise() -> None:
+        async with Client(server) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            assert set(tools) == set(arguments)
+            for name, valid in arguments.items():
+                schema = tools[name].input_schema
+                assert schema["additionalProperties"] is False
+                allowed = set(schema["properties"])
+                unknown = {"acess": "read", "unexpected": True}
+                result = await client.call_tool(name, {**valid, **unknown})
+                assert result.is_error
+                message = tool_text(result)
+                assert all(argument in message for argument in unknown)
+                assert all(argument in message for argument in allowed)
+                assert "Allowed" in message
+
+    anyio.run(exercise)
+
+
+def test_unexpected_tool_errors_remain_generic(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr("archmorph.mcp_server.capture_terraform_with_warnings", fail)
+    monkeypatch.setattr("archmorph.mcp_server.ship_graph", fail)
+
+    async def exercise() -> None:
+        async with Client(server) as client:
+            for name, arguments in (
+                ("capture_terraform", {"files": {"main.tf": ""}}),
+                ("export_terraform", {"graph": GRAPH}),
+            ):
+                result = await client.call_tool(name, arguments)
+                assert result.is_error
+                assert "failed" in tool_text(result)
+                assert "internal detail" not in tool_text(result)
+
+    anyio.run(exercise)
+
+
+@pytest.mark.parametrize("path", ["/mcp", "/mcp/"])
+def test_streamable_http_rejects_foreign_origins_and_hosts(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "archmorph.example:8443")
+    app = create_app()
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }
+        },
+    }
+
+    with TestClient(app, base_url="http://archmorph.example:8443") as client:
+        response = client.post(
+            path,
+            json=request,
+            headers={
+                "Origin": "https://untrusted.example",
+                "Accept": "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2026-07-28",
+                "MCP-Method": "tools/list",
+            },
+        )
+        assert response.status_code == 403
+        assert (
+            client.post(
+                path,
+                json=request,
+                headers={
+                    "Host": "untrusted.example",
+                    "Accept": "application/json, text/event-stream",
+                    "MCP-Protocol-Version": "2026-07-28",
+                    "MCP-Method": "tools/list",
+                },
+            ).status_code
+            == 421
+        )
+
+
+@pytest.mark.parametrize("path", ["/mcp", "/mcp/"])
+def test_streamable_http_serves_mcp_at_configured_mount(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+) -> None:
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "testserver")
+    (tmp_path / "index.html").write_text("web build")
+    app = create_app(web_dist=tmp_path)
+
+    with TestClient(app) as client:
+        response = client.post(
+            path,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/list",
+                "params": {
+                    "_meta": {
+                        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                    }
+                },
+            },
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2026-07-28",
+                "MCP-Method": "tools/list",
+            },
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 200
+    assert "capture_terraform" in response.text
+    assert "mcp-session-id" not in response.headers
