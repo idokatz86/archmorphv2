@@ -29,7 +29,7 @@ About $5 a month for the registry. The app stops when nobody uses it. The model 
 
 1. Deploy `model.bicep`.
 2. Register an app in Entra ID: one tenant, ID tokens on, redirect address `https://HOST/.auth/login/aad/callback`. Require assignment and assign yourself. There is no client secret.
-3. Deploy `app.bicep`:
+3. Deploy `app.bicep`. The first time, leave out `image`: the app is public for a moment before sign-in is turned on, so only the placeholder page may be there. Check that a private browser window gets the sign-in page before you deploy Archmorph itself.
 
 ```bash
 az deployment group create -g rg-archmorph-v2 -f infra/app.bicep \
