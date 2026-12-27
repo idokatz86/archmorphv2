@@ -1,0 +1,154 @@
+from itertools import permutations
+from typing import get_args
+
+import pytest
+from fastapi.testclient import TestClient
+
+from archmorph.app import create_app
+from archmorph.catalog import Cloud, catalog
+from archmorph.graph import Connection, Evidence, Graph, Node
+from archmorph.morph import morph_cloud
+
+
+def node(node_id: str, kind: str, provider: str) -> Node:
+    return Node.model_validate(
+        {
+            "id": node_id,
+            "name": f"Name {node_id}",
+            "kind": kind,
+            "provider": provider,
+            "region": "original-region",
+            "zones": ["original-zone"],
+            "evidence": {"source": "diagram", "status": "observed"},
+        }
+    )
+
+
+@pytest.mark.parametrize(("source", "target"), list(permutations(get_args(Cloud), 2)))
+def test_every_catalog_mapping(source: Cloud, target: Cloud) -> None:
+    graph = Graph(
+        nodes=[
+            node(capability.name, capability.services[source].terraform_type, source)
+            for capability in catalog.capabilities
+        ]
+    )
+    before = graph.model_copy(deep=True)
+
+    result = morph_cloud(graph, target)
+
+    assert graph == before
+    for original, converted, entry, capability in zip(
+        graph.nodes, result.graph.nodes, result.report.entries, catalog.capabilities, strict=True
+    ):
+        comparison = next(
+            item for item in capability.comparisons if set(item.clouds) == {source, target}
+        )
+        assert (converted.id, converted.name) == (original.id, original.name)
+        assert converted.kind == capability.services[target].terraform_type
+        assert converted.provider == target
+        assert converted.region is None
+        assert converted.zones == []
+        assert converted.evidence.status == "inferred"
+        assert original.id in converted.evidence.source
+        assert capability.name in converted.evidence.source
+        assert entry.node_id == original.id
+        assert entry.original_kind == original.kind
+        assert entry.new_kind == converted.kind
+        assert entry.verdict == comparison.verdict
+        assert entry.differences == comparison.differences
+        assert entry.location_required
+    assert sum(result.report.totals.values()) == len(graph.nodes)
+
+
+def test_mixed_graph_preserves_unsupported_and_unchanged_nodes_and_connections() -> None:
+    graph = Graph(
+        nodes=[
+            node("convert", "aws_instance", "aws"),
+            node("unknown", "custom_service", "azure"),
+            node("same", "azurerm_linux_virtual_machine", "azure"),
+            node("gcp", "google_compute_instance", "gcp"),
+        ],
+        connections=[
+            Connection(
+                id="link",
+                source="convert",
+                target="unknown",
+                evidence=Evidence(source="diagram", status="observed"),
+            )
+        ],
+    )
+    before = graph.model_copy(deep=True)
+    result = morph_cloud(graph, "azure")
+
+    assert graph == before
+    assert result.graph.connections == graph.connections
+    assert result.graph.nodes[1] == graph.nodes[1]
+    assert result.graph.nodes[2] == graph.nodes[2]
+    assert [entry.node_id for entry in result.report.entries] == [
+        "convert",
+        "unknown",
+        "same",
+        "gcp",
+    ]
+    assert result.report.entries[1].verdict == "unsupported"
+    assert result.report.entries[2].verdict == "unchanged"
+    assert result.report.entries[1].differences == result.report.entries[2].differences == []
+    assert not result.report.entries[1].location_required
+    assert not result.report.entries[2].location_required
+    assert result.report.totals["unsupported"] == 1
+    assert result.report.totals["unchanged"] == 1
+    assert sum(result.report.totals.values()) == 4
+
+    result.graph.nodes[1].zones.append("new-zone")
+    result.graph.connections[0].evidence.source = "changed"
+    assert graph == before
+
+
+def test_post_cloud_morph_and_validation() -> None:
+    client = TestClient(create_app())
+    graph = Graph(nodes=[node("vm", "aws_instance", "aws")]).model_dump(mode="json")
+    response = client.post("/api/morph/cloud", json={"graph": graph, "target_cloud": "gcp"})
+
+    assert response.status_code == 200
+    assert response.json()["graph"]["nodes"][0]["kind"] == "google_compute_instance"
+    assert response.json()["report"]["entries"][0]["location_required"] is True
+    assert (
+        client.post("/api/morph/cloud", json={"graph": graph, "target_cloud": "other"}).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/morph/cloud", json={"graph": graph, "target_cloud": "gcp", "extra": True}
+        ).status_code
+        == 422
+    )
+
+
+def test_empty_graph_has_zero_totals() -> None:
+    result = morph_cloud(Graph(), "aws")
+
+    assert result.graph == Graph()
+    assert result.report.entries == []
+    assert result.report.totals == {
+        "unchanged": 0,
+        "equivalent": 0,
+        "works_with_changes": 0,
+        "unsupported": 0,
+    }
+
+
+def test_mapping_uses_kind_when_provider_disagrees_and_does_not_mutate_catalog() -> None:
+    graph = Graph(nodes=[node("vm", "aws_instance", "gcp")])
+    capability = next(item for item in catalog.capabilities if item.name == "virtual_machine")
+    before = capability.model_copy(deep=True)
+
+    result = morph_cloud(graph, "azure")
+
+    assert result.graph.nodes[0].kind == capability.services["azure"].terraform_type
+    assert result.graph.nodes[0].provider == "azure"
+    comparison = next(
+        item for item in capability.comparisons if set(item.clouds) == {"aws", "azure"}
+    )
+    assert result.report.entries[0].differences == comparison.differences
+    result.report.entries[0].differences.append("changed")
+    assert capability == before
