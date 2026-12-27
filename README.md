@@ -32,6 +32,14 @@ MCP clients can connect over Streamable HTTP at `http://localhost:8000/mcp`.
 Set `MCP_ALLOWED_HOSTS` to a comma-separated list of accepted host headers when deploying
 under another hostname. Requests with an `Origin` header are rejected by default.
 
+A2A agents can discover Archmorph at `http://localhost:8000/.well-known/agent-card.json`
+and send JSON-RPC requests to `http://localhost:8000/a2a`. Set `A2A_PUBLIC_URL` to the
+public HTTP(S) origin when deploying elsewhere; the Agent Card is not signed yet.
+Send a structured data part shaped like
+`{"skill":"export_terraform","input":{"graph":{"nodes":[],"connections":[]}}}`.
+The card lists the available skills and their input examples. Tasks complete immediately;
+task data is held only in the SDK's in-memory task store and is not persisted.
+
 API responses include an `X-Request-ID` header. Errors use `application/problem+json`
 with `type`, `title`, `status`, `detail`, and a `request_id` matching that header.
 Validation errors also include an `errors` list with `field` and `message` entries.

@@ -169,14 +169,12 @@ def _run_skill(skill: str, data: object) -> dict[str, Any]:
         ).model_dump(mode="json")
     if skill == "test_failure":
         failure_request = FailureRequest.model_validate(data)
-        return analyze_failure(
-            failure_request.graph, failure_request.failure
-        ).model_dump(mode="json")
+        return analyze_failure(failure_request.graph, failure_request.failure).model_dump(
+            mode="json"
+        )
     if skill == "compare_graphs":
         compare_request = CompareRequest.model_validate(data)
-        return compare_graphs(
-            compare_request.before, compare_request.after
-        ).model_dump(mode="json")
+        return compare_graphs(compare_request.before, compare_request.after).model_dump(mode="json")
     if skill == "export_terraform":
         ship_request = ShipRequest.model_validate(data)
         return ship_graph(ship_request.graph).model_dump(mode="json")
@@ -220,7 +218,7 @@ class ArchmorphExecutor(AgentExecutor):
                     except CaptureError as exc:
                         result = _guidance(str(exc))
                         status_text = result["error"]
-                    except (ValidationError, ValueError, TypeError):
+                    except ValidationError, ValueError, TypeError:
                         result = _guidance(f"Invalid input for {skill}.")
                         status_text = result["error"]
                     except Exception:
