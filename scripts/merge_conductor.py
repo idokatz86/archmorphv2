@@ -152,6 +152,17 @@ def login(actor: dict[str, str] | None) -> str:
     return actor["login"] + ("[bot]" if actor["__typename"] == "Bot" else "")
 
 
+def agent_finished(events: list[dict[str, Any]]) -> bool:
+    """Copilot code review also logs that it started, but never that it finished. Ignore it."""
+    work = [
+        e["event"]
+        for e in events
+        if str(e.get("event", "")).startswith("copilot_work_")
+        and (e.get("performed_via_github_app") or {}).get("slug") == AGENT
+    ]
+    return bool(work) and work[-1] == "copilot_work_finished"
+
+
 class Conductor:
     def __init__(self, repo: str, app: str, dry_run: bool, call: Gh = gh) -> None:
         self.repo, self.app, self.dry_run, self.call = repo, app, dry_run, call
@@ -204,11 +215,7 @@ class Conductor:
     def load(self, node: dict[str, Any]) -> PullRequest:
         number, head = node["number"], node["headRefOid"]
         author = login(node["author"])
-        work = [
-            e["event"]
-            for e in self.get_all(f"issues/{number}/timeline?per_page=100")
-            if str(e.get("event", "")).startswith("copilot_work_")
-        ]
+        events = self.get_all(f"issues/{number}/timeline?per_page=100")
         runs = self.get(f"commits/{head}/check-runs?per_page=100&filter=latest")
         if runs["total_count"] > len(runs["check_runs"]):
             raise RuntimeError(f"#{number} has too many check runs to verify")
@@ -238,7 +245,7 @@ class Conductor:
                 for i in node["closingIssuesReferences"]["nodes"]
             ),
             files=changed_files(self.call, self.repo, number),
-            agent_finished=bool(work) and work[-1] == "copilot_work_finished",
+            agent_finished=agent_finished(events),
             reviewed_heads={
                 r["commit"]["oid"]
                 for r in reviews

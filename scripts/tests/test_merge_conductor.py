@@ -11,6 +11,7 @@ from merge_conductor import (
     CODEOWNERS,
     Conductor,
     PullRequest,
+    agent_finished,
     blockers,
     changed_files,
     is_protected,
@@ -126,6 +127,26 @@ def test_changed_files_include_old_names_and_refuse_a_partial_list() -> None:
     assert changed_files(call, "o/r", 1) == ["docs/a.md", "evals/a.md"]
     with pytest.raises(RuntimeError, match="incomplete"):
         changed_files(call, "o/r", 2)
+
+
+@pytest.mark.parametrize(
+    ("log", "expected"),
+    [
+        (["agent started", "agent finished", "reviewer started"], True),
+        (["agent started", "reviewer started", "agent finished"], True),
+        (["agent started", "agent finished", "agent started"], False),
+        (["agent started", "agent finished_failure"], False),
+        (["reviewer started"], False),
+        ([], False),
+    ],
+)
+def test_only_the_agents_own_events_count(log: list[str], expected: bool) -> None:
+    apps = {"agent": "copilot-swe-agent", "reviewer": "copilot-pull-request-reviewer"}
+    events: list[dict[str, Any]] = [{"event": "committed"}]
+    for who, what in (entry.split() for entry in log):
+        app = {"slug": apps[who]}
+        events.append({"event": f"copilot_work_{what}", "performed_via_github_app": app})
+    assert agent_finished(events) is expected
 
 
 class FakeGitHub:
