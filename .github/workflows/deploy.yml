@@ -1,0 +1,63 @@
+name: Deploy
+
+# Puts main into the private preview after CI has passed. It can only push an image and update that one app.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy
+
+jobs:
+  deploy:
+    if: >-
+      vars.DEPLOY == 'on' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      REGISTRY: ${{ vars.AZURE_REGISTRY }}
+      GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+      # Built before signing in, so that build steps never run with Azure access.
+      - run: docker build --tag "$REGISTRY/archmorph:$SHA" .
+      - name: Check that the image starts and serves the web app
+        run: |
+          docker run --detach --name check --publish 8000:8000 "$REGISTRY/archmorph:$SHA"
+          curl --fail --silent --retry 20 --retry-connrefused --retry-delay 1 http://localhost:8000/api/health
+          curl --fail --silent http://localhost:8000/ | grep --quiet '<div id="root">'
+          docker rm --force check
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: |
+          az acr login --name "${REGISTRY%%.*}"
+          docker push --quiet "$REGISTRY/archmorph:$SHA"
+      - name: Update the app and wait until the new version runs
+        run: |
+          az containerapp update --name archmorph --resource-group "$GROUP" \
+            --image "$REGISTRY/archmorph:$SHA" --revision-suffix "r${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --output none
+          for _ in $(seq 30); do
+            ready=$(az containerapp show --name archmorph --resource-group "$GROUP" --query properties.latestReadyRevisionName --output tsv)
+            [ "$ready" = "archmorph--r${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ] && exit 0
+            sleep 10
+          done
+          echo "::error::The new version did not become ready. The previous version is still serving."
+          exit 1
