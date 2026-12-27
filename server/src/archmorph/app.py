@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Match, Mount
 from starlette.types import Scope
 
+from archmorph.a2a_server import create_a2a_routes
 from archmorph.errors import configure_error_handling, is_api
 from archmorph.mcp_server import create_mcp_app
 
@@ -43,6 +44,7 @@ def create_app(web_dist: Path = WEB_DIST) -> FastAPI:
     configure_error_handling(app)
 
     include_features(app)
+    app.router.routes.extend(create_a2a_routes())
     app.router.routes.extend(mcp_app.routes)
 
     @app.get("/api/health")
