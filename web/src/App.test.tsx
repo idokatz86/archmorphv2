@@ -278,6 +278,8 @@ test("exports the displayed version, shows findings as text, and ignores stale e
     headers: new Headers({ "X-Request-ID": "req-ship" }),
     json: async () => data,
   });
+  const copy = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
   const result = (content: string) => ({
     message: "Not validated.",
     validated: false,
@@ -300,18 +302,39 @@ test("exports the displayed version, shows findings as text, and ignores stale e
   fireEvent.click(screen.getByLabelText("Original", { exact: true }));
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
   expect(JSON.parse(vi.mocked(fetch).mock.calls[3]?.[1]?.body as string)).toEqual({ graph });
-  await act(async () => pending[3]?.(response(result("<img src=x onerror=alert(1)>"))));
+  await act(async () =>
+    pending[3]?.(response(result("# TODO: configure providers\n<img src=x onerror=alert(1)>"))),
+  );
   const ship = screen.getByRole("region", { name: "Ship" });
   const findings = ship.querySelector(".ship-result > pre");
   expect(findings?.textContent).toContain("TODO: configure settings");
   expect(findings?.textContent).toContain("- unknown");
-  expect(within(ship).getByText("<img src=x onerror=alert(1)>")).toBeTruthy();
+  expect(findings?.textContent).toContain("TODO: configure providers");
+  expect(within(ship).getByText(/<img src=x onerror=alert\(1\)>/)).toBeTruthy();
   expect(ship.querySelector("img")).toBeNull();
+  fireEvent.click(within(ship).getByRole("button", { name: "Copy main.tf" }));
+  await waitFor(() =>
+    expect(copy).toHaveBeenCalledWith("# TODO: configure providers\n<img src=x onerror=alert(1)>"),
+  );
+  expect(await within(ship).findByText("Copied main.tf.")).toBeTruthy();
   expect(within(ship).getByText("Export complete. Request ID: req-ship")).toBeTruthy();
   await act(async () => pending[2]?.(response(result("stale export"))));
   expect(screen.queryByText("stale export")).toBeNull();
   fireEvent.click(screen.getByLabelText("New version"));
-  expect(screen.queryByText("<img src=x onerror=alert(1)>")).toBeNull();
+  expect(screen.queryByText(/<img src=x onerror=alert\(1\)>/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
+  fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
+  await act(async () => pending[5]?.(response(result("newest export"))));
+  await act(async () => pending[4]?.(response(result("older export"))));
+  expect(screen.getByText("newest export")).toBeTruthy();
+  expect(screen.queryByText("older export")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  await act(async () => pending[7]?.(response({ ...graph, warnings: [] })));
+  await act(async () => pending[6]?.(response(result("obsolete graph export"))));
+  expect(screen.queryByText("obsolete graph export")).toBeNull();
+  expect(screen.queryByText("newest export")).toBeNull();
 });
 
 test("ship errors do not hide another step's status", async () => {

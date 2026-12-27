@@ -216,6 +216,10 @@ export function ShipStep({
     ?.split(/(?=^## )/m)
     .filter((section) => /^## (Unsupported nodes|Open decisions)\s*$/m.test(section))
     .join("\n");
+  const terraformFindings = result?.files["main.tf"]
+    ?.split("\n")
+    .filter((line) => /^\s*#/.test(line) && /TODO|not configured/i.test(line))
+    .join("\n");
 
   function download(name: string, content: string) {
     const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
@@ -240,7 +244,11 @@ export function ShipStep({
         <div className="ship-result">
           <p>{result.message}</p>
           <h4>Incomplete, unsupported and open decisions</h4>
-          <pre>{findings || "See the decision record for details."}</pre>
+          <pre>
+            {" "}
+            {[terraformFindings, findings].filter(Boolean).join("\n\n") ||
+              "See the decision record for details."}
+          </pre>
           <p role="status">{copyMessage}</p>
           {Object.entries(result.files).map(([name, content]) => (
             <section key={name} className="export-file" aria-label={name}>
@@ -249,6 +257,10 @@ export function ShipStep({
                 <button
                   type="button"
                   onClick={() => {
+                    if (!navigator.clipboard) {
+                      setCopyMessage(`Could not copy ${name}.`);
+                      return;
+                    }
                     void navigator.clipboard.writeText(content).then(
                       () => setCopyMessage(`Copied ${name}.`),
                       () => setCopyMessage(`Could not copy ${name}.`),

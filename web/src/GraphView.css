@@ -271,6 +271,12 @@
   }
 }
 
+@media (min-width: 801px) {
+  .graph-canvas {
+    height: clamp(160px, calc(100vh - 420px), 480px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .graph-view {
     scroll-behavior: auto;

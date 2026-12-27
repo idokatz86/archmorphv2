@@ -353,4 +353,33 @@ h2 {
     max-height: calc(100vh - 130px);
     overflow: auto;
   }
+
+  .example-section {
+    padding: 16px;
+  }
+
+  .example-section .section-heading {
+    margin-bottom: 8px;
+  }
+
+  .example-section .eyebrow {
+    margin-bottom: 2px;
+  }
+
+  .example-section h2 {
+    font-size: 1.4rem;
+  }
+
+  .example-section > p {
+    margin: 8px 0;
+  }
+
+  .version-picker {
+    margin-bottom: 8px;
+    padding-block: 0;
+  }
+
+  .version-picker label {
+    padding-block: 4px;
+  }
 }

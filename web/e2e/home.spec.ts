@@ -96,8 +96,29 @@ test("exports the displayed cloud variant and original from the real server", as
   await page.getByRole("button", { name: "Capture Terraform" }).click();
   await expect(page.getByText(/Capture complete. Request ID:/)).toBeVisible();
   await expect(page.getByText("6 of 6 components")).toBeVisible();
+  const expectFitted = async () => {
+    await expect(async () => {
+      const bounds = await page.locator(".graph-canvas").boundingBox();
+      expect(bounds).not.toBeNull();
+      if (!bounds) throw new Error("Graph canvas has no bounds");
+      for (const node of await page.locator(".react-flow__node").all()) {
+        const box = await node.boundingBox();
+        expect(box).not.toBeNull();
+        if (!box) throw new Error("Graph node has no bounds");
+        expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+        expect(box.y).toBeGreaterThanOrEqual(bounds.y);
+        expect(box.y + box.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+      }
+    }).toPass();
+  };
+  await expectFitted();
   await page.getByRole("button", { name: "Morph graph" }).click();
   await expect(page.getByText(/Morph complete. Request ID:/)).toBeVisible();
+  await expectFitted();
+  const canvas = await page.locator(".graph-canvas").boundingBox();
+  expect(canvas).not.toBeNull();
+  expect((canvas?.y ?? 0) + (canvas?.height ?? 0)).toBeLessThanOrEqual(720);
   await page.getByRole("button", { name: "Export shown graph" }).click();
   await expect(page.getByText(/Export complete. Request ID:/)).toBeVisible();
   const ship = page.getByRole("region", { name: "Ship" });
@@ -151,6 +172,9 @@ test("the Studio workflow fits 320px in dark mode", async ({ page }, testInfo) =
   await expect(page.getByText(/Morph complete./)).toBeVisible();
   await page.getByRole("button", { name: "Test failure" }).click();
   await expect(page.getByText(/Stress test complete./)).toBeVisible();
+  await page.getByRole("button", { name: "Export shown graph" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/Export complete. Request ID:/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
