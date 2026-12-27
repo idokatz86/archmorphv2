@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from importlib import import_module
 from pathlib import Path
 from pkgutil import iter_modules
@@ -8,6 +10,7 @@ from starlette.routing import Match, Mount
 from starlette.types import Scope
 
 from archmorph.errors import configure_error_handling, is_api
+from archmorph.mcp_server import create_mcp_app
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
@@ -29,10 +32,18 @@ def include_features(app: FastAPI) -> None:
 
 
 def create_app(web_dist: Path = WEB_DIST) -> FastAPI:
-    app = FastAPI(title="Archmorph", version="0.1.0")
+    mcp_app = create_mcp_app()
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        async with mcp_app.router.lifespan_context(mcp_app):
+            yield
+
+    app = FastAPI(title="Archmorph", version="0.1.0", lifespan=lifespan)
     configure_error_handling(app)
 
     include_features(app)
+    app.mount("/mcp", mcp_app)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

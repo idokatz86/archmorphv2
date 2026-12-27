@@ -583,10 +583,14 @@ def capture_terraform(files: Mapping[str, str]) -> Graph:
     return _capture(files)[0]
 
 
+def capture_terraform_with_warnings(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
+    return _capture(files)
+
+
 @router.post("/api/capture/terraform")
 def capture_terraform_endpoint(request: CaptureRequest) -> dict[str, Any]:
     try:
-        graph, warnings = _capture(request.files)
+        graph, warnings = capture_terraform_with_warnings(request.files)
     except CaptureError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {**graph.model_dump(), "warnings": warnings}
