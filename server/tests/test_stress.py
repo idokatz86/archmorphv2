@@ -123,7 +123,8 @@ def test_api_and_validation() -> None:
     request["failure"]["value"] = "missing"
     response = client.post("/api/stress/failure", json=request)
     assert response.status_code == 422
-    assert response.json() == {"detail": "failure does not match any node"}
+    assert response.json()["detail"] == "failure does not match any node"
+    assert response.headers["content-type"] == "application/problem+json"
 
     request["failure"]["value"] = " "
     assert client.post("/api/stress/failure", json=request).status_code == 422
