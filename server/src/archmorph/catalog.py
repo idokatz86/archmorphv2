@@ -35,6 +35,24 @@ CapabilityName = Literal[
     "api_gateway",
     "data_warehouse",
 ]
+SENSITIVE_CAPABILITIES: frozenset[CapabilityName] = frozenset(
+    {
+        "object_storage",
+        "block_storage",
+        "file_storage",
+        "postgresql_database",
+        "key_value_database",
+        "in_memory_cache",
+        "queue",
+        "publish_subscribe_topic",
+        "event_stream",
+        "secret_store",
+        "encryption_key",
+        "workload_identity",
+        "log_store",
+        "data_warehouse",
+    }
+)
 
 
 class CatalogModel(BaseModel):
