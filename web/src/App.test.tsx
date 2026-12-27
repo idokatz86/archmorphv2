@@ -1,5 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
 vi.stubGlobal(
@@ -11,34 +11,235 @@ vi.stubGlobal(
   },
 );
 
-test("introduces graph exploration and keeps the remaining actions marked as planned", () => {
+afterEach(cleanup);
+
+test("introduces the three steps and explains when a graph is needed", () => {
   render(<App />);
-
   expect(
-    screen.getByRole("heading", { level: 1, name: "Reshape any system. Test before you build." }),
+    screen.getByRole("heading", { name: "Reshape any system. Test before you build." }),
   ).toBeTruthy();
-  expect(
-    screen.getByText(/One live model of a system that you can reshape in any direction/),
-  ).toBeTruthy();
-  expect(
-    screen.getByRole("heading", { level: 2, name: "Four actions. One live model." }),
-  ).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 2, name: "Explore an example" })).toBeTruthy();
-
-  for (const action of ["Capture", "Morph", "Stress", "Ship"]) {
-    expect(screen.getByRole("heading", { level: 3, name: action })).toBeTruthy();
+  for (const step of ["Capture", "Morph", "Stress"]) {
+    expect(screen.getByRole("heading", { name: step })).toBeTruthy();
   }
-  expect(screen.getByText(/observed, inferred or stated by the user/)).toBeTruthy();
-  expect(screen.getAllByText("Planned")).toHaveLength(4);
-  expect(screen.getByText("These capabilities are planned.")).toBeTruthy();
-  expect(screen.getByText("Synthetic three-tier architecture")).toBeTruthy();
-  expect(document.querySelectorAll("main")).toHaveLength(1);
+  expect(screen.getAllByText("Capture a graph with components first.")).toHaveLength(2);
+  expect((screen.getByRole("button", { name: "Morph graph" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  expect(screen.getByText(/Remove secrets before submitting/)).toBeTruthy();
+  expect(screen.getByText("Ship exports are planned.")).toBeTruthy();
 });
 
-test("preserves the action list semantics when markers are hidden", () => {
-  const { container } = render(<App />);
+test("preserves input and displays the server error and request ID on failure", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: false,
+      headers: new Headers(),
+      json: async () => ({ detail: "Invalid Terraform.", request_id: "request-123" }),
+    }),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "invalid input" } });
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Invalid Terraform. Request ID: request-123",
+    ),
+  );
+  expect((screen.getByLabelText("Terraform") as HTMLTextAreaElement).value).toBe("invalid input");
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+});
 
-  const list = within(container).getByRole("list");
-  expect(list.getAttribute("role")).toBe("list");
-  expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+test("a late capture cannot replace a newer capture", async () => {
+  const pending: ((response: unknown) => void)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Load example" }));
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  expect(screen.getByRole("status").textContent).toContain("Working");
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  const response = (name: string) => ({
+    ok: true,
+    headers: new Headers({ "X-Request-ID": name }),
+    json: async () => ({
+      nodes: [
+        {
+          id: name,
+          name,
+          kind: "service",
+          provider: "aws",
+          region: null,
+          evidence: { source: "main.tf:1", status: "observed" },
+        },
+      ],
+      connections: [],
+      warnings: [],
+    }),
+  });
+  await act(async () => pending[1]?.(response("newer")));
+  expect(screen.getByText("Capture complete. Request ID: newer")).toBeTruthy();
+  await act(async () => pending[0]?.(response("older")));
+  expect(screen.getByText("Capture complete. Request ID: newer")).toBeTruthy();
+  expect(screen.queryByText("Capture complete. Request ID: older")).toBeNull();
+});
+
+test("only changes to an operation's inputs invalidate its pending response", async () => {
+  const pending: ((response: unknown) => void)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+  );
+  const graph = {
+    nodes: [
+      {
+        id: "service",
+        name: "Service",
+        kind: "service",
+        provider: "aws",
+        region: null,
+        evidence: { source: "main.tf:1", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  const response = (data: unknown) => ({
+    ok: true,
+    headers: new Headers(),
+    json: async () => data,
+  });
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "first" } });
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), {
+    target: { value: "gcp" },
+  });
+  expect(screen.getByRole("status").textContent).toContain("Working");
+  await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
+  expect(screen.getByText("Capture complete.")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
+  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "second" } });
+  fireEvent.change(screen.getByLabelText("Fail a"), { target: { value: "region" } });
+  await act(async () => pending[1]?.(response({ graph })));
+  expect(screen.getByText("Morph complete.")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "third" } });
+  await act(async () => pending[2]?.(response({ ...graph, warnings: ["stale"] })));
+  expect(screen.queryByText("stale")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
+  fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), {
+    target: { value: "aws" },
+  });
+  await act(async () => pending[3]?.(response({ graph, added: [{ node_id: "stale" }] })));
+  expect(screen.queryByText(/New version: Cloud morph · AWS/)).toBeNull();
+});
+
+test("zone failures are enabled only for the displayed graph with zones", async () => {
+  const node = {
+    id: "service",
+    name: "Service",
+    kind: "service",
+    provider: "aws",
+    region: "us-east-1",
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  const graph = { nodes: [node], connections: [] };
+  const zonedGraph = { ...graph, nodes: [{ ...node, zones: ["us-east-1a"] }] };
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({ ...graph, warnings: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({ graph: zonedGraph }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({ affected: [], unknown: [], affected_count: 0, unaffected_count: 1 }),
+      }),
+  );
+  render(<App />);
+  const zone = screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement;
+  expect(zone.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  await screen.findByText("Capture complete.");
+  expect(zone.disabled).toBe(true);
+  expect(screen.getByText(/Zone failures need zone information/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
+  await screen.findByText("Morph complete.");
+  expect(zone.disabled).toBe(false);
+  expect(screen.queryByText(/Zone failures need zone information/)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Fail a"), { target: { value: "zone" } });
+  fireEvent.change(screen.getByLabelText("Zone name"), { target: { value: "us-east-1a" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
+  await screen.findByText("Stress test complete.");
+  expect(JSON.parse(vi.mocked(fetch).mock.calls[2]?.[1]?.body as string)).toEqual({
+    graph: zonedGraph,
+    failure: { type: "zone", value: "us-east-1a" },
+  });
+
+  fireEvent.click(screen.getByLabelText("Original", { exact: true }));
+  expect(zone.disabled).toBe(true);
+  expect((screen.getByLabelText("Fail a") as HTMLSelectElement).value).toBe("node");
+  fireEvent.click(screen.getByLabelText("New version"));
+  expect(zone.disabled).toBe(false);
+});
+
+test("overlapping operations apply independently until their graph input changes", async () => {
+  const pending: ((response: unknown) => void)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+  );
+  const graph = {
+    nodes: [
+      {
+        id: "service",
+        name: "Service",
+        kind: "service",
+        provider: "aws",
+        region: null,
+        evidence: { source: "main.tf:1", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  const response = (data: unknown) => ({
+    ok: true,
+    headers: new Headers(),
+    json: async () => data,
+  });
+  const result = { affected: [], unknown: [], affected_count: 0, unaffected_count: 1 };
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
+
+  fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  await act(async () => pending[1]?.(response(result)));
+  expect(screen.getByText(/0 affected; 1 unaffected/)).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("Working");
+
+  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
+  fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
+  await act(async () => pending[2]?.(response({ ...graph, warnings: [] })));
+  expect(screen.queryByText(/0 affected; 1 unaffected/)).toBeNull();
+  await act(async () => pending[3]?.(response({ graph })));
+  await act(async () => pending[4]?.(response(result)));
+  expect(screen.queryByText("New version", { selector: "legend" })).toBeNull();
+  expect(screen.queryByText(/0 affected; 1 unaffected/)).toBeNull();
 });

@@ -30,6 +30,7 @@ type GraphNode = {
   kind: string;
   provider: Provider;
   region: string | null;
+  zones?: string[];
   evidence: Evidence;
 };
 
@@ -40,9 +41,17 @@ type GraphConnection = {
   evidence: Evidence;
 };
 
-type GraphData = {
+export type GraphData = {
   nodes: GraphNode[];
   connections: GraphConnection[];
+};
+
+export type NodeAnnotation = {
+  verdict?: string;
+  differences?: string[];
+  status?: "failed" | "degraded";
+  unknown?: boolean;
+  path?: string[];
 };
 
 type GraphNodeData = {
@@ -51,6 +60,7 @@ type GraphNodeData = {
   provider: string;
   region: string;
   status: EvidenceStatus;
+  annotation?: NodeAnnotation;
 };
 
 type FlowNode = Node<GraphNodeData, "service">;
@@ -58,7 +68,7 @@ type FlowNode = Node<GraphNodeData, "service">;
 const providers: Provider[] = ["aws", "azure", "gcp", "other"];
 const statuses: EvidenceStatus[] = ["observed", "inferred", "stated"];
 const nodeWidth = 224;
-const nodeHeight = 126;
+const nodeHeight = 166;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -135,7 +145,9 @@ function readableProvider(provider: Provider) {
 
 function ServiceNode({ data }: NodeProps<FlowNode>) {
   return (
-    <div className={`graph-node evidence-${data.status}`}>
+    <div
+      className={`graph-node evidence-${data.status} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : "none")}`}
+    >
       <Handle type="target" position={Position.Left} aria-label="Incoming dependency" />
       <strong className="graph-node-name">{data.label}</strong>
       <span>{data.kind}</span>
@@ -143,6 +155,15 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
         {data.provider} · {data.region}
       </span>
       <span className="evidence-label">{readable(data.status)}</span>
+      {data.annotation?.verdict && (
+        <span className="result-label">◆ {readable(data.annotation.verdict)}</span>
+      )}
+      {data.annotation?.status && (
+        <span className="result-label">
+          {data.annotation.status === "failed" ? "✕" : "△"} {readable(data.annotation.status)}
+        </span>
+      )}
+      {data.annotation?.unknown && <span className="result-label">? Unknown location</span>}
       <Handle type="source" position={Position.Right} aria-label="Outgoing dependency" />
     </div>
   );
@@ -243,7 +264,15 @@ function GraphCanvas({
   );
 }
 
-export function GraphView({ graph }: { graph: unknown }) {
+const noAnnotations: Record<string, NodeAnnotation> = {};
+
+export function GraphView({
+  graph,
+  annotations = noAnnotations,
+}: {
+  graph: unknown;
+  annotations?: Record<string, NodeAnnotation>;
+}) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const valid = isGraph(graph);
@@ -288,8 +317,13 @@ export function GraphView({ graph }: { graph: unknown }) {
     [visibleGraphNodes, visibleConnections],
   );
   const flowNodes = useMemo(
-    () => layout.map((node) => ({ ...node, selected: node.id === selectedId })),
-    [layout, selectedId],
+    () =>
+      layout.map((node) => ({
+        ...node,
+        selected: node.id === selectedId,
+        data: { ...node.data, annotation: annotations[node.id] },
+      })),
+    [layout, selectedId, annotations],
   );
   const flowEdges = visibleConnections.map((connection) => ({
     id: connection.id,
@@ -371,6 +405,41 @@ export function GraphView({ graph }: { graph: unknown }) {
             Evidence: <strong>{readable(selectedNode.evidence.status)}</strong> —{" "}
             {selectedNode.evidence.source}
           </p>
+          {annotations[selectedNode.id]?.verdict && (
+            <p>
+              Verdict: <strong>{readable(annotations[selectedNode.id]?.verdict ?? "")}</strong>
+            </p>
+          )}
+          {!!annotations[selectedNode.id]?.differences?.length && (
+            <div>
+              <h4>Differences</h4>
+              <ul>
+                {annotations[selectedNode.id]?.differences?.map((difference) => (
+                  <li key={difference}>{difference}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {annotations[selectedNode.id]?.status && (
+            <p>
+              Failure impact:{" "}
+              <strong>{readable(annotations[selectedNode.id]?.status ?? "")}</strong>
+            </p>
+          )}
+          {annotations[selectedNode.id]?.unknown && (
+            <p>Location unknown: the impact of a location failure cannot be fully determined.</p>
+          )}
+          {!!annotations[selectedNode.id]?.path?.length && (
+            <p>
+              Failure path:{" "}
+              {annotations[selectedNode.id]?.path
+                ?.map((id) => {
+                  const node = nodeById.get(id);
+                  return node ? `${node.name} (${id})` : id;
+                })
+                .join(" → ")}
+            </p>
+          )}
           <div className="dependency-lists">
             <div>
               <h4>Depends on</h4>
@@ -414,6 +483,7 @@ export function GraphView({ graph }: { graph: unknown }) {
                 <th scope="col">Provider</th>
                 <th scope="col">Region</th>
                 <th scope="col">Evidence</th>
+                {Object.keys(annotations).length > 0 && <th scope="col">Results</th>}
               </tr>
             </thead>
             <tbody>
@@ -435,6 +505,20 @@ export function GraphView({ graph }: { graph: unknown }) {
                   <td>
                     {readable(node.evidence.status)} — {node.evidence.source}
                   </td>
+                  {Object.keys(annotations).length > 0 && (
+                    <td>
+                      {annotations[node.id]?.verdict && (
+                        <div>Verdict: {readable(annotations[node.id]?.verdict ?? "")}</div>
+                      )}
+                      {annotations[node.id]?.differences?.map((difference) => (
+                        <div key={difference}>{difference}</div>
+                      ))}
+                      {annotations[node.id]?.status && (
+                        <div>Impact: {readable(annotations[node.id]?.status ?? "")}</div>
+                      )}
+                      {annotations[node.id]?.unknown && <div>Unknown location</div>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
