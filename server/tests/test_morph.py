@@ -112,10 +112,16 @@ def test_post_cloud_morph_and_validation() -> None:
     assert response.status_code == 200
     assert response.json()["graph"]["nodes"][0]["kind"] == "google_compute_instance"
     assert response.json()["report"]["entries"][0]["location_required"] is True
-    assert client.post("/api/morph/cloud", json={"graph": graph, "target_cloud": "other"}).status_code == 422
-    assert client.post(
-        "/api/morph/cloud", json={"graph": graph, "target_cloud": "gcp", "extra": True}
-    ).status_code == 422
+    assert (
+        client.post("/api/morph/cloud", json={"graph": graph, "target_cloud": "other"}).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/morph/cloud", json={"graph": graph, "target_cloud": "gcp", "extra": True}
+        ).status_code
+        == 422
+    )
 
 
 def test_empty_graph_has_zero_totals() -> None:
