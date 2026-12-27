@@ -75,6 +75,30 @@ test("shows degraded and unknown impact and the unambiguous failure path", () =>
   unmount();
 });
 
+test("updates annotations without recomputing graph layout", () => {
+  const layout = vi.spyOn(dagre, "layout");
+  const graph = {
+    nodes: [
+      {
+        id: "service",
+        name: "Service",
+        kind: "service",
+        provider: "aws",
+        region: null,
+        evidence: { source: "main.tf:1", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  const { rerender, container, unmount } = render(<GraphView graph={graph} annotations={{}} />);
+  const count = layout.mock.calls.length;
+  rerender(<GraphView graph={graph} annotations={{ service: { status: "failed" } }} />);
+  expect(layout).toHaveBeenCalledTimes(count);
+  expect(container.querySelector(".impact-failed")?.textContent).toContain("Failed");
+  unmount();
+  layout.mockRestore();
+});
+
 test("keeps a 200-component graph available to search and inspect", () => {
   const layout = vi.spyOn(dagre, "layout");
   const graph = {

@@ -171,11 +171,7 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
 
 const nodeTypes = { service: ServiceNode };
 
-function layoutNodes(
-  nodes: GraphNode[],
-  connections: GraphConnection[],
-  annotations: Record<string, NodeAnnotation>,
-): FlowNode[] {
+function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNode[] {
   const layout = new dagre.graphlib.Graph();
   layout.setDefaultEdgeLabel(() => ({}));
   layout.setGraph({ rankdir: "LR", nodesep: 36, ranksep: 76 });
@@ -205,7 +201,6 @@ function layoutNodes(
         provider: readableProvider(node.provider),
         region: node.region ?? "Region not specified",
         status: node.evidence.status,
-        annotation: annotations[node.id],
       },
       className: `evidence-${node.evidence.status}`,
     };
@@ -318,12 +313,17 @@ export function GraphView({
   const nodeById = new Map(graphData.nodes.map((node) => [node.id, node]));
 
   const layout = useMemo(
-    () => layoutNodes(visibleGraphNodes, visibleConnections, annotations),
-    [visibleGraphNodes, visibleConnections, annotations],
+    () => layoutNodes(visibleGraphNodes, visibleConnections),
+    [visibleGraphNodes, visibleConnections],
   );
   const flowNodes = useMemo(
-    () => layout.map((node) => ({ ...node, selected: node.id === selectedId })),
-    [layout, selectedId],
+    () =>
+      layout.map((node) => ({
+        ...node,
+        selected: node.id === selectedId,
+        data: { ...node.data, annotation: annotations[node.id] },
+      })),
+    [layout, selectedId, annotations],
   );
   const flowEdges = visibleConnections.map((connection) => ({
     id: connection.id,

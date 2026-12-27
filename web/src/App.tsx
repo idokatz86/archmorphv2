@@ -34,7 +34,15 @@ type StressResult = {
   affected_count: number;
   unaffected_count: number;
 };
-type RequestState = { loading: boolean; message: string; requestId?: string; error?: boolean };
+type Operation = "capture" | "morph" | "stress";
+type RequestState = {
+  loading: boolean;
+  message: string;
+  operation?: Operation;
+  sequence?: number;
+  requestId?: string;
+  error?: boolean;
+};
 
 const exampleGraph: unknown = JSON.parse(exampleGraphJson);
 
@@ -51,17 +59,34 @@ export function App() {
   const [failureValue, setFailureValue] = useState("");
   const [stress, setStress] = useState<StressResult | null>(null);
   const [request, setRequest] = useState<RequestState>({ loading: false, message: "" });
-  const sequence = useRef(0);
+  const sequence = useRef<Record<Operation, number>>({ capture: 0, morph: 0, stress: 0 });
   const graph = version === "variant" && variant ? variant.graph : original;
+  const hasZones = !!graph?.nodes.some((node) => node.zones?.length);
 
-  function invalidate() {
-    sequence.current += 1;
-    setRequest({ loading: false, message: "" });
+  function invalidate(...operations: Operation[]) {
+    for (const operation of operations) sequence.current[operation] += 1;
+    setRequest((previous) =>
+      previous.operation && operations.includes(previous.operation)
+        ? { loading: false, message: "" }
+        : previous,
+    );
   }
 
-  async function post<T>(path: string, body: unknown, success: string, apply: (data: T) => void) {
-    const current = ++sequence.current;
-    setRequest({ loading: true, message: "Working…" });
+  async function post<T>(
+    operation: Operation,
+    path: string,
+    body: unknown,
+    success: string,
+    apply: (data: T) => void,
+  ) {
+    const current = ++sequence.current[operation];
+    setRequest({ loading: true, message: "Working…", operation, sequence: current });
+    const updateRequest = (state: RequestState) =>
+      setRequest((previous) =>
+        previous.operation === operation && previous.sequence === current
+          ? { ...state, operation, sequence: current }
+          : previous,
+      );
     try {
       const response = await fetch(path, {
         method: "POST",
@@ -69,10 +94,10 @@ export function App() {
         body: JSON.stringify(body),
       });
       const data = await response.json();
-      if (current !== sequence.current) return;
+      if (current !== sequence.current[operation]) return;
       const requestId = data.request_id || response.headers.get("X-Request-ID") || undefined;
       if (!response.ok) {
-        setRequest({
+        updateRequest({
           loading: false,
           error: true,
           message: typeof data.detail === "string" ? data.detail : "The request failed.",
@@ -81,10 +106,10 @@ export function App() {
         return;
       }
       apply(data as T);
-      setRequest({ loading: false, message: success, requestId });
+      updateRequest({ loading: false, message: success, requestId });
     } catch {
-      if (current === sequence.current) {
-        setRequest({
+      if (current === sequence.current[operation]) {
+        updateRequest({
           loading: false,
           error: true,
           message: "Could not reach the server. Try again.",
@@ -95,16 +120,19 @@ export function App() {
 
   function capture() {
     void post<Capture>(
+      "capture",
       "/api/capture/terraform",
       { files: { "main.tf": terraform } },
       "Capture complete.",
       (data) => {
+        invalidate("morph", "stress");
         setOriginal({ nodes: data.nodes, connections: data.connections });
         setWarnings(data.warnings);
         setVariant(null);
         setVersion("original");
         setStress(null);
         setFailureValue("");
+        if (!data.nodes.some((node) => node.zones?.length)) setFailureType("node");
       },
     );
   }
@@ -115,7 +143,8 @@ export function App() {
       morphType === "cloud"
         ? { graph: original, target_cloud: cloud }
         : { graph: original, cloud, access: [] };
-    void post<MorphResult>(`/api/morph/${morphType}`, body, "Morph complete.", (data) => {
+    void post<MorphResult>("morph", `/api/morph/${morphType}`, body, "Morph complete.", (data) => {
+      invalidate("stress");
       setVariant(data);
       setVariantDescription(
         `${morphType === "cloud" ? "Cloud morph" : "Agent-ready"} · ${cloud.toUpperCase()}`,
@@ -123,6 +152,7 @@ export function App() {
       setVersion("variant");
       setStress(null);
       setFailureValue("");
+      if (!data.graph.nodes.some((node) => node.zones?.length)) setFailureType("node");
     });
   }
 
@@ -130,6 +160,7 @@ export function App() {
     if (!graph) return;
     const value = failureType === "node" ? failureValue || graph.nodes[0]?.id || "" : failureValue;
     void post<StressResult>(
+      "stress",
       "/api/stress/failure",
       { graph, failure: { type: failureType, value } },
       "Stress test complete.",
@@ -194,7 +225,7 @@ export function App() {
               rows={10}
               value={terraform}
               onChange={(event) => {
-                invalidate();
+                if (event.target.value !== terraform) invalidate("capture");
                 setTerraform(event.target.value);
               }}
             />
@@ -203,7 +234,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => {
-                  invalidate();
+                  if (terraform !== exampleTerraform) invalidate("capture");
                   setTerraform(exampleTerraform);
                 }}
               >
@@ -233,7 +264,7 @@ export function App() {
               id="morph-type"
               value={morphType}
               onChange={(event) => {
-                invalidate();
+                if (event.target.value !== morphType) invalidate("morph");
                 setMorphType(event.target.value as typeof morphType);
               }}
             >
@@ -245,7 +276,7 @@ export function App() {
               id="cloud"
               value={cloud}
               onChange={(event) => {
-                invalidate();
+                if (event.target.value !== cloud) invalidate("morph");
                 setCloud(event.target.value as Cloud);
               }}
             >
@@ -265,19 +296,22 @@ export function App() {
             <select
               id="failure-type"
               value={failureType}
+              aria-describedby={!hasZones ? "zone-unavailable" : undefined}
               onChange={(event) => {
-                invalidate();
+                if (event.target.value !== failureType) invalidate("stress");
                 setFailureType(event.target.value as typeof failureType);
                 setFailureValue("");
                 setStress(null);
               }}
             >
               <option value="node">Node</option>
-              <option value="zone">Zone</option>
+              <option value="zone" disabled={!hasZones}>
+                Zone
+              </option>
               <option value="region">Region</option>
             </select>
-            {failureType === "zone" && graph?.nodes.every((node) => !node.zones?.length) && (
-              <p>This graph has no zone information, so a zone failure cannot be matched.</p>
+            {!hasZones && (
+              <p id="zone-unavailable">Zone failures need zone information in the graph.</p>
             )}
             <label htmlFor="failure-value">
               {failureType === "node"
@@ -291,7 +325,7 @@ export function App() {
                 id="failure-value"
                 value={failureValue || graph?.nodes[0]?.id || ""}
                 onChange={(event) => {
-                  invalidate();
+                  if (event.target.value !== failureValue) invalidate("stress");
                   setFailureValue(event.target.value);
                   setStress(null);
                 }}
@@ -308,7 +342,7 @@ export function App() {
                 id="failure-value"
                 value={failureValue}
                 onChange={(event) => {
-                  invalidate();
+                  if (event.target.value !== failureValue) invalidate("stress");
                   setFailureValue(event.target.value);
                   setStress(null);
                 }}
@@ -350,10 +384,11 @@ export function App() {
                 name="version"
                 checked={version === "original"}
                 onChange={() => {
-                  invalidate();
+                  if (version !== "original") invalidate("stress");
                   setVersion("original");
                   setStress(null);
                   setFailureValue("");
+                  if (!original?.nodes.some((node) => node.zones?.length)) setFailureType("node");
                 }}
               />{" "}
               Original
@@ -364,10 +399,12 @@ export function App() {
                 name="version"
                 checked={version === "variant"}
                 onChange={() => {
-                  invalidate();
+                  if (version !== "variant") invalidate("stress");
                   setVersion("variant");
                   setStress(null);
                   setFailureValue("");
+                  if (!variant.graph.nodes.some((node) => node.zones?.length))
+                    setFailureType("node");
                 }}
               />{" "}
               New version

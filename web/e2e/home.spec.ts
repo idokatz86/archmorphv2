@@ -99,11 +99,8 @@ test("agent-ready morph and location failures use the captured graph", async ({ 
   await expect(
     page.locator(".react-flow__node").filter({ hasText: "Agent runtime" }),
   ).toContainText("Added");
-  await page.getByLabel("Fail a").selectOption("zone");
-  await expect(page.getByText(/This graph has no zone information/)).toBeVisible();
-  await page.getByLabel("Zone name").fill("us-east-1a");
-  await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByRole("alert")).toContainText("failure does not match any node");
+  await expect(page.getByRole("option", { name: "Zone" })).toBeDisabled();
+  await expect(page.getByText(/Zone failures need zone information/)).toBeVisible();
   await page.getByLabel("Fail a").selectOption("region");
   await page.getByLabel("Region name").fill("us-east-1");
   await page.getByRole("button", { name: "Test failure" }).click();
