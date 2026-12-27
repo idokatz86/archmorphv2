@@ -213,6 +213,25 @@ h1 {
   gap: 8px;
 }
 
+.diagram-drop {
+  margin-top: 12px;
+  padding: 8px;
+  border: 1px dashed var(--color-outline);
+  border-radius: 6px;
+}
+
+.diagram-preview {
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+
+.diagram-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+}
+
 .open-design {
   min-width: 0;
   width: 100%;
@@ -233,6 +252,15 @@ h1 {
   padding: 8px 12px;
   font: inherit;
   cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.stress-step {
+  overflow-wrap: anywhere;
+}
+
+.stress-step button {
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 

@@ -13,6 +13,48 @@ vi.stubGlobal(
 
 afterEach(cleanup);
 
+test("cancelling a description ignores an answer even if the request completes late", async () => {
+  let resolve: (response: unknown) => void = () => {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    ),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Start from"), { target: { value: "description" } });
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "A system" } });
+  fireEvent.click(screen.getByRole("button", { name: "Capture description" }));
+  const signal = vi.mocked(fetch).mock.calls[0]?.[1]?.signal;
+  fireEvent.click(screen.getByRole("button", { name: "Cancel capture" }));
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    resolve({
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({
+        nodes: [
+          {
+            id: "late",
+            name: "Late answer",
+            kind: "unknown",
+            provider: "other",
+            region: null,
+            evidence: { source: "text", status: "inferred" },
+          },
+        ],
+        connections: [],
+        warnings: [],
+      }),
+    }),
+  );
+  expect(screen.queryByText("Late answer")).toBeNull();
+  expect(screen.getByText("Capture cancelled.")).toBeTruthy();
+});
+
 test("introduces the four steps and explains when a graph is needed", () => {
   render(<App />);
   expect(

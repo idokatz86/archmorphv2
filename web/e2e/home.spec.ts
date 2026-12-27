@@ -1,6 +1,264 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
+test("saves, validates and restores stress questions and inputs", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Load example" }).click();
+  await page.getByRole("button", { name: "Capture Terraform" }).click();
+  await expect(page.getByText("Capture complete.")).toBeVisible();
+  await page.getByLabel("Fail a").selectOption("region");
+  await page.getByLabel("Region name").fill("us-east-1");
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save design" }).click();
+  const legacy = JSON.parse((await readFile((await (await download).path()) as string)).toString());
+  delete legacy.question;
+  delete legacy.multiplier;
+
+  await page.getByLabel("Question").selectOption("traffic");
+  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
+  await page.getByLabel("Traffic multiplier").fill("3.5");
+  const trafficDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save design" }).click();
+  const traffic = JSON.parse(
+    (await readFile((await (await trafficDownload).path()) as string)).toString(),
+  );
+  expect(traffic).toMatchObject({
+    question: "traffic",
+    multiplier: "3.5",
+    failureType: "node",
+    failureValue: "aws_ecs_service.shop",
+  });
+  const open = async (design: unknown) =>
+    page.getByLabel("Open design").setInputFiles({
+      name: "design.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(design)),
+    });
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByLabel("Question").selectOption("compromise");
+  await open(traffic);
+  await expect(page.getByLabel("Question")).toHaveValue("traffic");
+  await expect(page.getByLabel("Traffic multiplier")).toHaveValue("3.5");
+  await expect(page.getByLabel("Component", { exact: true })).toHaveValue("aws_ecs_service.shop");
+  await page.getByRole("button", { name: "Test traffic" }).click();
+  await expect(page.getByText("Stress test complete.")).toBeVisible();
+
+  await open({ ...traffic, question: "invalid" });
+  await expect(page.getByRole("alert")).toContainText("invalid data");
+  await open({ ...traffic, failureType: "region" });
+  await expect(page.getByRole("alert")).toContainText("invalid data");
+  await open({ ...traffic, multiplier: 3 });
+  await expect(page.getByRole("alert")).toContainText("invalid data");
+  await open(legacy);
+  await expect(page.getByLabel("Question")).toHaveValue("failure");
+  await expect(page.getByLabel("Fail a")).toHaveValue("region");
+  await expect(page.getByLabel("Region name")).toHaveValue("us-east-1");
+  await page.getByLabel("Question").selectOption("compromise");
+  await page.getByLabel("Question").selectOption("failure");
+  await expect(page.getByLabel("Fail a")).toHaveValue("node");
+  await page.getByRole("button", { name: "Test failure" }).click();
+  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
+  await page.getByLabel("Question").selectOption("compromise");
+  const compromiseDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save design" }).click();
+  const compromise = JSON.parse(
+    (await readFile((await (await compromiseDownload).path()) as string)).toString(),
+  );
+  expect(compromise).toMatchObject({
+    question: "compromise",
+    failureType: "node",
+    failureValue: "",
+  });
+  await page.getByLabel("Question").selectOption("failure");
+  await open(compromise);
+  await expect(page.getByLabel("Question")).toHaveValue("compromise");
+  await page.getByRole("button", { name: "Test reach" }).click();
+  await expect(page.getByText("Stress test complete.")).toBeVisible();
+});
+
+test("wraps long stress results and receiver buttons on narrow screens", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const id = "component".repeat(30);
+  const receiver = "receiver".repeat(30);
+  const node = (nodeId: string) => ({
+    id: nodeId,
+    name: nodeId,
+    kind: "unknown",
+    provider: "other",
+    region: null,
+    evidence: { source: "text", status: "stated" },
+  });
+  await page.route("**/api/capture/description", (route) =>
+    route.fulfill({ json: { nodes: [node(id), node(receiver)], connections: [], warnings: [] } }),
+  );
+  await page.route("**/api/stress/traffic", (route) =>
+    route.fulfill({
+      json: {
+        multiplier: 2,
+        assumption: id,
+        affected: [
+          {
+            node_id: id,
+            path: [id],
+            status: "likely_bottleneck",
+            note: id,
+            scaling_mode: "unknown",
+            buffer_warning: null,
+            possible_receivers: [{ node_id: receiver, depends_on: id }],
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByLabel("Start from").selectOption("description");
+  await page.getByLabel("Description").fill("A system");
+  await page.getByRole("button", { name: "Capture description" }).click();
+  await expect(page.getByText("Capture complete.")).toBeVisible();
+  await page.getByLabel("Question").selectOption("traffic");
+  await page.getByRole("button", { name: "Test traffic" }).click();
+  const stress = page.getByRole("region", { name: "Stress" });
+  await expect(stress.getByRole("button", { name: /Test traffic from/ })).toBeVisible();
+  expect(await stress.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("asks both new stress questions against the server", async ({ page }, testInfo) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Load example" }).click();
+  await page.getByRole("button", { name: "Capture Terraform" }).click();
+  await expect(page.getByText(/Capture complete/)).toBeVisible();
+  await page.getByLabel("Question").selectOption("compromise");
+  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
+  await page.getByRole("button", { name: "Test reach" }).click();
+  await expect(page.getByRole("heading", { name: "Limits" })).toBeVisible();
+  await expect(page.getByText("Reach is based on dependencies only.")).toBeVisible();
+  await expect(page.locator('.react-flow__node[data-id="aws_ecs_service.shop"]')).toContainText(
+    "Reachable",
+  );
+  await page.getByLabel("Question").selectOption("traffic");
+  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
+  await page.getByLabel("Traffic multiplier").fill("3");
+  await page.getByRole("button", { name: "Test traffic" }).click();
+  await expect(page.getByRole("heading", { name: "Assumption" })).toBeVisible();
+  await expect(page.getByText(/multiplier is passed on unchanged/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Results in server order" })).toBeVisible();
+  await page
+    .getByRole("button", { name: /Test traffic from/ })
+    .first()
+    .click();
+  await expect(page.getByText(/Stress test complete/)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("stress.png") });
+  await testInfo.attach("stress", {
+    path: testInfo.outputPath("stress.png"),
+    contentType: "image/png",
+  });
+});
+
+test("reads descriptions and diagrams, handles 503 and cancellation, and saves without images", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const image = await readFile("../evals/live/cases/azure-claims.png");
+  const graph = {
+    nodes: [
+      {
+        id: "n",
+        name: "Mystery",
+        kind: "unknown",
+        provider: "other",
+        region: null,
+        evidence: { source: "diagram", status: "inferred" },
+      },
+    ],
+    connections: [],
+    warnings: ["Check the connection."],
+  };
+  let descriptionCalls = 0;
+  await page.route("**/api/capture/description", async (route) => {
+    descriptionCalls += 1;
+    expect(route.request().postDataJSON()).toEqual({ text: "A small system" });
+    await route.fulfill(
+      descriptionCalls === 1
+        ? { status: 503, json: { detail: "Model is not set up." } }
+        : { json: graph },
+    );
+  });
+  let release: (() => void) | undefined;
+  let diagramCalls = 0;
+  await page.route("**/api/capture/diagram", async (route) => {
+    diagramCalls += 1;
+    expect(route.request().postDataJSON()).toEqual({
+      name: "system.png",
+      data: image.toString("base64"),
+    });
+    if (diagramCalls === 1)
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    await route.fulfill({ json: graph }).catch(() => {});
+  });
+  await page.goto("/");
+  await page.getByLabel("Start from").selectOption("description");
+  await page.getByLabel("Description").fill("A small system");
+  await expect(page.getByText("14 / 20,000 characters")).toBeVisible();
+  await page.getByRole("button", { name: "Capture description" }).click();
+  await expect(page.getByRole("alert")).toContainText("Model is not set up.");
+  await page.getByRole("button", { name: "Capture description" }).click();
+  await expect(page.getByText("Check the connection.")).toBeVisible();
+  await page.getByLabel("Start from").selectOption("diagram");
+  await page.getByLabel(/Choose or drop one/).setInputFiles({
+    name: "large.png",
+    mimeType: "image/png",
+    buffer: Buffer.alloc(5 * 1024 * 1024 + 1),
+  });
+  await expect(page.getByRole("alert")).toContainText("at most 5 MB");
+  await page.getByLabel(/Choose or drop one/).setInputFiles({
+    name: "system.png",
+    mimeType: "image/png",
+    buffer: image,
+  });
+  await page.getByRole("button", { name: "Capture diagram" }).click();
+  await expect(page.getByRole("button", { name: "Cancel capture" })).toBeVisible();
+  await expect.poll(() => diagramCalls).toBe(1);
+  await page.getByRole("button", { name: "Cancel capture" }).click();
+  release?.();
+  await expect(page.getByText("Capture cancelled.")).toBeVisible();
+  await page.getByRole("button", { name: "Capture diagram" }).click();
+  await expect(page.getByText(/Capture complete/)).toBeVisible();
+  await expect(page.getByText("system.png")).toBeVisible();
+  await expect(page.getByText("Mystery: inferred, unknown kind")).toBeVisible();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save design" }).click();
+  const saved = JSON.parse(
+    (await readFile((await (await downloadPromise).path()) as string)).toString(),
+  );
+  expect(saved.captureKind).toBe("diagram");
+  expect(saved.description).toBe("A small system");
+  expect(JSON.stringify(saved)).not.toContain(image.toString("base64"));
+  await expect(page.getByAltText("Selected architecture diagram")).toHaveJSProperty(
+    "naturalWidth",
+    1300,
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page
+    .getByRole("region", { name: "Capture" })
+    .screenshot({ path: testInfo.outputPath("capture-dark-mobile.png") });
+  await testInfo.attach("capture-dark-mobile", {
+    path: testInfo.outputPath("capture-dark-mobile.png"),
+    contentType: "image/png",
+  });
+  await page.getByLabel("Start from").selectOption("terraform");
+  await page.getByRole("button", { name: "Load example" }).click();
+  await page.getByRole("button", { name: "Capture Terraform" }).click();
+  await expect(page.getByText(/Capture complete/)).toBeVisible();
+});
+
 test("the homepage offers the Studio steps", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

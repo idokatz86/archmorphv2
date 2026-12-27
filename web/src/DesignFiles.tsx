@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
+import type { CaptureKind } from "./CaptureStep";
 import { type GraphData, isGraph } from "./GraphView";
+import type { Question } from "./StressStep";
 import type { Cloud } from "./StudioSteps";
 
 type MorphEntry = {
@@ -20,6 +22,8 @@ export type MorphResult = {
 export type Design = {
   formatVersion: 1;
   terraform: string;
+  captureKind?: CaptureKind;
+  description?: string;
   original: GraphData | null;
   warnings: string[];
   variant: MorphResult | null;
@@ -27,6 +31,8 @@ export type Design = {
   version: "original" | "variant";
   cloud: Cloud;
   morphType: "cloud" | "agent-ready";
+  question?: Question;
+  multiplier?: string;
   failureType: "node" | "zone" | "region";
   failureValue: string;
 };
@@ -74,6 +80,12 @@ function isDesign(value: unknown): value is Design {
     isRecord(value) &&
     value.formatVersion === 1 &&
     typeof value.terraform === "string" &&
+    (value.captureKind === undefined ||
+      value.captureKind === "terraform" ||
+      value.captureKind === "diagram" ||
+      value.captureKind === "description") &&
+    (value.description === undefined ||
+      (typeof value.description === "string" && value.description.length <= 20000)) &&
     (value.original === null || isGraph(value.original)) &&
     strings(value.warnings) &&
     (value.variant === null || (value.original !== null && isMorph(value.variant))) &&
@@ -81,6 +93,14 @@ function isDesign(value: unknown): value is Design {
     (value.version === "original" || (value.version === "variant" && value.variant !== null)) &&
     (value.cloud === "aws" || value.cloud === "azure" || value.cloud === "gcp") &&
     (value.morphType === "cloud" || value.morphType === "agent-ready") &&
+    (value.question === undefined ||
+      value.question === "failure" ||
+      value.question === "compromise" ||
+      value.question === "traffic") &&
+    (value.multiplier === undefined || typeof value.multiplier === "string") &&
+    (value.question === undefined ||
+      value.question === "failure" ||
+      value.failureType === "node") &&
     (value.failureType === "node" ||
       value.failureType === "zone" ||
       value.failureType === "region") &&
@@ -151,6 +171,8 @@ export function DesignFiles({
         saved.current = JSON.stringify({
           formatVersion: data.formatVersion,
           terraform: data.terraform,
+          captureKind: data.captureKind ?? "terraform",
+          description: data.description ?? "",
           original: data.original,
           warnings: data.warnings,
           variant: data.variant,
@@ -158,6 +180,8 @@ export function DesignFiles({
           version: data.version,
           cloud: data.cloud,
           morphType: data.morphType,
+          question: data.question ?? "failure",
+          multiplier: data.multiplier ?? "2",
           failureType: data.failureType,
           failureValue: data.failureValue,
         });
@@ -173,7 +197,10 @@ export function DesignFiles({
   return (
     <section className="studio-step" aria-labelledby="design-files-title">
       <h3 id="design-files-title">Design file</h3>
-      <p>The saved file contains your Terraform text. Keep it somewhere safe.</p>
+      <p>
+        The saved file contains your input kind, Terraform and description text, but not the
+        picture. Keep it somewhere safe.
+      </p>
       <div className="button-row">
         <button type="button" onClick={save}>
           Save design

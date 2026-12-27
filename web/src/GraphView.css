@@ -93,6 +93,16 @@
   border: 4px dotted var(--color-outline);
 }
 
+.graph-node.impact-result {
+  border: 4px solid #6b4bb6;
+}
+
+@media (prefers-color-scheme: dark) {
+  .graph-node.impact-result {
+    border-color: #c9b5ff;
+  }
+}
+
 .result-label {
   font-weight: 700;
 }

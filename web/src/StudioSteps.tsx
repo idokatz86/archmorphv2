@@ -16,63 +16,13 @@ export type StressResult = {
 };
 export type ShipResult = { files: Record<string, string>; message: string; validated: boolean };
 
-function RequestMessage({ request }: { request: RequestState }) {
+export function RequestMessage({ request }: { request: RequestState }) {
   return request.message ? (
     <p className="request-message" role={request.error ? "alert" : "status"}>
       {request.message}
       {request.requestId && <> Request ID: {request.requestId}</>}
     </p>
   ) : null;
-}
-
-export function CaptureStep({
-  terraform,
-  onChange,
-  onExample,
-  onCapture,
-  warnings,
-  request,
-}: {
-  terraform: string;
-  onChange: (value: string) => void;
-  onExample: () => void;
-  onCapture: () => void;
-  warnings: string[];
-  request: RequestState;
-}) {
-  return (
-    <section className="studio-step" aria-labelledby="capture-title">
-      <p className="eyebrow">01</p>
-      <h3 id="capture-title">Capture</h3>
-      <label htmlFor="terraform">Terraform</label>
-      <textarea
-        id="terraform"
-        rows={6}
-        value={terraform}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <p>Content is sent to the server and not stored. Remove secrets before submitting.</p>
-      <div className="button-row">
-        <button type="button" onClick={onExample}>
-          Load example
-        </button>
-        <button type="button" onClick={onCapture}>
-          Capture Terraform
-        </button>
-      </div>
-      <RequestMessage request={request} />
-      {warnings.length > 0 && (
-        <div className="warnings">
-          <h4>Capture warnings</h4>
-          <ul>
-            {warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </section>
-  );
 }
 
 export function MorphStep({
@@ -116,86 +66,6 @@ export function MorphStep({
         Morph graph
       </button>
       <RequestMessage request={request} />
-    </section>
-  );
-}
-
-export function StressStep({
-  graph,
-  failureType,
-  failureValue,
-  onFailureType,
-  onFailureValue,
-  onStress,
-  stress,
-  request,
-}: {
-  graph: GraphData | null;
-  failureType: "node" | "zone" | "region";
-  failureValue: string;
-  onFailureType: (value: "node" | "zone" | "region") => void;
-  onFailureValue: (value: string) => void;
-  onStress: () => void;
-  stress: StressResult | null;
-  request: RequestState;
-}) {
-  const hasZones = !!graph?.nodes.some((node) => node.zones?.length);
-  return (
-    <section className="studio-step" aria-labelledby="stress-title">
-      <p className="eyebrow">03</p>
-      <h3 id="stress-title">Stress</h3>
-      {!graph?.nodes.length && <p>Capture a graph with components first.</p>}
-      <label htmlFor="failure-type">Fail a</label>
-      <select
-        id="failure-type"
-        value={failureType}
-        aria-describedby={!hasZones ? "zone-unavailable" : undefined}
-        onChange={(e) => onFailureType(e.target.value as typeof failureType)}
-      >
-        <option value="node">Node</option>
-        <option value="zone" disabled={!hasZones}>
-          Zone
-        </option>
-        <option value="region">Region</option>
-      </select>
-      {!hasZones && <p id="zone-unavailable">Zone failures need zone information in the graph.</p>}
-      <label htmlFor="failure-value">
-        {failureType === "node"
-          ? "Component"
-          : failureType === "zone"
-            ? "Zone name"
-            : "Region name"}
-      </label>
-      {failureType === "node" ? (
-        <select
-          id="failure-value"
-          value={failureValue || graph?.nodes[0]?.id || ""}
-          onChange={(e) => onFailureValue(e.target.value)}
-        >
-          {!graph?.nodes.length && <option value="">No components</option>}
-          {graph?.nodes.map((node) => (
-            <option key={node.id} value={node.id}>
-              {node.name} ({node.id})
-            </option>
-          ))}
-        </select>
-      ) : (
-        <input
-          id="failure-value"
-          value={failureValue}
-          onChange={(e) => onFailureValue(e.target.value)}
-        />
-      )}
-      <button type="button" disabled={!graph?.nodes.length} onClick={onStress}>
-        Test failure
-      </button>
-      <RequestMessage request={request} />
-      {stress && (
-        <p>
-          {stress.affected_count} affected; {stress.unaffected_count} unaffected;{" "}
-          {stress.unknown.length} with unknown location. Select a component for its path.
-        </p>
-      )}
     </section>
   );
 }

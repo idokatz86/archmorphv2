@@ -52,6 +52,8 @@ export type NodeAnnotation = {
   status?: "failed" | "degraded";
   unknown?: boolean;
   path?: string[];
+  result?: string;
+  note?: string;
 };
 
 type GraphNodeData = {
@@ -163,7 +165,7 @@ function readableProvider(provider: Provider) {
 function ServiceNode({ data }: NodeProps<FlowNode>) {
   return (
     <div
-      className={`graph-node evidence-${data.status} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : "none")}`}
+      className={`graph-node evidence-${data.status} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : data.annotation?.result ? "result" : "none")}`}
     >
       <Handle type="target" position={Position.Left} aria-label="Incoming dependency" />
       <strong className="graph-node-name">{data.label}</strong>
@@ -181,6 +183,9 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
         </span>
       )}
       {data.annotation?.unknown && <span className="result-label">? Unknown location</span>}
+      {data.annotation?.result && (
+        <span className="result-label">◆ {readable(data.annotation.result)}</span>
+      )}
       <Handle type="source" position={Position.Right} aria-label="Outgoing dependency" />
     </div>
   );
@@ -454,7 +459,7 @@ export function GraphView({
           )}
           {!!annotations[selectedNode.id]?.path?.length && (
             <p>
-              Failure path:{" "}
+              {annotations[selectedNode.id]?.result ? "Path: " : "Failure path: "}
               {annotations[selectedNode.id]?.path
                 ?.map((id) => {
                   const node = nodeById.get(id);
@@ -463,6 +468,10 @@ export function GraphView({
                 .join(" → ")}
             </p>
           )}
+          {annotations[selectedNode.id]?.result && (
+            <p>Result: {readable(annotations[selectedNode.id]?.result ?? "")}</p>
+          )}
+          {annotations[selectedNode.id]?.note && <p>Note: {annotations[selectedNode.id]?.note}</p>}
           <div className="dependency-lists">
             <div>
               <h4>Depends on</h4>
@@ -540,6 +549,10 @@ export function GraphView({
                         <div>Impact: {readable(annotations[node.id]?.status ?? "")}</div>
                       )}
                       {annotations[node.id]?.unknown && <div>Unknown location</div>}
+                      {annotations[node.id]?.result && (
+                        <div>Result: {readable(annotations[node.id]?.result ?? "")}</div>
+                      )}
+                      {annotations[node.id]?.note && <div>Note: {annotations[node.id]?.note}</div>}
                     </td>
                   )}
                 </tr>
