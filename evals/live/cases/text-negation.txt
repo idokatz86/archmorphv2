@@ -1,0 +1,1 @@
+Checkout runs on ECS and puts orders on an SQS queue. Warehouse is a Lambda function that reads that queue. We looked at Kafka and may move to it next year, but it is not in use. There is no cache, and we removed DynamoDB in March.

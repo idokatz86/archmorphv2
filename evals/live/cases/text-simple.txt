@@ -1,0 +1,1 @@
+Our Billing service runs on Amazon ECS in eu-west-1. It stores invoices in an RDS PostgreSQL database and saves every PDF in an S3 bucket.

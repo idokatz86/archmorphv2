@@ -2,11 +2,11 @@
 
 **Drop in any architecture. Get a live model you can reshape, stress and ship.**
 
-> Early development. It works on your computer and is not hosted anywhere. Results are calculated from fixed rules; no AI model is used yet.
+> Early development. It works on your computer and is not hosted anywhere. Diagram and text capture require a configured model; other results use fixed rules.
 
 | Action | Works today | Planned |
 |---|---|---|
-| **Capture** | Terraform to a typed graph, with the file and line behind every fact | Diagrams, repositories and plain text |
+| **Capture** | Terraform, diagrams and descriptions to a typed graph with evidence | Repositories |
 | **Morph** | Move to AWS, Azure or GCP, make it ready to run AI agents, compare two versions | More services, serverless and cheaper variants |
 | **Stress** | What fails when a resource, zone or region is lost | Traffic growth, attack paths, cost targets |
 | **Ship** | Terraform starting point and a decision record, through REST | Checked Terraform, reports, pull requests |
@@ -27,6 +27,12 @@ cd server && uv run uvicorn archmorph.app:app --reload
 ```
 
 Open <http://localhost:8000>.
+
+Diagram and description capture use the `capture` model deployment through Entra
+authentication. Set `ARCHMORPH_MODEL_ENDPOINT` to the Azure AI endpoint and
+provide an Azure identity with access to that deployment. Without the endpoint,
+the rest of the server works but these capture routes return 503. They do not
+store inputs. Model output is checked against the catalog and graph limits.
 
 MCP clients can connect over Streamable HTTP at `http://localhost:8000/mcp`.
 Set `MCP_ALLOWED_HOSTS` to a comma-separated list of accepted host headers when deploying

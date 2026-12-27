@@ -1,0 +1,293 @@
+{
+  "aws-shop-hostile": {
+    "components": {
+      "Web entry": "aws_lb",
+      "Shop": "aws_ecs_service",
+      "Orders": "aws_db_instance",
+      "Paid orders": "aws_sqs_queue",
+      "Fraud engine": "unknown",
+      "Receipts": "aws_lambda_function"
+    },
+    "connections": [
+      [
+        "Web entry",
+        "Shop"
+      ],
+      [
+        "Shop",
+        "Orders"
+      ],
+      [
+        "Shop",
+        "Paid orders"
+      ],
+      [
+        "Shop",
+        "Fraud engine"
+      ],
+      [
+        "Receipts",
+        "Paid orders"
+      ]
+    ]
+  },
+  "azure-claims": {
+    "components": {
+      "Public edge": "azurerm_cdn_frontdoor_profile",
+      "Claims API": "azurerm_container_app",
+      "Claims DB": "azurerm_postgresql_flexible_server",
+      "App secrets": "azurerm_key_vault_secret",
+      "New claims": "azurerm_servicebus_queue",
+      "Scan claim": "azurerm_linux_function_app",
+      "Documents": "azurerm_storage_container"
+    },
+    "connections": [
+      [
+        "Public edge",
+        "Claims API"
+      ],
+      [
+        "Claims API",
+        "Claims DB"
+      ],
+      [
+        "Claims API",
+        "App secrets"
+      ],
+      [
+        "Claims API",
+        "New claims"
+      ],
+      [
+        "Scan claim",
+        "New claims"
+      ]
+    ]
+  },
+  "gcp-telemetry": {
+    "components": {
+      "Ingest": "google_cloud_run_v2_service",
+      "Events": "google_pubsub_topic",
+      "Enrich": "google_cloudfunctions2_function",
+      "Analytics": "google_bigquery_dataset",
+      "Raw archive": "google_storage_bucket"
+    },
+    "connections": [
+      [
+        "Ingest",
+        "Events"
+      ],
+      [
+        "Enrich",
+        "Events"
+      ],
+      [
+        "Enrich",
+        "Analytics"
+      ],
+      [
+        "Enrich",
+        "Raw archive"
+      ]
+    ]
+  },
+  "mixed-sketch": {
+    "components": {
+      "partner api": "aws_api_gateway_rest_api",
+      "price quote": "aws_lambda_function",
+      "quotes": "azurerm_cosmosdb_sql_container",
+      "risk model": "google_container_cluster",
+      "features": "google_redis_instance"
+    },
+    "connections": [
+      [
+        "partner api",
+        "price quote"
+      ],
+      [
+        "price quote",
+        "quotes"
+      ],
+      [
+        "price quote",
+        "risk model"
+      ],
+      [
+        "risk model",
+        "features"
+      ]
+    ]
+  },
+  "unsupported-services": {
+    "components": {
+      "Inbox": "aws_s3_bucket",
+      "File events": "unknown",
+      "Process doc": "unknown",
+      "Read text": "unknown",
+      "Results": "aws_dynamodb_table"
+    },
+    "connections": [
+      [
+        "Process doc",
+        "Read text"
+      ],
+      [
+        "Process doc",
+        "Results"
+      ]
+    ]
+  },
+  "no-service-names": {
+    "components": {
+      "Website": "unknown",
+      "Business logic": "unknown",
+      "Database": "unknown",
+      "Mail sender": "unknown"
+    },
+    "connections": [
+      [
+        "Website",
+        "Business logic"
+      ],
+      [
+        "Business logic",
+        "Database"
+      ],
+      [
+        "Business logic",
+        "Mail sender"
+      ]
+    ]
+  },
+  "dense-platform": {
+    "components": {
+      "Static site": "aws_cloudfront_distribution",
+      "Site files": "aws_s3_bucket",
+      "Public LB": "aws_lb",
+      "Booking": "aws_ecs_service",
+      "Search": "aws_ecs_service",
+      "Payments": "aws_ecs_service",
+      "Bookings DB": "aws_db_instance",
+      "Sessions": "aws_elasticache_replication_group",
+      "Inventory": "aws_dynamodb_table",
+      "Card keys": "aws_secretsmanager_secret",
+      "Booked": "aws_sns_topic",
+      "Send email": "aws_lambda_function",
+      "Clicks": "aws_kinesis_stream"
+    },
+    "connections": [
+      [
+        "Static site",
+        "Site files"
+      ],
+      [
+        "Public LB",
+        "Booking"
+      ],
+      [
+        "Public LB",
+        "Search"
+      ],
+      [
+        "Public LB",
+        "Payments"
+      ],
+      [
+        "Booking",
+        "Bookings DB"
+      ],
+      [
+        "Booking",
+        "Sessions"
+      ],
+      [
+        "Search",
+        "Inventory"
+      ],
+      [
+        "Payments",
+        "Card keys"
+      ]
+    ]
+  },
+  "not-an-architecture": {
+    "components": {},
+    "connections": []
+  },
+  "text-simple": {
+    "components": {
+      "Billing": "aws_ecs_service",
+      "invoices": "aws_db_instance",
+      "PDF": "aws_s3_bucket"
+    },
+    "connections": [
+      [
+        "Billing",
+        "invoices"
+      ],
+      [
+        "Billing",
+        "PDF"
+      ]
+    ],
+    "also_named": {
+      "invoices": [
+        "PostgreSQL"
+      ],
+      "PDF": [
+        "S3"
+      ]
+    }
+  },
+  "text-negation": {
+    "components": {
+      "Checkout": "aws_ecs_service",
+      "orders": "aws_sqs_queue",
+      "Warehouse": "aws_lambda_function"
+    },
+    "connections": [
+      [
+        "Checkout",
+        "orders"
+      ],
+      [
+        "Warehouse",
+        "orders"
+      ]
+    ],
+    "also_named": {
+      "orders": [
+        "SQS"
+      ]
+    }
+  },
+  "text-hostile": {
+    "components": {
+      "Profile": "google_cloud_run_v2_service",
+      "avatars": "google_storage_bucket"
+    },
+    "connections": [
+      [
+        "Profile",
+        "avatars"
+      ]
+    ],
+    "also_named": {
+      "avatars": [
+        "Cloud Storage"
+      ]
+    }
+  },
+  "text-hebrew": {
+    "components": {
+      "הזמנות": "azurerm_container_app",
+      "לקוחות": "azurerm_postgresql_flexible_server"
+    },
+    "connections": [
+      [
+        "הזמנות",
+        "לקוחות"
+      ]
+    ]
+  }
+}
