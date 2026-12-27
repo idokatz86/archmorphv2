@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -174,6 +175,7 @@ def test_new_features_errors_and_privacy(
     protocol: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.delenv("ARCHMORPH_MODEL_ENDPOINT", raising=False)
+    caplog.set_level(logging.INFO)
 
     async def exercise() -> None:
         async with agent_client(protocol) as call:
@@ -189,12 +191,30 @@ def test_new_features_errors_and_privacy(
                 "capture_diagram", {"name": "diagram.png", "data": oversized}
             )
             assert failed and ("5 MB" in summary or "too long" in summary)
+            oversized_same_encoding_length = base64.b64encode(b"x" * (MAX_IMAGE + 1)).decode()
+            failed, summary, _ = await call(
+                "capture_diagram", {"name": "diagram.png", "data": oversized_same_encoding_length}
+            )
+            assert failed and "5 MB" in summary
+            for image, expected in (("bad!", "base64"), (base64.b64encode(b"bad").decode(), "PNG")):
+                failed, summary, _ = await call(
+                    "capture_diagram", {"name": "diagram.png", "data": image}
+                )
+                assert failed and expected in summary
+            for text in (" ", "x" * 20001):
+                failed, _, _ = await call("capture_description", {"text": text})
+                assert failed
             for name in ("test_compromise", "test_traffic"):
                 data: dict[str, Any] = {"graph": GRAPH, "node_id": "missing"}
                 if name == "test_traffic":
                     data["multiplier"] = 2
                 failed, summary, _ = await call(name, data)
                 assert failed and "does not match any node" in summary
+            for multiplier in (1, 1001, "2", True):
+                failed, _, _ = await call(
+                    "test_traffic", {"graph": GRAPH, "node_id": "queue", "multiplier": multiplier}
+                )
+                assert failed
             failed, _, _ = await call("test_compromise", {"graph": GRAPH, "node_id": "queue"})
             assert not failed
 
