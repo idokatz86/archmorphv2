@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from openai.types.responses import ResponseInputContentParam
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from archmorph import models
 from archmorph.catalog import catalog, resolve_terraform_type
@@ -44,7 +44,13 @@ class DescriptionRequest(InputModel):
         return value
 
 
-NonBlank = Annotated[str, Field(min_length=1)]
+def non_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Must not be blank")
+    return value
+
+
+NonBlank = Annotated[str, Field(min_length=1), AfterValidator(non_blank)]
 
 
 class ModelEvidence(InputModel):

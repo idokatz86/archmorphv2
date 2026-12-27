@@ -151,6 +151,22 @@ def test_empty_graph_rejected(
     assert "No components" in response.json()["detail"]
 
 
+@pytest.mark.parametrize("field", ["id", "name"])
+def test_blank_model_component_rejected(
+    client: TestClient, fake_model: list[dict[str, Any]], answer: dict[str, Any], field: str
+) -> None:
+    answer["nodes"][0][field] = "  "
+    assert client.post("/api/capture/description", json={"text": TEXT}).status_code == 503
+
+
+@pytest.mark.parametrize("field", ["source", "target"])
+def test_blank_model_connection_rejected(
+    client: TestClient, fake_model: list[dict[str, Any]], answer: dict[str, Any], field: str
+) -> None:
+    answer["connections"][0][field] = "  "
+    assert client.post("/api/capture/description", json={"text": TEXT}).status_code == 503
+
+
 @pytest.mark.parametrize(
     "body",
     [
