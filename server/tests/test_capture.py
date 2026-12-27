@@ -269,6 +269,65 @@ resource "aws_c" "template" {
     }
 
 
+def test_dynamic_block_iterator_is_not_a_resource_dependency(client: TestClient) -> None:
+    text = """resource "aws_a" "input" {}
+resource "aws_vpc" "value" {}
+resource "aws_c" "explicit" {
+  dynamic "setting" {
+    for_each = aws_a.input.items
+    iterator = aws_vpc
+    labels = [aws_vpc.value.name]
+    content {
+      id = aws_vpc.value.id
+    }
+  }
+}
+resource "aws_c" "default" {
+  dynamic "aws_vpc" {
+    for_each = aws_a.input.items
+    labels = [aws_vpc.value.name]
+    content {
+      id = aws_vpc.value.id
+    }
+  }
+}
+"""
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 200
+    edges = {(edge["source"], edge["target"]) for edge in response.json()["connections"]}
+    assert edges == {
+        ("aws_c.default", "aws_a.input"),
+        ("aws_c.explicit", "aws_a.input"),
+    }
+
+
+def test_template_expression_requires_one_expression(client: TestClient) -> None:
+    text = """resource "aws_a" "source" {
+  script = <<EOF
+${true
+other = aws_b.target.id}
+EOF
+}
+resource "aws_b" "target" {}
+"""
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 422
+    assert "main.tf:3: Invalid Terraform template expression" in response.json()["detail"]
+
+
+def test_template_for_directive_binds_outer_iterator(client: TestClient) -> None:
+    text = """resource "aws_a" "source" {}
+resource "aws_b" "target" {}
+resource "aws_c" "result" {
+  value = "%{ for aws_b in [for item in [aws_a.source] : item] }${aws_b.target.id}%{ endfor }"
+}
+"""
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 200
+    edges = {(edge["source"], edge["target"]) for edge in response.json()["connections"]}
+    assert edges == {("aws_c.result", "aws_a.source")}
+
+
 @pytest.mark.parametrize(
     "text",
     [

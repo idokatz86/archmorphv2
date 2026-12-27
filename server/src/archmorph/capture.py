@@ -139,6 +139,50 @@ def _reference_lines(
     tree: Tree[Any], filename: str, bound: frozenset[str] = frozenset(), line_offset: int = 0
 ) -> list[tuple[str, int]]:
     references: list[tuple[str, int]] = []
+    if tree.data == "block" and _children(tree, "identifier"):
+        identifiers = _children(tree, "identifier")
+        if _identifier(identifiers[0]) == "dynamic":
+            body = _children(tree, "body")[0]
+            attrs = _attributes(body)
+            label = next(
+                (
+                    child
+                    for child in tree.children
+                    if child is not identifiers[0]
+                    and isinstance(child, Tree)
+                    and child.data in ("identifier", "string")
+                ),
+                None,
+            )
+            iterator = attrs.get("iterator")
+            iterator_names = (
+                _children(_value(iterator), "identifier") if iterator is not None else []
+            )
+            binding = (
+                _identifier(iterator_names[0])
+                if len(iterator_names) == 1
+                else (
+                    _identifier(label)
+                    if label is not None and label.data == "identifier"
+                    else _literal_string(label)
+                    if label is not None
+                    else None
+                )
+            )
+            local = bound | ({binding} if binding else frozenset())
+            for attribute in _children(body, "attribute"):
+                name = _identifier(_children(attribute, "identifier")[0])
+                references.extend(
+                    _reference_lines(
+                        attribute,
+                        filename,
+                        bound if name == "for_each" else local,
+                        line_offset,
+                    )
+                )
+            for nested in _children(body, "block"):
+                references.extend(_reference_lines(nested, filename, local, line_offset))
+            return references
     if tree.data in ("for_tuple_expr", "for_object_expr"):
         intro = next(iter(_children(tree, "for_intro")), None)
         bindings = (
@@ -261,9 +305,20 @@ def _template_expression(
         parsed = parses(source)
     except UnexpectedInput as exc:
         raise CaptureError(f"{filename}:{line}: Invalid Terraform template expression") from exc
+    bodies = _children(parsed, "body")
+    if (
+        len(bodies) != 1
+        or len(_children(bodies[0], "attribute")) != 1
+        or _children(bodies[0], "block")
+    ):
+        raise CaptureError(f"{filename}:{line}: Invalid Terraform template expression")
+    attributes = _children(bodies[0], "attribute")
+    if _identifier(_children(attributes[0], "identifier")[0]) != "value":
+        raise CaptureError(f"{filename}:{line}: Invalid Terraform template expression")
     bindings: frozenset[str] = frozenset()
     if for_directive:
-        for loop in parsed.find_data("for_tuple_expr"):
+        loops = list(parsed.find_data("for_tuple_expr"))
+        for loop in reversed(loops):
             intro = next(iter(_children(loop, "for_intro")), None)
             if intro is not None:
                 bindings = frozenset(
