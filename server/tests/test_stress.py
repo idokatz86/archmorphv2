@@ -130,6 +130,22 @@ def test_api_and_validation() -> None:
     assert client.post("/api/stress/failure", json=request).status_code == 422
 
 
+@pytest.mark.parametrize("zones", [[""], ["zone-a", "  "]])
+def test_api_rejects_blank_zones(zones: list[str]) -> None:
+    client = TestClient(create_app())
+    graph = Graph(nodes=[node("known", zones=["zone-a"])])
+    data = graph.model_dump()
+    data["nodes"][0]["zones"] = zones
+
+    response = client.post(
+        "/api/stress/failure",
+        json={"graph": data, "failure": {"type": "zone", "value": "zone-a"}},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["field"] == "body.graph.nodes.0.zones"
+
+
 def test_large_graph_finishes_under_one_second() -> None:
     nodes = [node(f"n{i:04}") for i in range(2000)]
     connections = [

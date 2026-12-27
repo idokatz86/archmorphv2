@@ -43,6 +43,15 @@ def test_json_round_trip() -> None:
     assert Graph.model_validate_json(graph.model_dump_json()) == graph
 
 
+@pytest.mark.parametrize("zones", [[""], [" \t\n"], ["zone-a", ""], ["zone-a", "  "]])
+def test_blank_zones_are_rejected(zones: list[str]) -> None:
+    data = graph_data()
+    data["nodes"][0]["zones"] = zones
+
+    with pytest.raises(ValidationError, match="zone"):
+        Graph.model_validate(data)
+
+
 @pytest.mark.parametrize("provider", ["aws", "azure", "gcp", "other"])
 def test_supported_providers(provider: str) -> None:
     data = graph_data()
