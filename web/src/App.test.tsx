@@ -1,5 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
 vi.stubGlobal(
@@ -11,34 +11,78 @@ vi.stubGlobal(
   },
 );
 
-test("introduces graph exploration and keeps the remaining actions marked as planned", () => {
+afterEach(cleanup);
+
+test("introduces the three steps and explains when a graph is needed", () => {
   render(<App />);
-
   expect(
-    screen.getByRole("heading", { level: 1, name: "Reshape any system. Test before you build." }),
+    screen.getByRole("heading", { name: "Reshape any system. Test before you build." }),
   ).toBeTruthy();
-  expect(
-    screen.getByText(/One live model of a system that you can reshape in any direction/),
-  ).toBeTruthy();
-  expect(
-    screen.getByRole("heading", { level: 2, name: "Four actions. One live model." }),
-  ).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 2, name: "Explore an example" })).toBeTruthy();
-
-  for (const action of ["Capture", "Morph", "Stress", "Ship"]) {
-    expect(screen.getByRole("heading", { level: 3, name: action })).toBeTruthy();
+  for (const step of ["Capture", "Morph", "Stress"]) {
+    expect(screen.getByRole("heading", { name: step })).toBeTruthy();
   }
-  expect(screen.getByText(/observed, inferred or stated by the user/)).toBeTruthy();
-  expect(screen.getAllByText("Planned")).toHaveLength(4);
-  expect(screen.getByText("These capabilities are planned.")).toBeTruthy();
-  expect(screen.getByText("Synthetic three-tier architecture")).toBeTruthy();
-  expect(document.querySelectorAll("main")).toHaveLength(1);
+  expect(screen.getAllByText("Capture a graph with components first.")).toHaveLength(2);
+  expect((screen.getByRole("button", { name: "Morph graph" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  expect(screen.getByText(/Remove secrets before submitting/)).toBeTruthy();
+  expect(screen.getByText("Ship exports are planned.")).toBeTruthy();
 });
 
-test("preserves the action list semantics when markers are hidden", () => {
-  const { container } = render(<App />);
+test("preserves input and displays the server error and request ID on failure", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: false,
+      headers: new Headers(),
+      json: async () => ({ detail: "Invalid Terraform.", request_id: "request-123" }),
+    }),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "invalid input" } });
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Invalid Terraform. Request ID: request-123",
+    ),
+  );
+  expect((screen.getByLabelText("Terraform") as HTMLTextAreaElement).value).toBe("invalid input");
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+});
 
-  const list = within(container).getByRole("list");
-  expect(list.getAttribute("role")).toBe("list");
-  expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+test("a late capture cannot replace a newer capture", async () => {
+  const pending: ((response: unknown) => void)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Load example" }));
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  expect(screen.getByRole("status").textContent).toContain("Working");
+  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  const response = (name: string) => ({
+    ok: true,
+    headers: new Headers({ "X-Request-ID": name }),
+    json: async () => ({
+      nodes: [
+        {
+          id: name,
+          name,
+          kind: "service",
+          provider: "aws",
+          region: null,
+          evidence: { source: "main.tf:1", status: "observed" },
+        },
+      ],
+      connections: [],
+      warnings: [],
+    }),
+  });
+  await act(async () => pending[1]?.(response("newer")));
+  expect(screen.getByText("Capture complete. Request ID: newer")).toBeTruthy();
+  await act(async () => pending[0]?.(response("older")));
+  expect(screen.getByText("Capture complete. Request ID: newer")).toBeTruthy();
+  expect(screen.queryByText("Capture complete. Request ID: older")).toBeNull();
 });

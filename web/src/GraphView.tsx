@@ -432,7 +432,10 @@ export function GraphView({
             <p>
               Failure path:{" "}
               {annotations[selectedNode.id]?.path
-                ?.map((id) => nodeById.get(id)?.name ?? id)
+                ?.map((id) => {
+                  const node = nodeById.get(id);
+                  return node ? `${node.name} (${id})` : id;
+                })
                 .join(" → ")}
             </p>
           )}
