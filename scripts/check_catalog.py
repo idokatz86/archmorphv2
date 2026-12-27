@@ -2,6 +2,7 @@
 """Check that every Terraform type in the catalog exists in the provider's documentation."""
 
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -24,8 +25,9 @@ def is_documented(terraform_type: str) -> bool:
     # A few pages keep the provider prefix in the file name.
     for page in (name, terraform_type):
         try:
-            with urllib.request.urlopen(DOCS.format(provider, page), timeout=20):
-                return True
+            with urllib.request.urlopen(DOCS.format(provider, page), timeout=20) as response:
+                # A shared page, such as compute_instance_iam, does not name its own file as a type.
+                return bool(re.search(rf"\b{terraform_type}\b", response.read().decode()))
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
