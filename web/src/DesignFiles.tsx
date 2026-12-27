@@ -31,6 +31,8 @@ export type Design = {
   failureValue: string;
 };
 
+const maxFileSize = 5 * 1024 * 1024;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const strings = (value: unknown): value is string[] =>
@@ -102,7 +104,15 @@ export function DesignFiles({
   const [error, setError] = useState(false);
 
   function save() {
-    const url = URL.createObjectURL(new Blob([serialized], { type: "application/json" }));
+    const blob = new Blob([serialized], { type: "application/json" });
+    if (blob.size > maxFileSize) {
+      setError(true);
+      setMessage(
+        "This design is larger than 5 MB and cannot be saved. Reduce its size and try again.",
+      );
+      return;
+    }
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = "archmorph-design.json";
@@ -116,7 +126,7 @@ export function DesignFiles({
   async function open(file: File | undefined) {
     if (!file) return;
     const current = ++sequence.current;
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size > maxFileSize) {
       setError(true);
       setMessage("This file is larger than 5 MB.");
       return;
