@@ -111,6 +111,10 @@
   overflow-wrap: anywhere;
 }
 
+.graph-node span {
+  overflow-wrap: anywhere;
+}
+
 .evidence-label {
   width: fit-content;
   margin-top: 2px;
