@@ -59,11 +59,17 @@ class CatalogModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class Scaling(CatalogModel):
+    mode: Literal["automatic", "configured", "fixed", "not_applicable"]
+    note: str = Field(min_length=1)
+
+
 class Service(CatalogModel):
     name: str = Field(min_length=1)
     terraform_type: str = Field(min_length=1)
     documentation: AnyHttpUrl
     other_types: list[str] = Field(default_factory=list)
+    scaling: Scaling
 
     @field_validator("other_types")
     @classmethod
