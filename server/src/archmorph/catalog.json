@@ -100,8 +100,8 @@
         "gcp": {"name": "Cloud SQL for PostgreSQL", "terraform_type": "google_sql_database_instance", "documentation": "https://cloud.google.com/sql/docs/postgres/introduction"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance can represent multiple database engines.", "Supported PostgreSQL extensions, authentication and high availability configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance and google_sql_database_instance can represent multiple database engines.", "Supported extensions, administrative privileges and failover configuration differ."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance and aws_rds_cluster can represent multiple database engines.", "Supported PostgreSQL extensions, authentication and high availability configuration differ."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance, aws_rds_cluster and google_sql_database_instance can represent multiple database engines.", "Supported extensions, administrative privileges and failover configuration differ."]},
         {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because google_sql_database_instance can represent multiple database engines.", "Supported extensions, networking and backup configuration differ."]}
       ]
     },
@@ -318,7 +318,7 @@
       "services": {
         "aws": {"name": "Amazon CloudWatch Logs log group", "terraform_type": "aws_cloudwatch_log_group", "documentation": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/WhatIsCloudWatchLogs.html"},
         "azure": {"name": "Azure Monitor Log Analytics workspace", "terraform_type": "azurerm_log_analytics_workspace", "documentation": "https://learn.microsoft.com/en-us/azure/azure-monitor/logs/log-analytics-workspace-overview"},
-        "gcp": {"name": "Cloud Logging bucket", "terraform_type": "google_logging_log_bucket", "documentation": "https://cloud.google.com/logging/docs/buckets"}
+        "gcp": {"name": "Cloud Logging bucket", "terraform_type": "google_logging_project_bucket_config", "documentation": "https://cloud.google.com/logging/docs/buckets"}
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Log queries, retention and ingestion configuration differ."]},
@@ -340,29 +340,16 @@
       ]
     },
     {
-      "name": "mysql_database",
-      "services": {
-        "aws": {"name": "Amazon RDS for MySQL", "terraform_type": "aws_rds_cluster_instance", "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_MySQL.html"},
-        "azure": {"name": "Azure Database for MySQL Flexible Server", "terraform_type": "azurerm_mysql_flexible_server", "documentation": "https://learn.microsoft.com/en-us/azure/mysql/flexible-server/overview"},
-        "gcp": {"name": "Cloud SQL for MySQL", "terraform_type": "google_sql_source_representation_instance", "documentation": "https://cloud.google.com/sql/docs/mysql/introduction"}
-      },
-      "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Extensions, parameter limits, high availability and backup configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Instance tiers, networking and maintenance configuration differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Flexible Server and Cloud SQL networking, versions and backup behavior differ."]}
-      ]
-    },
-    {
       "name": "data_warehouse",
       "services": {
         "aws": {"name": "Amazon Redshift", "terraform_type": "aws_redshift_cluster", "documentation": "https://docs.aws.amazon.com/redshift/latest/gsg/new-user-get-started.html"},
-        "azure": {"name": "Azure Synapse Analytics", "terraform_type": "azurerm_synapse_workspace", "documentation": "https://learn.microsoft.com/en-us/azure/synapse-analytics/overview-what-is"},
+        "azure": {"name": "Azure Synapse dedicated SQL pool", "terraform_type": "azurerm_synapse_sql_pool", "documentation": "https://learn.microsoft.com/en-us/azure/synapse-analytics/sql-data-warehouse/sql-data-warehouse-overview-what-is"},
         "gcp": {"name": "BigQuery", "terraform_type": "google_bigquery_dataset", "documentation": "https://cloud.google.com/bigquery/docs/introduction"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["SQL dialects, distribution or table layout and ingestion workflows differ."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Synapse dedicated SQL pools require a workspace; SQL dialects, distribution or table layout and ingestion workflows differ."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Provisioned clusters versus serverless datasets and SQL dialect features differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Synapse workspaces and Spark pools differ from BigQuery datasets and serverless SQL."]}
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Synapse dedicated SQL pools require a workspace and provisioned capacity; BigQuery uses datasets and serverless SQL. SQL dialects and storage layout differ."]}
       ]
     }
   ]

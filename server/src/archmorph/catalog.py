@@ -33,7 +33,6 @@ CapabilityName = Literal[
     "encryption_key",
     "log_store",
     "api_gateway",
-    "mysql_database",
     "data_warehouse",
 ]
 
@@ -109,8 +108,8 @@ class Catalog(CatalogModel):
     @model_validator(mode="after")
     def validate_catalog(self) -> Self:
         names = [capability.name for capability in self.capabilities]
-        if len(names) != 28 or len(set(names)) != 28:
-            raise ValueError("catalog must contain each of the 28 capabilities once")
+        if len(names) != 27 or len(set(names)) != 27:
+            raise ValueError("catalog must contain each of the 27 capabilities once")
         types = []
         for capability in self.capabilities:
             for service in capability.services.values():
@@ -124,12 +123,17 @@ class Catalog(CatalogModel):
 catalog = Catalog.model_validate_json(Path(__file__).with_name("catalog.json").read_text())
 
 
-def lookup_terraform_type(terraform_type: str) -> Capability | None:
+def resolve_terraform_type(terraform_type: str) -> tuple[Capability, Cloud] | None:
     for capability in catalog.capabilities:
-        for service in capability.services.values():
+        for cloud, service in capability.services.items():
             if terraform_type == service.terraform_type or terraform_type in service.other_types:
-                return capability
+                return capability, cloud
     return None
+
+
+def lookup_terraform_type(terraform_type: str) -> Capability | None:
+    match = resolve_terraform_type(terraform_type)
+    return match[0] if match else None
 
 
 router = APIRouter()

@@ -7,7 +7,7 @@ from datetime import date
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from archmorph.catalog import Cloud, lookup_terraform_type
+from archmorph.catalog import Cloud, resolve_terraform_type
 from archmorph.graph import Graph
 
 router = APIRouter(prefix="/api/ship", tags=["ship"])
@@ -65,7 +65,7 @@ def ship_graph(graph: Graph) -> ShipResult:
     providers: set[Cloud] = set()
 
     for node in nodes:
-        capability = lookup_terraform_type(node.kind)
+        match = resolve_terraform_type(node.kind)
         details = (
             f"ID: {_markdown(node.id)}; name: {_markdown(node.name)}; "
             f"kind: {_markdown(node.kind)}; provider: {_markdown(node.provider)}; "
@@ -75,16 +75,12 @@ def ship_graph(graph: Graph) -> ShipResult:
         evidence = f"{node.evidence.status}, source: {_markdown(node.evidence.source)}"
         decisions.append(f"- Node: {details}. Evidence: {evidence}.")
 
-        if capability is None:
+        if match is None:
             unsupported.append(f"- {_markdown(node.id)}: {_markdown(node.kind)}")
             open_decisions.append(f"- TODO: choose a supported resource for {_markdown(node.id)}.")
             continue
 
-        cloud = next(
-            cloud
-            for cloud, service in capability.services.items()
-            if service.terraform_type == node.kind
-        )
+        _, cloud = match
         providers.add(cloud)
         if node.provider != cloud:
             open_decisions.append(

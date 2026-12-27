@@ -7,6 +7,7 @@ from hcl2.api import loads
 
 import archmorph.ship as ship_module
 from archmorph.app import create_app
+from archmorph.catalog import Cloud, catalog
 from archmorph.graph import Graph
 from archmorph.ship import ship_graph
 
@@ -67,6 +68,27 @@ def test_exports_each_cloud_and_connections() -> None:
     assert str(date.today()) in decision
     assert result.validated is False
     assert "starting point" in result.message and "not been checked by Terraform" in result.message
+
+
+@pytest.mark.parametrize(
+    ("cloud", "kind"),
+    [
+        (cloud, kind)
+        for capability in catalog.capabilities
+        for cloud, service in capability.services.items()
+        for kind in service.other_types
+    ],
+)
+def test_exports_every_other_type(cloud: Cloud, kind: str) -> None:
+    graph = Graph.model_validate({"nodes": [node("alternate", "Alternate", kind, "other")]})
+    result = ship_graph(graph)
+    resources = loads(result.files["main.tf"])["resource"]
+    providers = loads(result.files["versions.tf"])["terraform"][0]["required_providers"][0]
+
+    assert [next(iter(resource)) for resource in resources] == [kind]
+    assert list(providers) == [ship_module.PROVIDERS[cloud][0]]
+    assert "reconcile provider" in result.files["decision.md"]
+    assert "## Unsupported nodes\n\n- None." in result.files["decision.md"]
 
 
 def test_unsupported_nodes_and_only_used_providers() -> None:

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from archmorph.app import create_app
-from archmorph.catalog import Catalog, catalog, lookup_terraform_type
+from archmorph.catalog import Catalog, catalog, lookup_terraform_type, resolve_terraform_type
 
 
 def catalog_data() -> dict[str, Any]:
@@ -15,7 +15,7 @@ def catalog_data() -> dict[str, Any]:
 
 
 def test_catalog_contents_and_lookup() -> None:
-    assert len(catalog.capabilities) == 28
+    assert len(catalog.capabilities) == 27
     resource_types = set()
     for capability in catalog.capabilities:
         assert set(capability.services) == {"aws", "azure", "gcp"}
@@ -29,17 +29,20 @@ def test_catalog_contents_and_lookup() -> None:
             assert comparison.verdict in {"equivalent", "works_with_changes"}
             assert comparison.differences
             assert all(difference.strip() for difference in comparison.differences)
-        for service in capability.services.values():
+        for cloud, service in capability.services.items():
             assert str(service.documentation).startswith("https://")
             assert service.terraform_type not in resource_types
             resource_types.add(service.terraform_type)
             assert lookup_terraform_type(service.terraform_type) == capability
+            assert resolve_terraform_type(service.terraform_type) == (capability, cloud)
             for other_type in service.other_types:
                 assert other_type not in resource_types
                 resource_types.add(other_type)
                 assert lookup_terraform_type(other_type) == capability
+                assert resolve_terraform_type(other_type) == (capability, cloud)
 
     assert lookup_terraform_type("aws_unknown") is None
+    assert resolve_terraform_type("aws_unknown") is None
     assert lookup_terraform_type(" AWS_LAMBDA_FUNCTION ") is None
 
 
@@ -76,6 +79,8 @@ def test_lookup_finds_other_terraform_types(other_type: str, capability_name: st
 def test_postgresql_engine_assumption_is_first_in_both_directions() -> None:
     for original_type, target in [
         ("aws_db_instance", "azure"),
+        ("aws_rds_cluster", "azure"),
+        ("aws_rds_cluster", "gcp"),
         ("google_sql_database_instance", "aws"),
         ("azurerm_postgresql_flexible_server", "aws"),
         ("azurerm_postgresql_flexible_server", "gcp"),
@@ -84,15 +89,10 @@ def test_postgresql_engine_assumption_is_first_in_both_directions() -> None:
         capability = next(
             item for item in data["capabilities"] if item["name"] == "postgresql_database"
         )
-        source_cloud = (
-            next(
-                cloud
-                for cloud, service in capability["services"].items()
-                if service["terraform_type"] == original_type
-            )
-            if original_type
-            in {service["terraform_type"] for service in capability["services"].values()}
-            else ("azure" if original_type.startswith("azurerm_") else "gcp")
+        source_cloud = next(
+            cloud
+            for cloud, service in capability["services"].items()
+            if original_type in [service["terraform_type"], *service["other_types"]]
         )
         graph: dict[str, Any] = {
             "nodes": [
@@ -114,6 +114,27 @@ def test_postgresql_engine_assumption_is_first_in_both_directions() -> None:
         assert response.status_code == 200
         difference = " ".join(response.json()["report"]["entries"][0]["differences"])
         assert difference.startswith("This assumes PostgreSQL and must be checked")
+        if original_type == "aws_rds_cluster":
+            assert "aws_rds_cluster" in difference
+
+
+def test_corrected_catalog_targets_and_unsupported_mysql() -> None:
+    logging_bucket = lookup_terraform_type("google_logging_project_bucket_config")
+    assert logging_bucket is not None and logging_bucket.name == "log_store"
+    warehouse = lookup_terraform_type("azurerm_synapse_sql_pool")
+    assert warehouse is not None and warehouse.name == "data_warehouse"
+    for kind in (
+        "google_logging_log_bucket",
+        "aws_rds_cluster_instance",
+        "azurerm_mysql_flexible_server",
+        "google_sql_source_representation_instance",
+        "azurerm_synapse_workspace",
+    ):
+        assert resolve_terraform_type(kind) is None
+    assert "mysql_database" not in {item["name"] for item in catalog_data()["capabilities"]}
+    for comparison in warehouse.comparisons:
+        if "azure" in comparison.clouds:
+            assert "SQL pool" in " ".join(comparison.differences)
 
 
 def test_api_serves_catalog_before_static_files(tmp_path: Path) -> None:
