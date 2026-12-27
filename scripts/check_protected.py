@@ -1,24 +1,42 @@
-"""Report whether a pull request changes protected files, which only the owner may merge."""
+"""Report whether a pull request changes protected files, which only the owner may merge.
+
+When anything is unclear it reports nothing. The missing check then blocks the merge.
+"""
 
 import os
 
-from merge_conductor import CODEOWNERS, changed_files, gh, is_protected, protected_paths
+from merge_conductor import CODEOWNERS, Gh, changed_files, gh, is_protected, protected_paths
+
+
+def check(call: Gh, repo: str, sha: str, protected: list[str]) -> tuple[str, str] | None:
+    """Return the status for this commit, or None when it is not safe to report one."""
+    pages = call(f"repos/{repo}/commits/{sha}/pulls?per_page=100", "--paginate", "--slurp")
+    pulls = [
+        pull["number"]
+        for page in pages
+        for pull in page
+        if pull["state"] == "open" and pull["head"]["sha"] == sha and pull["base"]["ref"] == "main"
+    ]
+    files = [file for number in pulls for file in changed_files(call, repo, number)]
+    # A push or retarget during the check would make the list describe something else.
+    for number in pulls:
+        pull = call(f"repos/{repo}/pulls/{number}")
+        if pull["head"]["sha"] != sha or pull["base"]["ref"] != "main":
+            return None
+    if not files:
+        return None
+    if touched := [f for f in files if is_protected(f, protected)]:
+        return "failure", f"Owner must merge: {', '.join(touched)}"[:140]
+    return "success", "No protected files changed"
 
 
 def main() -> None:
     repo, sha = os.environ["REPO"], os.environ["SHA"]
-    protected = protected_paths(CODEOWNERS.read_text())
-    pulls = [
-        pull["number"]
-        for pull in gh(f"repos/{repo}/commits/{sha}/pulls")
-        if pull["state"] == "open" and pull["head"]["sha"] == sha
-    ]
-    if not pulls:
-        print("no open pull request has this commit as its head")
+    result = check(gh, repo, sha, protected_paths(CODEOWNERS.read_text()))
+    if not result:
+        print("not reporting: no stable open pull request to main has this commit as its head")
         return
-    touched = [f for n in pulls for f in changed_files(gh, repo, n) if is_protected(f, protected)]
-    state = "failure" if touched else "success"
-    text = f"Owner must merge: {', '.join(touched)}" if touched else "No protected files changed"
+    state, text = result
     print(state, text)
     gh(
         f"repos/{repo}/statuses/{sha}",
@@ -27,7 +45,7 @@ def main() -> None:
         "-f",
         f"state={state}",
         "-f",
-        f"description={text[:140]}",
+        f"description={text}",
     )
 
 
