@@ -66,6 +66,11 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv run scripts/validate_agents.py
+      # Tests cannot tell a real Terraform type from an invented one. Only when the catalog changed,
+      # so that a renamed documentation page cannot break unrelated work.
+      - run: |
+          git fetch --quiet --depth=1 origin main
+          git diff --quiet FETCH_HEAD HEAD -- server/src/archmorph/catalog.json || python3 scripts/check_catalog.py
       - run: uv run --no-project --with pytest==9.2.0 pytest scripts/tests
 
   dependencies:
