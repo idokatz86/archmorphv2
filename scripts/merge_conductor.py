@@ -49,6 +49,7 @@ class PullRequest:
     number: int
     node_id: str
     author: str
+    by_agent: bool
     base: str
     branch: str
     head: str
@@ -87,8 +88,8 @@ def blockers(pr: PullRequest, protected: list[str], app: str, main_healthy: bool
     if HUMAN_LABEL in pr.labels:
         found.append(f"labelled {HUMAN_LABEL}")
     if not is_revert:
-        if pr.author != f"{AGENT}[bot]":
-            found.append(f"author is {pr.author}, not the Copilot cloud agent")
+        if not pr.by_agent:
+            found.append(f"opened by {pr.author}, not by the Copilot cloud agent")
         if not pr.has_owner_task:
             found.append(f"no linked issue from the owner labelled {TASK_LABEL}")
         if not pr.agent_finished:
@@ -186,12 +187,23 @@ class Conductor:
             "-f",
             f"name={self.name}",
         )
-        candidates = {f"{AGENT}[bot]", f"{self.app}[bot]"}
+        candidates = {f"{AGENT}[bot]", f"{self.app}[bot]", self.owner}
         nodes = data["data"]["repository"]["pullRequests"]["nodes"]
         return [self.load(n) for n in nodes if login(n["author"]) in candidates]
 
+    def opened_by_agent(self, number: int, author: str) -> bool:
+        """GitHub shows the person who assigned the task as the author of the agent's work.
+
+        It also records the app that opened the pull request, which a person cannot set.
+        """
+        if author == f"{AGENT}[bot]":
+            return True
+        app = self.get(f"issues/{number}").get("performed_via_github_app") or {}
+        return author == self.owner and app.get("slug") == AGENT
+
     def load(self, node: dict[str, Any]) -> PullRequest:
         number, head = node["number"], node["headRefOid"]
+        author = login(node["author"])
         work = [
             e["event"]
             for e in self.get_all(f"issues/{number}/timeline?per_page=100")
@@ -211,7 +223,8 @@ class Conductor:
         return PullRequest(
             number=number,
             node_id=node["id"],
-            author=login(node["author"]),
+            author=author,
+            by_agent=self.opened_by_agent(number, author),
             base=node["baseRefName"],
             branch=node["headRefName"],
             head=head,
@@ -297,7 +310,7 @@ class Conductor:
         A changed workflow could give itself write access, so those runs wait for a person.
         """
         if (
-            pr.author != f"{AGENT}[bot]"
+            not pr.by_agent
             or pr.base != "main"
             or pr.from_fork
             or not pr.has_owner_task
@@ -352,7 +365,7 @@ class Conductor:
             reasons = blockers(pr, self.protected, self.app, status == "success")
             print(f"#{pr.number}: {'ready' if not reasons else '; '.join(reasons)}")
             if (
-                pr.author == f"{AGENT}[bot]"
+                pr.by_agent
                 and pr.failed_runs >= MAX_FAILED_RUNS
                 and HUMAN_LABEL not in pr.labels
                 and reasons
