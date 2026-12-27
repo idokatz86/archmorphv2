@@ -1,4 +1,5 @@
 from copy import deepcopy
+from pathlib import Path
 
 import anyio
 import pytest
@@ -7,7 +8,9 @@ from mcp import Client
 from mcp.types import CallToolResult, TextContent
 
 from archmorph.app import create_app
+from archmorph.graph import Graph
 from archmorph.mcp_server import server
+from archmorph.ship import ship_graph
 
 GRAPH = {
     "nodes": [
@@ -40,6 +43,7 @@ def test_tools_share_operations_and_return_structured_results() -> None:
                 "make_agent_ready",
                 "test_failure",
                 "compare_graphs",
+                "export_terraform",
             }
             assert all(
                 tool.annotations is not None and tool.annotations.read_only_hint
@@ -89,6 +93,13 @@ def test_tools_share_operations_and_return_structured_results() -> None:
             assert not compared.is_error
             assert len(compared.structured_content["nodes"]["changed"]) == 1
 
+            exported = await client.call_tool("export_terraform", {"graph": GRAPH})
+            assert not exported.is_error
+            expected = ship_graph(Graph.model_validate(GRAPH)).model_dump(mode="json")
+            assert exported.structured_content == expected
+            assert exported.structured_content["validated"] is False
+            assert "not been checked by Terraform" in tool_text(exported)
+
     anyio.run(exercise)
 
 
@@ -119,12 +130,51 @@ def test_tool_errors_explain_invalid_and_oversized_input() -> None:
                 {"files": {"main.tf": " " * 1_000_001}},
             )
             assert oversized.is_error
-            assert "at or below 1 MB" in tool_text(oversized)
+            assert "Terraform files must total at most 1 MB" in tool_text(oversized)
+            assert "Correct the Terraform files" in tool_text(oversized)
+
+            duplicate = await client.call_tool(
+                "capture_terraform",
+                {"files": {"main.tf": 'resource "aws_instance" "vm" {}\n' * 2}},
+            )
+            assert duplicate.is_error
+            assert "main.tf:2: Duplicate resource aws_instance.vm" in tool_text(duplicate)
+            assert "Correct the Terraform files" in tool_text(duplicate)
+
+            invalid_graph = await client.call_tool(
+                "export_terraform", {"graph": {"nodes": [GRAPH["nodes"][0]] * 2}}
+            )
+            assert invalid_graph.is_error
+            assert "unique IDs" in tool_text(invalid_graph)
 
     anyio.run(exercise)
 
 
-def test_streamable_http_rejects_foreign_origins_and_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unexpected_tool_errors_remain_generic(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr("archmorph.mcp_server.capture_terraform_with_warnings", fail)
+    monkeypatch.setattr("archmorph.mcp_server.ship_graph", fail)
+
+    async def exercise() -> None:
+        async with Client(server) as client:
+            for name, arguments in (
+                ("capture_terraform", {"files": {"main.tf": ""}}),
+                ("export_terraform", {"graph": GRAPH}),
+            ):
+                result = await client.call_tool(name, arguments)
+                assert result.is_error
+                assert "failed" in tool_text(result)
+                assert "internal detail" not in tool_text(result)
+
+    anyio.run(exercise)
+
+
+@pytest.mark.parametrize("path", ["/mcp", "/mcp/"])
+def test_streamable_http_rejects_foreign_origins_and_hosts(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "archmorph.example:8443")
     app = create_app()
     request = {
@@ -141,7 +191,7 @@ def test_streamable_http_rejects_foreign_origins_and_hosts(monkeypatch: pytest.M
 
     with TestClient(app, base_url="http://archmorph.example:8443") as client:
         response = client.post(
-            "/mcp",
+            path,
             json=request,
             headers={
                 "Origin": "https://untrusted.example",
@@ -153,7 +203,7 @@ def test_streamable_http_rejects_foreign_origins_and_hosts(monkeypatch: pytest.M
         assert response.status_code == 403
         assert (
             client.post(
-                "/mcp",
+                path,
                 json=request,
                 headers={
                     "Host": "untrusted.example",
@@ -166,13 +216,17 @@ def test_streamable_http_rejects_foreign_origins_and_hosts(monkeypatch: pytest.M
         )
 
 
-def test_streamable_http_serves_mcp_at_configured_mount(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("path", ["/mcp", "/mcp/"])
+def test_streamable_http_serves_mcp_at_configured_mount(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+) -> None:
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "testserver")
-    app = create_app()
+    (tmp_path / "index.html").write_text("web build")
+    app = create_app(web_dist=tmp_path)
 
     with TestClient(app) as client:
         response = client.post(
-            "/mcp",
+            path,
             json={
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -189,6 +243,7 @@ def test_streamable_http_serves_mcp_at_configured_mount(monkeypatch: pytest.Monk
                 "MCP-Protocol-Version": "2026-07-28",
                 "MCP-Method": "tools/list",
             },
+            follow_redirects=False,
         )
 
     assert response.status_code == 200

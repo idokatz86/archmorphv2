@@ -7,6 +7,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, TypeAdapter, ValidationError, WithJsonSchema
 from starlette.applications import Starlette
+from starlette.routing import Route
 
 from archmorph.agent_ready import Access, agent_ready
 from archmorph.agent_ready import Cloud as AgentReadyCloud
@@ -15,6 +16,7 @@ from archmorph.catalog import Cloud
 from archmorph.compare import compare_graphs
 from archmorph.graph import Graph
 from archmorph.morph import morph_cloud
+from archmorph.ship import ship_graph
 from archmorph.stress import Failure, analyze_failure
 
 
@@ -101,11 +103,8 @@ def capture_terraform_tool(files: FilesInput) -> CallToolResult:
         return _error("Provide files as an object mapping relative .tf paths to Terraform text.")
     try:
         graph, warnings = capture_terraform_with_warnings(cast(dict[str, str], files))
-    except CaptureError:
-        return _error(
-            "Terraform input is invalid. Use up to 50 plain relative .tf files, "
-            "keep their total size at or below 1 MB, and fix Terraform syntax errors."
-        )
+    except CaptureError as exc:
+        return _error(f"{exc}. Correct the Terraform files and retry.")
     except Exception:
         return _error("Terraform capture failed. Check the files and retry.")
     data = {**graph.model_dump(mode="json"), "warnings": warnings}
@@ -242,8 +241,28 @@ def compare_graphs_tool(before: GraphInput, after: GraphInput) -> CallToolResult
     )
 
 
+@server.tool(
+    name="export_terraform",
+    title="Export Terraform",
+    description=(
+        "Use when a graph needs Terraform starting-point files and a decision record. "
+        "Do not use to validate, apply, or deploy Terraform."
+    ),
+    annotations=READ_ONLY,
+)
+def export_terraform_tool(graph: GraphInput) -> CallToolResult:
+    try:
+        graph = Graph.model_validate(graph)
+        result = ship_graph(graph)
+    except ValidationError:
+        return _error("Provide a valid graph with unique IDs and valid connections.")
+    except Exception:
+        return _error("Terraform export failed. Check the graph and retry.")
+    return _result(result.message, result.model_dump(mode="json"))
+
+
 def create_mcp_app() -> Starlette:
-    return server.streamable_http_app(
+    app = server.streamable_http_app(
         streamable_http_path="/mcp",
         stateless_http=True,
         transport_security=TransportSecuritySettings(
@@ -251,3 +270,6 @@ def create_mcp_app() -> Starlette:
             allowed_origins=[],
         ),
     )
+    route = cast(Route, app.routes[0])
+    app.routes.append(Route("/mcp/", endpoint=route.endpoint))
+    return app
