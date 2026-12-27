@@ -1,0 +1,1 @@
+שירות הזמנות רץ על Azure Container Apps בשוודיה, ושומר את נתוני הלקוחות במסד לקוחות מסוג Azure Database for PostgreSQL Flexible Server.

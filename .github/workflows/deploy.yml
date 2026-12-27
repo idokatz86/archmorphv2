@@ -39,7 +39,7 @@ jobs:
       - name: Check that the image starts and serves the web app
         run: |
           docker run --detach --name check --publish 8000:8000 "$REGISTRY/archmorph:$SHA"
-          curl --fail --silent --retry 20 --retry-connrefused --retry-delay 1 http://localhost:8000/api/health
+          curl --fail --silent --retry 20 --retry-all-errors --retry-delay 1 http://localhost:8000/api/health
           curl --fail --silent http://localhost:8000/ | grep --quiet '<div id="root">'
           docker rm --force check
       - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
