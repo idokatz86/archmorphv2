@@ -5,6 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Match, Mount
 from starlette.types import Scope
 
+from archmorph.agent_ready import router as agent_ready_router
 from archmorph.compare import router as compare_router
 from archmorph.errors import configure_error_handling, is_api
 
@@ -22,6 +23,7 @@ def create_app(web_dist: Path = WEB_DIST) -> FastAPI:
     app = FastAPI(title="Archmorph", version="0.1.0")
     configure_error_handling(app)
     app.include_router(compare_router)
+    app.include_router(agent_ready_router)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

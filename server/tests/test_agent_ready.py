@@ -163,3 +163,68 @@ def test_id_collisions_and_partial_existing_parts() -> None:
     second = morph(first.graph, "aws", [])
     assert second.graph == first.graph
     assert second.added == []
+
+
+def test_reuses_partial_parts_and_does_not_mutate_them() -> None:
+    data = graph_data()
+    data["nodes"].append(
+        {
+            "id": "existing-identity",
+            "name": "Existing identity",
+            "kind": "archmorph_agent_identity",
+            "provider": "gcp",
+            "evidence": {"source": "design", "status": "stated"},
+        }
+    )
+    graph = Graph.model_validate(data)
+    original = graph.model_copy(deep=True)
+    assert assess(graph, "gcp").present == ["archmorph_agent_identity"]
+    result = morph(graph, "gcp", [])
+    assert len(result.added) == 7
+    assert result.graph.nodes[2] == graph.nodes[2]
+    assert graph == original
+    assert morph(result.graph, "gcp", []).graph == result.graph
+
+
+def test_existing_direct_runtime_path_is_rejected() -> None:
+    data = graph_data()
+    data["nodes"].append(
+        {
+            "id": "runtime",
+            "name": "Existing runtime",
+            "kind": "archmorph_agent_runtime",
+            "provider": "aws",
+            "evidence": {"source": "design", "status": "stated"},
+        }
+    )
+    data["connections"].append(
+        {
+            "id": "direct",
+            "source": "runtime",
+            "target": "read-data",
+            "evidence": {"source": "diagram", "status": "observed"},
+        }
+    )
+    response = TestClient(create_app()).post(
+        "/api/morph/agent-ready",
+        json={
+            "graph": data,
+            "cloud": "aws",
+            "access": [{"node_id": "read-data", "access": "read"}],
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_control_component_cannot_be_a_tool_target() -> None:
+    graph = morph(Graph.model_validate(graph_data()), "aws", []).graph
+    gateway = next(node for node in graph.nodes if node.kind == "archmorph_tool_gateway")
+    response = TestClient(create_app()).post(
+        "/api/morph/agent-ready",
+        json={
+            "graph": graph.model_dump(),
+            "cloud": "aws",
+            "access": [{"node_id": gateway.id, "access": "read"}],
+        },
+    )
+    assert response.status_code == 422
