@@ -171,6 +171,95 @@ def test_new_features_share_operations_and_summaries(
 
 
 @pytest.mark.parametrize("protocol", ["mcp", "a2a"])
+@pytest.mark.parametrize("count", [0, 1, 10, 12])
+def test_stress_summaries_include_bounded_priority_resources(protocol: str, count: int) -> None:
+    evidence = {"source": "test", "status": "observed"}
+
+    def graph(kinds: list[str]) -> dict[str, Any]:
+        nodes = [
+            {
+                "id": "root",
+                "name": "Root",
+                "kind": "aws_lambda_function",
+                "provider": "aws",
+                "evidence": evidence,
+            },
+            *[
+                {
+                    "id": f"resource-{i:02}",
+                    "name": f"Resource {i}",
+                    "kind": kind,
+                    "provider": "aws",
+                    "evidence": evidence,
+                }
+                for i, kind in enumerate(kinds)
+            ],
+            {
+                "id": "unreachable",
+                "name": "Unreachable",
+                "kind": "aws_db_instance",
+                "provider": "aws",
+                "evidence": evidence,
+            },
+        ]
+        return {
+            "nodes": nodes,
+            "connections": [
+                {
+                    "id": f"edge-{i}",
+                    "source": "root",
+                    "target": f"resource-{i:02}",
+                    "evidence": evidence,
+                }
+                for i in range(len(kinds))
+            ],
+        }
+
+    async def exercise() -> None:
+        async with agent_client(protocol) as call:
+            kinds = ["aws_db_instance" if i % 2 == 0 else "aws_ecs_service" for i in range(count)]
+            failed, summary, data = await call(
+                "test_traffic", {"graph": graph(kinds), "node_id": "root", "multiplier": 2}
+            )
+            assert not failed
+            priority = [
+                item
+                for item in data["affected"]
+                if item["status"] in {"likely_bottleneck", "needs_configuration"}
+            ]
+            assert len(priority) == count
+            for item in priority[:10]:
+                assert (
+                    f"{item['node_id']} ({item['status'].replace('_', ' ')}): {item['note']}"
+                    in summary
+                )
+            for item in priority[10:]:
+                assert item["node_id"] not in summary
+            assert ("2 more priority resources." in summary) == (count == 12)
+            assert ("No priority resources." in summary) == (count == 0)
+            assert "unreachable" not in summary
+
+            failed, summary, data = await call(
+                "test_compromise", {"graph": graph(["aws_s3_bucket"] * count), "node_id": "root"}
+            )
+            assert not failed
+            sensitive = [
+                item["node_id"] for item in data["reachable"] if item["sensitivity"] == "sensitive"
+            ]
+            assert len(sensitive) == count
+            for node_id in sensitive[:10]:
+                assert node_id in summary
+            for node_id in sensitive[10:]:
+                assert node_id not in summary
+            assert ("2 more sensitive resources." in summary) == (count == 12)
+            assert ("Sensitive resources: none." in summary) == (count == 0)
+            assert "unreachable" not in summary
+            assert all(limit in summary for limit in data["limits"])
+
+    anyio.run(exercise)
+
+
+@pytest.mark.parametrize("protocol", ["mcp", "a2a"])
 def test_new_features_errors_and_privacy(
     protocol: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

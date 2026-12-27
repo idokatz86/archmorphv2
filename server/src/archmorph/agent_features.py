@@ -88,8 +88,30 @@ def _run_feature(skill: str, data: object) -> dict[str, Any]:
 
 def summarize_feature(skill: str, output: dict[str, Any]) -> str:
     if skill == "test_compromise":
-        return f"Reach includes {len(output['reachable'])} resources. " + " ".join(output["limits"])
+        sensitive = [
+            item["node_id"] for item in output["reachable"] if item["sensitivity"] == "sensitive"
+        ]
+        details = ", ".join(sensitive[:10]) or "none"
+        remaining = max(0, len(sensitive) - 10)
+        return " ".join(
+            [
+                f"Reach includes {len(output['reachable'])} resources.",
+                f"Sensitive resources: {details}.",
+                *([f"{remaining} more sensitive resources."] if remaining else []),
+                *output["limits"],
+            ]
+        )
     if skill == "test_traffic":
+        priority = [
+            item
+            for item in output["affected"]
+            if item["status"] in {"likely_bottleneck", "needs_configuration"}
+        ]
+        details = "; ".join(
+            f"{item['node_id']} ({item['status'].replace('_', ' ')}): {item['note']}"
+            for item in priority[:10]
+        )
+        remaining = max(0, len(priority) - 10)
         warnings = list(
             dict.fromkeys(
                 item["buffer_warning"] for item in output["affected"] if item["buffer_warning"]
@@ -98,6 +120,8 @@ def summarize_feature(skill: str, output: dict[str, Any]) -> str:
         return " ".join(
             [
                 f"Traffic growth affects {len(output['affected'])} resources.",
+                f"Priority resources: {details}." if details else "No priority resources.",
+                *([f"{remaining} more priority resources."] if remaining else []),
                 output["assumption"],
                 *warnings,
             ]
