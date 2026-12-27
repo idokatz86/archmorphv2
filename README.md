@@ -28,6 +28,9 @@ cd server && uv run uvicorn archmorph.app:app --reload
 
 Open <http://localhost:8000>.
 
+API responses include an `X-Request-ID` header. Errors use `application/problem+json`
+with `type`, `title`, `status`, `detail`, and a `request_id` matching that header.
+
 ## Licence
 
 MIT. The successor to [Archmorph](https://github.com/idokatz86/Archmorph).

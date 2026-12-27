@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
@@ -45,7 +46,19 @@ def test_api_errors_and_request_ids(tmp_path: Path, with_web_build: bool) -> Non
 
     @app.get("/api/forbidden")
     def forbidden() -> None:
-        raise HTTPException(status_code=403, detail="Access denied")
+        raise HTTPException(
+            status_code=403, detail="Access denied", headers={"Content-Type": "application/json"}
+        )
+
+    @app.get("/api/limited")
+    def limited() -> JSONResponse:
+        return JSONResponse({"message": "try again"}, status_code=429, headers={"Retry-After": "5"})
+
+    @app.get("/api/problem")
+    def incomplete_problem() -> JSONResponse:
+        return JSONResponse(
+            {"detail": "incomplete"}, status_code=400, media_type="application/problem+json"
+        )
 
     client = TestClient(app, raise_server_exceptions=False)
     responses = [
@@ -54,6 +67,8 @@ def test_api_errors_and_request_ids(tmp_path: Path, with_web_build: bool) -> Non
         (client.post("/api/input", json={"count": "invalid"}), 422),
         (client.get("/api/fail"), 500),
         (client.get("/api/forbidden"), 403),
+        (client.get("/api/limited"), 429),
+        (client.get("/api/problem"), 400),
     ]
     for response, status in responses:
         assert response.status_code == status
@@ -67,7 +82,12 @@ def test_api_errors_and_request_ids(tmp_path: Path, with_web_build: bool) -> Non
         assert "private diagnostic" not in response.text
     assert responses[1][0].headers["allow"] == "GET"
     assert responses[4][0].json()["detail"] == "Access denied"
-    assert client.get("/api/health").headers["x-request-id"]
+    assert responses[5][0].headers["retry-after"] == "5"
+    first_id = client.get("/api/health", headers={"X-Request-ID": "untrusted"}).headers[
+        "x-request-id"
+    ]
+    assert first_id != "untrusted"
+    assert first_id != client.get("/api/health").headers["x-request-id"]
     assert client.get("/").status_code == (200 if with_web_build else 404)
     if with_web_build:
         assert client.get("/").text == "<h1>Archmorph</h1>"
