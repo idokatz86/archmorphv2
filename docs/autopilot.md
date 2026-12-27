@@ -29,7 +29,7 @@ It merges one pull request at a time, then waits for `main` to pass.
 - **CI fails three times on one pull request:** it adds `needs-human` and asks for help.
 - **Off switch:** set the repository variable `AUTOPILOT_MERGE` to `off`.
 
-The conductor always runs from `main`, so a pull request cannot change the rules that judge it. A second required check, `protected-files`, also runs from `main` and fails when anyone but the owner changes a protected file. The owner can merge such a pull request by bypassing the rule. GitHub's code owner rule is on too, but a test showed that it does not block merging here, so nothing relies on it.
+The conductor always runs from `main`, so a pull request cannot change the rules that judge it. A second required check, `protected-files`, also runs from `main` and fails when a protected file changes. Only the owner can merge such a pull request, by deliberately bypassing the rule. GitHub's code owner rule is on too, but a test showed that it does not block merging here, so nothing relies on it.
 
 ## One-time setup
 
