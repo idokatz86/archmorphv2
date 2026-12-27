@@ -155,11 +155,14 @@ class FakeGitHub:
         self.waiting: list[Any] = []
         self.head, self.base = GOOD.head, "main"
         self.refuse_rerun = False
+        self.newest = "badc0de123"
 
     def __call__(self, path: str, *args: str) -> Any:
         if "runs?branch=main" in path:
             run = {"conclusion": self.main, "head_sha": "badc0de123"}
             return {"workflow_runs": [run]}
+        if path.endswith("/commits/main"):
+            return {"sha": self.newest}
         if "status=action_required" in path:
             return {"workflow_runs": self.waiting}
         if path.endswith(("/pulls/7", "/pulls/8")):
@@ -188,6 +191,49 @@ def test_merges_one_pull_request_at_the_checked_commit() -> None:
     assert "markPullRequestReadyForReview" in writes
     assert "pulls/7/merge -X PUT -f sha=abc" in writes
     assert "pulls/8" not in writes
+
+
+def test_watch_stops_when_nothing_is_open_and_survives_a_failed_read() -> None:
+    conductor = Conductor("idokatz86/archmorphv2", APP, False, FakeGitHub("success"))
+    rounds: list[Any] = [True, RuntimeError("dropped connection"), *[False] * 6, True]
+    now = 0.0
+
+    def pass_time(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def run() -> bool:
+        result = rounds.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return bool(result)
+
+    conductor.run = run  # type: ignore[method-assign]
+    assert conductor.watch(50, clock=lambda: now, sleep=pass_time) is False
+    assert rounds == [True]
+
+    def slow_run() -> bool:
+        pass_time(100)
+        return True
+
+    conductor.run, now = slow_run, 0.0  # type: ignore[method-assign]
+    assert conductor.watch(10, clock=lambda: now, sleep=pass_time) is True
+    assert now <= 10 * 60 + 100 + 75
+
+
+def test_pull_requests_waiting_for_a_person_do_not_keep_the_watch_alive() -> None:
+    conductor = Conductor("idokatz86/archmorphv2", APP, False, FakeGitHub("success"))
+    waiting = replace(GOOD, labels={"needs-human"})
+    conductor.pull_requests = lambda: [waiting]  # type: ignore[method-assign]
+    assert conductor.run() is False
+    conductor.pull_requests = lambda: [replace(GOOD, checks=[])]  # type: ignore[method-assign]
+    assert conductor.run() is True
+
+
+def test_an_older_green_run_does_not_make_main_healthy() -> None:
+    github = FakeGitHub("success")
+    github.newest = "newer"
+    assert "/merge" not in conduct(github, GOOD)
 
 
 def test_dry_run_writes_nothing() -> None:
