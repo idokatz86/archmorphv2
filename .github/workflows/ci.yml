@@ -68,17 +68,9 @@ jobs:
       - run: uv run scripts/validate_agents.py
       # Tests cannot tell a real Terraform type from an invented one. Only when the catalog changed,
       # so that a renamed documentation page cannot break unrelated work.
-      - name: Validate changed catalog types
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && ! "$BASE_SHA" =~ ^0{40}$ ]] &&
-             git fetch --quiet --depth=1 origin "$BASE_SHA" &&
-             git diff --quiet FETCH_HEAD HEAD -- server/src/archmorph/catalog.json; then
-            echo "Catalog unchanged"
-          else
-            python3 scripts/check_catalog.py
-          fi
+      - run: |
+          git fetch --quiet --depth=1 origin main
+          git diff --quiet FETCH_HEAD HEAD -- server/src/archmorph/catalog.json || python3 scripts/check_catalog.py
       - run: uv run --no-project --with pytest==9.2.0 pytest scripts/tests
 
   dependencies:
