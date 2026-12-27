@@ -6,7 +6,7 @@ People decide what to build. Copilot cloud agents write the code. Code checks th
 
 1. The owner opens an issue with checkable acceptance criteria and adds the `autopilot` label.
 2. The issue goes to Copilot with the matching agent, such as `backend-master`.
-3. Copilot opens a draft pull request. CI, CodeQL and Copilot code review run on it.
+3. Copilot opens a draft pull request. GitHub holds CI back until someone approves it. The conductor starts it if no protected file changed.
 4. Agent Merge can fix failing checks and conflicts.
 5. The **merge conductor** merges the pull request when every rule below is met.
 
@@ -36,14 +36,15 @@ The conductor always runs from `main`, so a pull request cannot change the rules
 The conductor needs its own GitHub App, because a merge made with the standard Actions token does not start CI on `main`.
 
 1. Create a GitHub App owned by the repository owner. Turn the webhook off.
-2. Repository permissions: **Actions** read, **Checks** read, **Contents** write, **Issues** write, **Pull requests** write.
+2. Repository permissions: **Actions** write (to start held CI), **Checks** read, **Contents** write, **Issues** write, **Pull requests** write.
 3. Install it on this repository only.
-4. Save the App ID as the variable `CONDUCTOR_APP_ID` and a private key as the secret `CONDUCTOR_PRIVATE_KEY`, both in the `merge-conductor` environment.
-5. In **Settings > Copilot > Cloud agent**, let Actions workflows run without approval. This is reasonable here because pull request jobs have a read-only token and no secrets.
+4. Save the app's client ID as the variable `CONDUCTOR_CLIENT_ID` and a private key as the secret `CONDUCTOR_PRIVATE_KEY`, both in the `merge-conductor` environment.
+5. Leave **Settings > Copilot > Cloud > Require approval for workflow runs** on. Without it, a pull request could change a workflow, give itself write access and run before anyone looks.
 6. Set `AUTOPILOT_MERGE` to `dry-run`, read the log of a run, then set it to `on`.
 
 ## Known limits
 
+- Starting held CI through the API is not proven until the first Copilot pull request. If GitHub refuses, click **Approve and run workflows** on the pull request.
 - Automated checks can miss a bad design. Read the merged changes regularly.
 - An agent can still write weak tests in unprotected test files. Code review and the evaluation set are the defence.
 - Two changes can pass separately and fail together. CI on `main` catches that, and the conductor reverts it.

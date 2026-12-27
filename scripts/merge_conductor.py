@@ -291,6 +291,39 @@ class Conductor:
             f"merging has stopped. Remove the `{HUMAN_LABEL}` label to resume. @{self.owner}",
         )
 
+    def release_waiting_ci(self, pr: PullRequest) -> None:
+        """Start CI that GitHub holds back on Copilot's changes, if the workflows are unchanged.
+
+        A changed workflow could give itself write access, so those runs wait for a person.
+        """
+        if (
+            pr.author != f"{AGENT}[bot]"
+            or pr.base != "main"
+            or pr.from_fork
+            or not pr.has_owner_task
+            or not pr.files
+            or any(is_protected(f, self.protected) for f in pr.files)
+        ):
+            return
+        runs = self.get(
+            f"actions/workflows/ci.yml/runs?head_sha={pr.head}&status=action_required&per_page=20"
+        )["workflow_runs"]
+        if not runs:
+            return
+        # The file list is only right if neither the head nor the base has changed since.
+        now = self.get(f"pulls/{pr.number}")
+        if now["head"]["sha"] != pr.head or now["base"]["ref"] != "main":
+            return
+        for run in runs:
+            belongs = [p["number"] for p in run["pull_requests"]] == [pr.number]
+            if not belongs or run["event"] != "pull_request" or run["run_attempt"] != 1:
+                continue
+            print(f"#{pr.number}: starting CI")
+            try:
+                self.write(f"repos/{self.repo}/actions/runs/{run['id']}/rerun", "-X", "POST")
+            except RuntimeError as error:
+                print(f"::warning::#{pr.number}: approve CI on the pull request. {error}")
+
     def merge(self, pr: PullRequest) -> None:
         if pr.draft:
             self.mutate("markPullRequestReadyForReview", pr.node_id)
@@ -312,7 +345,10 @@ class Conductor:
         elif status == "success":
             self.close_broken_issues()
 
-        for pr in self.pull_requests():
+        pulls = self.pull_requests()
+        for pr in pulls:
+            self.release_waiting_ci(pr)
+        for pr in pulls:
             reasons = blockers(pr, self.protected, self.app, status == "success")
             print(f"#{pr.number}: {'ready' if not reasons else '; '.join(reasons)}")
             if (
