@@ -50,6 +50,7 @@ resource "unknown_service" "other" {}
         "kind": "aws_lambda_function",
         "provider": "aws",
         "region": "us-east-1",
+        "zones": [],
         "evidence": {"source": "aws/main.tf:4", "status": "observed"},
     }
     assert nodes["azurerm_resource_group.rg"]["region"] == "westeurope"
@@ -209,6 +210,44 @@ resource "aws_b" "target" {}
     edges = {edge["source"]: edge for edge in response.json()["connections"]}
     assert edges["aws_a.source"]["evidence"]["source"] == "main.tf:3"
     assert edges["aws_c.multiline"]["evidence"]["source"] == "main.tf:9"
+
+
+def test_nested_template_reference_line(client: TestClient) -> None:
+    text = """resource "aws_a" "source" {
+  script = <<EOF
+${"%{ if aws_b.target.id }yes%{ endif }"}
+EOF
+}
+resource "aws_b" "target" {}
+"""
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 200
+    assert response.json()["connections"][0]["evidence"]["source"] == "main.tf:3"
+    invalid = text.replace("%{ if aws_b.target.id }yes%{ endif }", "%{ endif }")
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": invalid}})
+    assert response.status_code == 422
+    assert "main.tf:3" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("alias", ["", 'alias = "west"'])
+def test_duplicate_provider_configuration(client: TestClient, alias: str) -> None:
+    files = {
+        "a.tf": f'provider "aws" {{\n{alias}\n}}',
+        "b.tf": f'provider "aws" {{\n{alias}\n}}',
+    }
+    response = client.post("/api/capture/terraform", json={"files": files})
+    assert response.status_code == 422
+    assert "b.tf:1" in response.json()["detail"]
+    assert "Duplicate provider" in response.json()["detail"]
+
+
+def test_deep_traversal_returns_capture_error(client: TestClient) -> None:
+    text = 'resource "aws_a" "x" {\n  value = aws_b.target' + ".x" * 800 + "\n}\n"
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 422
+    assert "main.tf:1: Terraform nesting is too deep" in response.json()["detail"]
+    with pytest.raises(CaptureError, match="Terraform nesting is too deep"):
+        capture_terraform({"main.tf": text})
 
 
 def test_loop_variables_are_not_resource_dependencies(client: TestClient) -> None:

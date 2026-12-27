@@ -168,7 +168,12 @@ def _reference_lines(
             if len(part.children) == 1 and isinstance(part.children[0], Token):
                 references.extend(
                     _scan_template_text(
-                        str(part.children[0]), filename, part.meta.line, stack, False, bound
+                        str(part.children[0]),
+                        filename,
+                        line_offset + part.meta.line,
+                        stack,
+                        False,
+                        bound,
                     )
                 )
             else:
@@ -186,7 +191,9 @@ def _reference_lines(
     if tree.data in ("heredoc_template", "heredoc_template_trim"):
         stack = []
         references.extend(
-            _scan_template_text(str(tree.children[0]), filename, tree.meta.line, stack, True, bound)
+            _scan_template_text(
+                str(tree.children[0]), filename, line_offset + tree.meta.line, stack, True, bound
+            )
         )
         _finish_template(stack, filename)
         return references
@@ -379,11 +386,11 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
     for filename, text in sorted(files.items()):
         try:
             parsed = parses(text + "\n")
+            _reference_lines(parsed, filename)
         except UnexpectedInput as exc:
             raise CaptureError(f"{filename}:{exc.line or 1}: Invalid Terraform syntax") from exc
         except RecursionError as exc:
             raise CaptureError(f"{filename}:1: Terraform nesting is too deep") from exc
-        _reference_lines(parsed, filename)
         for parsed_body in parsed.find_data("body"):
             attributes: set[str] = set()
             for attribute in _children(parsed_body, "attribute"):
@@ -426,6 +433,8 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 None,
             )
             if alias is not None:
+                if (labels[0], alias) in providers:
+                    raise CaptureError(f"{location}: Duplicate provider {labels[0]}.{alias}")
                 providers[(labels[0], alias)] = region
         elif block_type == "resource":
             if (
@@ -486,7 +495,10 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 and _identifier(_children(attr, "identifier")[0]) == "provider"
             ):
                 continue
-            references = _reference_lines(attr, filename)
+            try:
+                references = _reference_lines(attr, filename)
+            except RecursionError as exc:
+                raise CaptureError(f"{filename}:1: Terraform nesting is too deep") from exc
             for target, line in references:
                 if (
                     target.split(".", 1)[0] in ("var", "local", "data", "module")
