@@ -2,16 +2,16 @@
 
 **Drop in any architecture. Get a live model you can reshape, stress and ship.**
 
-> Early development. The repository currently holds the foundation: a health-check server, an empty web shell, the build rules and the agent team. The product features below are planned, not shipped.
+> Early development. It works on your computer and is not hosted anywhere. Results are calculated from fixed rules; no AI model is used yet.
 
-| Action | What it will do |
-|---|---|
-| **Capture** | Turn a diagram, Terraform, a repository or a description into one typed graph, with the source of every fact |
-| **Morph** | Redesign it for AWS, Azure or GCP, or make it ready to run AI agents safely, and compare variants |
-| **Stress** | Answer "kill this region", "10x traffic", "attack this" and "cut cost 30%" |
-| **Ship** | Export Terraform, decision records and reports, or open a pull request |
+| Action | Works today | Planned |
+|---|---|---|
+| **Capture** | Terraform to a typed graph, with the file and line behind every fact | Diagrams, repositories and plain text |
+| **Morph** | Move to AWS, Azure or GCP, make it ready to run AI agents, compare two versions | More services, serverless and cheaper variants |
+| **Stress** | What fails when a resource, zone or region is lost | Traffic growth, attack paths, cost targets |
+| **Ship** | Terraform starting point and a decision record, through REST | Checked Terraform, reports, pull requests |
 
-Every action will be available in the web app, REST, MCP and A2A.
+The mapping catalog is small. When a design moves to another cloud, a resource type that the catalog does not know is marked "unsupported" and is not guessed.
 
 - [Product](docs/product.md)
 - [Architecture](docs/architecture.md)
