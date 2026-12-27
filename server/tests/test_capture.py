@@ -115,13 +115,57 @@ resource "aws_a" "dynamic" {
 resource "aws_a" "explicit" {
   region = "specific"
 }
+resource "aws_a" "default" {
+  provider = aws
+}
 """
     result = client.post("/api/capture/terraform", json={"files": {"main.tf": text}}).json()
     nodes = {node["name"]: node for node in result["nodes"]}
     assert nodes["aliased"]["region"] == "west"
     assert nodes["dynamic"]["region"] is None
     assert nodes["explicit"]["region"] == "specific"
+    assert nodes["default"]["region"] == "default"
     assert result["connections"] == []
+
+
+def test_plain_text_region_encodings(client: TestClient) -> None:
+    text = r"""resource "aws_a" "unicode" {
+  region = "a\U0001F600"
+}
+resource "aws_a" "escaped" {
+  region = "$${literal}"
+}
+resource "aws_a" "template" {
+  region = "%{ if var.x }west%{ endif }"
+}
+resource "aws_a" "heredoc" {
+  region = <<-EOT
+    west
+  EOT
+}
+"""
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 200
+    nodes = {node["name"]: node for node in response.json()["nodes"]}
+    assert nodes["unicode"]["region"] == "a😀"
+    assert nodes["escaped"]["region"] == "${literal}"
+    assert nodes["template"]["region"] is None
+    assert nodes["heredoc"]["region"] == "west\n"
+
+
+def test_invalid_resource_identifiers_are_rejected(client: TestClient) -> None:
+    text = r'resource "aws_a" "bad\nname" {}'
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 422
+    assert "main.tf:1" in response.json()["detail"]
+
+
+def test_unquoted_block_labels(client: TestClient) -> None:
+    text = 'provider aws {\n  region = "west"\n}\nresource aws_a example {}\n'
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 200
+    assert response.json()["nodes"][0]["id"] == "aws_a.example"
+    assert response.json()["nodes"][0]["region"] == "west"
 
 
 def test_templates_indexes_and_reference_lines(client: TestClient) -> None:
@@ -199,3 +243,7 @@ def test_rejects_bad_request_types_and_duplicates(client: TestClient) -> None:
     response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
     assert response.status_code == 422
     assert "main.tf:2" in response.json()["detail"]
+    text = 'resource "aws_a" "x" {\n  region = "a"\n  region = "b"\n}'
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 422
+    assert "main.tf:3" in response.json()["detail"]

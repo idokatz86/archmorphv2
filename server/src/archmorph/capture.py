@@ -1,4 +1,3 @@
-import json
 from collections.abc import Mapping
 from typing import Any, Literal
 
@@ -58,19 +57,58 @@ def _identifier(tree: Tree[Any]) -> str:
 def _literal_string(tree: Tree[Any]) -> str | None:
     if tree.data == "expr_term" and len(tree.children) == 1 and isinstance(tree.children[0], Tree):
         tree = tree.children[0]
+    if tree.data in ("heredoc_template", "heredoc_template_trim"):
+        lines = str(tree.children[0]).splitlines(keepends=True)[1:-1]
+        if tree.data == "heredoc_template_trim":
+            indent = min(
+                (len(line) - len(line.lstrip(" \t")) for line in lines if line.strip()), default=0
+            )
+            lines = [line[min(indent, len(line) - len(line.lstrip(" \t"))) :] for line in lines]
+        raw = "".join(lines)
+        if "${" in raw.replace("$${", "") or "%{" in raw.replace("%%{", ""):
+            return None
+        return raw.replace("$${", "${").replace("%%{", "%{")
     if tree.data != "string":
         return None
     parts = _children(tree, "string_part")
     if any(len(part.children) != 1 or not isinstance(part.children[0], Token) for part in parts):
         return None
     raw = "".join(str(part.children[0]) for part in parts)
-    if "$${" in raw or "%%{" in raw:
-        return None
-    try:
-        value: str = json.loads(f'"{raw}"')
-    except ValueError:
-        return None
-    return value
+    result: list[str] = []
+    index = 0
+    escapes = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+    while index < len(raw):
+        if raw[index : index + 3] in ("$${", "%%{"):
+            result.append(raw[index : index + 3][1:])
+            index += 3
+        elif raw[index : index + 2] in ("${", "%{"):
+            return None
+        elif raw[index] == "\\":
+            index += 1
+            if index >= len(raw):
+                return None
+            escape = raw[index]
+            if escape in escapes:
+                result.append(escapes[escape])
+            elif escape in ("u", "U"):
+                length = 4 if escape == "u" else 8
+                digits = raw[index + 1 : index + 1 + length]
+                if len(digits) != length or any(
+                    char not in "0123456789abcdefABCDEF" for char in digits
+                ):
+                    return None
+                codepoint = int(digits, 16)
+                if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+                    return None
+                result.append(chr(codepoint))
+                index += length
+            else:
+                return None
+            index += 1
+        else:
+            result.append(raw[index])
+            index += 1
+    return "".join(result)
 
 
 def _attributes(body: Tree[Any]) -> dict[str, Tree[Any]]:
@@ -176,6 +214,15 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
             raise CaptureError(f"{filename}:{exc.line or 1}: Invalid Terraform syntax") from exc
         except RecursionError as exc:
             raise CaptureError(f"{filename}:1: Terraform nesting is too deep") from exc
+        for parsed_body in parsed.find_data("body"):
+            attributes: set[str] = set()
+            for attribute in _children(parsed_body, "attribute"):
+                name = _identifier(_children(attribute, "identifier")[0])
+                if name in attributes:
+                    raise CaptureError(
+                        f"{filename}:{attribute.meta.line}: Duplicate attribute {name}"
+                    )
+                attributes.add(name)
         bodies = _children(parsed, "body")
         if bodies:
             blocks.extend((filename, block) for block in _children(bodies[0], "block"))
@@ -186,7 +233,11 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
     seen: set[str] = set()
     for filename, block in blocks:
         block_type = _identifier(_children(block, "identifier")[0])
-        labels = [_literal_string(label) for label in _children(block, "string")]
+        labels = [
+            _identifier(label) if label.data == "identifier" else _literal_string(label)
+            for label in block.children[1:]
+            if isinstance(label, Tree) and label.data in ("identifier", "string")
+        ]
         body = _children(block, "body")[0]
         location = f"{filename}:{block.meta.line}"
         if block_type in ("module", "data"):
@@ -207,7 +258,13 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
             if alias is not None:
                 providers[(labels[0], alias)] = region
         elif block_type == "resource":
-            if len(labels) != 2 or not labels[0] or not labels[1]:
+            if (
+                len(labels) != 2
+                or not labels[0]
+                or not labels[1]
+                or not labels[0].replace("-", "_").isidentifier()
+                or not labels[1].replace("-", "_").isidentifier()
+            ):
                 raise CaptureError(f"{location}: Invalid resource block")
             kind, name = labels[0], labels[1]
             if kind is None or name is None:
@@ -232,7 +289,13 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
             value = _value(attrs["provider"])
             provider_refs = list(value.find_data("get_attr_expr_term"))
             selected = _address(provider_refs[0]) if provider_refs else None
-            provider_key = selected if selected is not None else ("", "")
+            identifiers = _children(value, "identifier")
+            if selected is not None:
+                provider_key = selected
+            elif len(identifiers) == 1:
+                provider_key = (_identifier(identifiers[0]), "")
+            else:
+                provider_key = ("", "")
         region = next(
             (_literal_string(_value(attrs[key])) for key in ("region", "location") if key in attrs),
             providers.get(provider_key),
@@ -271,7 +334,10 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                         )
                     )
             for target, line in references:
-                if target not in seen:
+                if (
+                    target.split(".", 1)[0] in ("var", "local", "data", "module")
+                    or target not in seen
+                ):
                     continue
                 edge_key = (address, target)
                 evidence = Evidence(source=f"{filename}:{line}", status="observed")
