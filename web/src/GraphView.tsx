@@ -126,6 +126,12 @@ function readable(value: string) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function readableProvider(provider: Provider) {
+  if (provider === "aws") return "AWS";
+  if (provider === "gcp") return "GCP";
+  return readable(provider);
+}
+
 function ServiceNode({ data }: NodeProps<FlowNode>) {
   return (
     <div className={`graph-node evidence-${data.status}`}>
@@ -170,7 +176,7 @@ function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNo
       data: {
         label: node.name,
         kind: readable(node.kind),
-        provider: readable(node.provider),
+        provider: readableProvider(node.provider),
         region: node.region ?? "Region not specified",
         status: node.evidence.status,
       },
@@ -204,6 +210,8 @@ function GraphCanvas({
           edges={edges}
           nodeTypes={nodeTypes}
           nodesFocusable
+          nodesDraggable={false}
+          nodesConnectable={false}
           edgesFocusable={false}
           fitView
           onNodeClick={(_event, node) => onSelect(node.id)}
@@ -333,7 +341,7 @@ export function GraphView({ graph }: { graph: unknown }) {
             </button>
           </div>
           <p>
-            {readable(selectedNode.kind)} · {readable(selectedNode.provider)} ·{" "}
+            {readable(selectedNode.kind)} · {readableProvider(selectedNode.provider)} ·{" "}
             {selectedNode.region ?? "Region not specified"}
           </p>
           <p>
@@ -399,7 +407,7 @@ export function GraphView({ graph }: { graph: unknown }) {
                     </button>
                   </th>
                   <td>{readable(node.kind)}</td>
-                  <td>{readable(node.provider)}</td>
+                  <td>{readableProvider(node.provider)}</td>
                   <td>{node.region ?? "Region not specified"}</td>
                   <td>
                     {readable(node.evidence.status)} — {node.evidence.source}

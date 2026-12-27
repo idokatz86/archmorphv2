@@ -41,6 +41,7 @@ test("the example graph supports mouse selection, search, and its table", async 
   await page.goto("/");
 
   await expect(page.getByRole("heading", { level: 2, name: "Explore an example" })).toBeVisible();
+  await page.getByRole("button", { name: "Zoom to fit" }).click();
   await page.locator(".react-flow__node").filter({ hasText: "Application service" }).click();
   await expect(page.getByRole("heading", { level: 3, name: "Application service" })).toBeVisible();
   await expect(page.getByText(/Evidence: Stated — Synthetic three-tier example/)).toBeVisible();
@@ -49,6 +50,10 @@ test("the example graph supports mouse selection, search, and its table", async 
   await page.getByLabel("Search by name or kind").fill("database");
   await expect(page.getByText("1 of 3 components")).toBeVisible();
   await expect(page.locator(".react-flow__node")).toHaveCount(1);
+
+  await page.getByLabel("Search by name or kind").fill("application_service");
+  await expect(page.getByText("1 of 3 components")).toBeVisible();
+  await expect(page.locator(".react-flow__node")).toContainText("Application service");
 
   await page.getByText("View the same graph as tables").click();
   await expect(page.getByRole("table", { name: "Components" })).toBeVisible();
