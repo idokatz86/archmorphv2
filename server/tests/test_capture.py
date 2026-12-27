@@ -131,6 +131,169 @@ resource "aws_a" "default" {
     assert result["connections"] == []
 
 
+def test_literal_zones_and_nonliteral_warnings(client: TestClient) -> None:
+    files = {
+        "aws.tf": """resource "aws_instance" "aws" {
+  availability_zone = "eu-west-1a"
+  availability_zones = ["eu-west-1b", "eu-west-1c"]
+  zones = var.zones
+}
+""",
+        "gcp.tf": """resource "google_compute_instance" "gcp" {
+  zone = "europe-west1-b"
+  zones = ["europe-west1-c", var.zone]
+}
+""",
+        "azure.tf": """resource "azurerm_linux_virtual_machine" "azure" {
+  availability_zone = 1
+  zone = var.zone
+  location = "westeurope"
+}
+""",
+    }
+    result = client.post("/api/capture/terraform", json={"files": files}).json()
+    nodes = {node["id"]: node for node in result["nodes"]}
+
+    assert nodes["aws_instance.aws"]["zones"] == ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
+    assert nodes["aws_instance.aws"]["region"] is None
+    assert nodes["google_compute_instance.gcp"]["zones"] == []
+    assert nodes["google_compute_instance.gcp"]["region"] is None
+    assert nodes["azurerm_linux_virtual_machine.azure"]["zones"] == ["1"]
+    assert nodes["azurerm_linux_virtual_machine.azure"]["region"] == "westeurope"
+    assert result["warnings"] == [
+        "aws.tf:4: zones was not expanded",
+        "azure.tf:3: zone was not expanded",
+        "gcp.tf:3: zones was not expanded",
+    ]
+
+
+def test_partial_zone_list_is_unknown_in_failure_analysis(client: TestClient) -> None:
+    response = client.post(
+        "/api/capture/terraform",
+        json={
+            "files": {
+                "main.tf": """resource "aws_instance" "partial" {
+  availability_zone = "eu-west-1b"
+  availability_zones = ["eu-west-1a", var.other]
+  zones = ["eu-west-1c"]
+}
+resource "aws_instance" "known" {
+  zone = "eu-west-1a"
+}
+"""
+            }
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    nodes = {node["name"]: node for node in result["nodes"]}
+    assert nodes["partial"]["zones"] == []
+    assert result["warnings"] == ["main.tf:3: availability_zones was not expanded"]
+    failure = client.post(
+        "/api/stress/failure",
+        json={
+            "graph": {"nodes": result["nodes"], "connections": result["connections"]},
+            "failure": {"type": "zone", "value": "eu-west-1a"},
+        },
+    )
+    assert failure.status_code == 200
+    assert failure.json()["unknown"] == ["aws_instance.partial"]
+    assert [item["node_id"] for item in failure.json()["affected"]] == ["aws_instance.known"]
+
+
+@pytest.mark.parametrize("zone", ['zone = ""', 'zones = ["  "]', 'zones = ["eu-west-1a", "  "]'])
+def test_blank_zone_is_omitted_with_warning(client: TestClient, zone: str) -> None:
+    response = client.post(
+        "/api/capture/terraform",
+        json={"files": {"main.tf": f'resource "aws_instance" "test" {{\n  {zone}\n}}\n'}},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["nodes"][0]["zones"] == (["eu-west-1a"] if "eu-west-1a" in zone else [])
+    assert result["warnings"] == [f"main.tf:2: {zone.split(' = ')[0]} was not expanded"]
+
+
+@pytest.mark.parametrize("with_comments", [False, True])
+def test_multiline_literal_zone_list(client: TestClient, with_comments: bool) -> None:
+    comment = "  # first zone\n" if with_comments else ""
+    inline_comment = " # second zone" if with_comments else ""
+    response = client.post(
+        "/api/capture/terraform",
+        json={
+            "files": {
+                "main.tf": 'resource "aws_instance" "test" {\n'
+                f"  availability_zones = [\n{comment}"
+                '    "eu-west-1a",\n'
+                f'    "eu-west-1b",{inline_comment}\n'
+                "  ]\n}\n"
+            }
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["nodes"][0]["zones"] == ["eu-west-1a", "eu-west-1b"]
+    assert response.json()["warnings"] == []
+
+
+def test_captured_zone_failure_and_azure_zone_scope(client: TestClient) -> None:
+    captured = client.post(
+        "/api/capture/terraform",
+        json={
+            "files": {
+                "main.tf": """resource "google_compute_instance" "lost" {
+  zone = "europe-west1-b"
+}
+resource "google_compute_instance" "safe" {
+  zone = "europe-west1-c"
+}
+"""
+            }
+        },
+    )
+    assert captured.status_code == 200
+    failed = client.post(
+        "/api/stress/failure",
+        json={
+            "graph": {
+                "nodes": captured.json()["nodes"],
+                "connections": captured.json()["connections"],
+            },
+            "failure": {"type": "zone", "value": "europe-west1-b"},
+        },
+    )
+    assert failed.status_code == 200
+    assert [item["node_id"] for item in failed.json()["affected"]] == [
+        "google_compute_instance.lost"
+    ]
+
+    azure = client.post(
+        "/api/capture/terraform",
+        json={
+            "files": {
+                "main.tf": """resource "azurerm_linux_virtual_machine" "east" {
+  location = "eastus"
+  zone = 1
+}
+resource "azurerm_linux_virtual_machine" "west" {
+  location = "westus"
+  zone = 1
+}
+"""
+            }
+        },
+    )
+    ambiguous = client.post(
+        "/api/stress/failure",
+        json={
+            "graph": {"nodes": azure.json()["nodes"], "connections": []},
+            "failure": {"type": "zone", "value": "1"},
+        },
+    )
+    assert ambiguous.status_code == 422
+    assert ambiguous.json()["detail"] == (
+        "Azure zone failures require a region; zone-only requests are ambiguous"
+    )
+
+
 def test_plain_text_region_encodings(client: TestClient) -> None:
     text = r"""resource "aws_a" "unicode" {
   region = "a\U0001F600"

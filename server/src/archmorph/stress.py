@@ -52,6 +52,11 @@ class FailureResult(BaseModel):
 
 def analyze_failure(graph: Graph, failure: Failure) -> FailureResult:
     """Calculate failure effects; failed dependencies take precedence over degraded ones."""
+    if failure.type == "zone" and any(
+        node.provider == "azure" and failure.value in node.zones for node in graph.nodes
+    ):
+        raise ValueError("Azure zone failures require a region; zone-only requests are ambiguous")
+
     failed: set[str] = set()
     degraded: set[str] = set()
     unknown: set[str] = set()
