@@ -5,6 +5,11 @@
     "google_cloud_run_v2_service.worker": "google_cloud_run_v2_service",
     "google_storage_bucket.note": "google_storage_bucket"
   },
+  "node_evidence": {
+    "google_pubsub_topic.events": {"source": "main.tf:6", "status": "observed"},
+    "google_cloud_run_v2_service.worker": {"source": "main.tf:10", "status": "observed"},
+    "google_storage_bucket.note": {"source": "main.tf:30", "status": "observed"}
+  },
   "providers": {
     "google_pubsub_topic.events": "gcp",
     "google_cloud_run_v2_service.worker": "gcp",
@@ -20,6 +25,9 @@
       "google_cloud_run_v2_service.worker",
       "google_pubsub_topic.events"
     ]
+  ],
+  "connection_evidence": [
+    {"source": "main.tf:18", "status": "observed"}
   ],
   "node_failure": {
     "fail": "google_pubsub_topic.events",

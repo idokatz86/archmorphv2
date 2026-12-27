@@ -44,7 +44,7 @@ def run_case(client: TestClient, name: str) -> list[str]:
     warned = sorted(warning.split(": ")[0] for warning in body["warnings"])
     if warned != answer["warnings_at"]:
         problems.append(f"warnings: expected {answer['warnings_at']}, got {warned}")
-    problems += check_evidence(files, body)
+    problems += check_evidence(answer, body)
 
     failure = {"type": "node", "value": answer["node_failure"]["fail"]}
     response = client.post(
@@ -69,16 +69,40 @@ def run_case(client: TestClient, name: str) -> list[str]:
     return problems + compare("unsupported", set(answer["morph"]["unsupported"]), unsupported)
 
 
-def check_evidence(files: dict[str, str], body: dict[str, Any]) -> list[str]:
-    """The cited line must really mention the resource."""
-    problems = []
-    for item in [*body["nodes"], *body["connections"]]:
-        file, _, line = item["evidence"]["source"].rpartition(":")
-        name = (item.get("target") or item["id"]).rsplit(".", 1)[-1]
-        lines = files.get(file, "").splitlines()
-        if not line.isdigit() or name not in "".join(lines[int(line) - 1 : int(line)]):
-            problems.append(f"evidence of {item['id']}: {file}:{line} does not mention {name}")
-    return problems
+def check_evidence(answer: dict[str, Any], body: dict[str, Any]) -> list[str]:
+    """Compare complete evidence maps instead of inferring them from short names."""
+    expected_nodes = {node_id: evidence for node_id, evidence in answer["node_evidence"].items()}
+    actual_nodes = {node["id"]: node["evidence"] for node in body["nodes"]}
+    expected_connections = {
+        f"{source}->{target}": evidence
+        for (source, target), evidence in zip(
+            answer["connections"], answer["connection_evidence"], strict=True
+        )
+    }
+    actual_connections = {
+        f"{connection['source']}->{connection['target']}": connection["evidence"]
+        for connection in body["connections"]
+    }
+    expected_node_items = {
+        (node_id, evidence["source"], evidence["status"])
+        for node_id, evidence in expected_nodes.items()
+    }
+    actual_node_items = {
+        (node_id, evidence["source"], evidence["status"])
+        for node_id, evidence in actual_nodes.items()
+    }
+    expected_connection_items = {
+        (connection, evidence["source"], evidence["status"])
+        for connection, evidence in expected_connections.items()
+    }
+    actual_connection_items = {
+        (connection, evidence["source"], evidence["status"])
+        for connection, evidence in actual_connections.items()
+    }
+    problems = compare("node evidence", expected_node_items, actual_node_items)
+    return problems + compare(
+        "connection evidence", expected_connection_items, actual_connection_items
+    )
 
 
 def main() -> int:

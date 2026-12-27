@@ -7,6 +7,13 @@
     "azurerm_postgresql_flexible_server.orders": "azurerm_postgresql_flexible_server",
     "azurerm_container_app.api": "azurerm_container_app"
   },
+  "node_evidence": {
+    "azurerm_resource_group.app": {"source": "main.tf:1", "status": "observed"},
+    "azurerm_servicebus_namespace.bus": {"source": "main.tf:6", "status": "observed"},
+    "azurerm_servicebus_queue.incoming": {"source": "main.tf:13", "status": "observed"},
+    "azurerm_postgresql_flexible_server.orders": {"source": "main.tf:18", "status": "observed"},
+    "azurerm_container_app.api": {"source": "main.tf:25", "status": "observed"}
+  },
   "providers": {
     "azurerm_resource_group.app": "azure",
     "azurerm_servicebus_namespace.bus": "azure",
@@ -46,6 +53,14 @@
       "azurerm_container_app.api",
       "azurerm_servicebus_queue.incoming"
     ]
+  ],
+  "connection_evidence": [
+    {"source": "main.tf:8", "status": "observed"},
+    {"source": "main.tf:15", "status": "observed"},
+    {"source": "main.tf:21", "status": "observed"},
+    {"source": "main.tf:27", "status": "observed"},
+    {"source": "main.tf:34", "status": "observed"},
+    {"source": "main.tf:38", "status": "observed"}
   ],
   "node_failure": {
     "fail": "azurerm_servicebus_namespace.bus",

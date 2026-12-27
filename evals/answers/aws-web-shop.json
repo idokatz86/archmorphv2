@@ -9,6 +9,15 @@
     "aws_sqs_queue.paid": "aws_sqs_queue",
     "aws_lambda_event_source_mapping.paid": "aws_lambda_event_source_mapping"
   },
+  "node_evidence": {
+    "aws_lb.front": {"source": "main.tf:5", "status": "observed"},
+    "aws_ecs_service.shop": {"source": "main.tf:10", "status": "observed"},
+    "aws_lambda_function.receipt": {"source": "main.tf:16", "status": "observed"},
+    "aws_db_instance.orders": {"source": "data.tf:1", "status": "observed"},
+    "aws_s3_bucket.receipts": {"source": "data.tf:7", "status": "observed"},
+    "aws_sqs_queue.paid": {"source": "data.tf:11", "status": "observed"},
+    "aws_lambda_event_source_mapping.paid": {"source": "data.tf:15", "status": "observed"}
+  },
   "providers": {
     "aws_db_instance.orders": "aws",
     "aws_s3_bucket.receipts": "aws",
@@ -48,6 +57,13 @@
       "aws_lambda_event_source_mapping.paid",
       "aws_sqs_queue.paid"
     ]
+  ],
+  "connection_evidence": [
+    {"source": "main.tf:13", "status": "observed"},
+    {"source": "main.tf:22", "status": "observed"},
+    {"source": "main.tf:21", "status": "observed"},
+    {"source": "data.tf:17", "status": "observed"},
+    {"source": "data.tf:16", "status": "observed"}
   ],
   "node_failure": {
     "fail": "aws_db_instance.orders",
