@@ -1,0 +1,174 @@
+import sys
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from merge_conductor import (
+    CODEOWNERS,
+    Conductor,
+    PullRequest,
+    blockers,
+    is_protected,
+    login,
+    protected_paths,
+)
+
+APP = "archmorph-conductor"
+PROTECTED = [".github/", "AGENTS.md", "evals/"]
+CI_OK = {"name": "ci-ok", "app": "github-actions", "conclusion": "success"}
+
+GOOD = PullRequest(
+    number=7,
+    node_id="PR_7",
+    author="copilot-swe-agent[bot]",
+    base="main",
+    branch="copilot/x",
+    head="abc",
+    draft=True,
+    from_fork=False,
+    mergeable="MERGEABLE",
+    labels=set(),
+    has_owner_task=True,
+    files=["server/src/archmorph/graph.py"],
+    agent_finished=True,
+    reviewed_heads={"abc"},
+    open_threads=False,
+    changes_requested=False,
+    failed_runs=0,
+    checks=[CI_OK],
+)
+REVERT = replace(
+    GOOD,
+    author=f"{APP}[bot]",
+    has_owner_task=False,
+    agent_finished=False,
+    reviewed_heads=set(),
+)
+
+
+def test_finished_green_agent_pull_request_is_ready() -> None:
+    assert blockers(GOOD, PROTECTED, APP, main_healthy=True) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"author": "copilot-swe-agent"}, "not the Copilot cloud agent"),
+        ({"author": "stranger"}, "not the Copilot cloud agent"),
+        ({"from_fork": True}, "same-repository"),
+        ({"base": "other"}, "same-repository"),
+        ({"has_owner_task": False}, "no linked issue"),
+        ({"agent_finished": False}, "not finished"),
+        ({"reviewed_heads": {"older"}}, "latest commit"),
+        ({"files": ["server/a.py", ".github/workflows/ci.yml"]}, "protected files"),
+        ({"files": []}, "no changed files"),
+        ({"open_threads": True}, "unresolved"),
+        ({"changes_requested": True}, "changes requested"),
+        ({"mergeable": "UNKNOWN"}, "mergeable state"),
+        ({"labels": {"needs-human"}}, "needs-human"),
+        ({"checks": []}, "ci-ok has not passed"),
+        ({"checks": [{**CI_OK, "app": "other-app"}]}, "ci-ok has not passed"),
+        ({"checks": [CI_OK, {**CI_OK, "name": "scan", "conclusion": "failure"}]}, "scan"),
+        ({"checks": [CI_OK, {**CI_OK, "name": "scan", "conclusion": "in_progress"}]}, "scan"),
+    ],
+)
+def test_each_problem_blocks_the_merge(change: dict[str, Any], reason: str) -> None:
+    found = blockers(replace(GOOD, **change), PROTECTED, APP, main_healthy=True)
+    assert any(reason in item for item in found), found
+
+
+def test_broken_main_blocks_agents_but_not_the_revert() -> None:
+    assert blockers(GOOD, PROTECTED, APP, main_healthy=False) == ["main is not healthy"]
+    assert blockers(REVERT, PROTECTED, APP, main_healthy=False) == []
+    assert blockers(replace(REVERT, checks=[]), PROTECTED, APP, main_healthy=False)
+
+
+def test_a_user_cannot_pose_as_a_bot() -> None:
+    assert login({"login": "copilot-swe-agent", "__typename": "User"}) == "copilot-swe-agent"
+    assert login({"login": "copilot-swe-agent", "__typename": "Bot"}) == GOOD.author
+
+
+def test_protected_paths_cover_the_rules_and_reject_unsupported_patterns() -> None:
+    protected = protected_paths(CODEOWNERS.read_text())
+    for file in (
+        ".github/workflows/ci.yml",
+        ".github/CODEOWNERS",
+        "AGENTS.md",
+        "scripts/merge_conductor.py",
+        "evals/answers/a.json",
+        "server/pytest.ini",
+    ):
+        assert is_protected(file, protected), file
+    assert not is_protected("server/src/archmorph/app.py", protected)
+    assert not is_protected("docs/AGENTS.md", protected)
+    with pytest.raises(ValueError, match="unsupported"):
+        protected_paths("*.yml @someone")
+
+
+class FakeGitHub:
+    def __init__(self, main: str, broken_issues: list[Any] | None = None) -> None:
+        self.main, self.broken_issues, self.writes = main, broken_issues or [], []
+
+    def __call__(self, path: str, *args: str) -> Any:
+        if "runs?branch=main" in path:
+            run = {"conclusion": self.main, "head_sha": "badc0de123"}
+            return {"workflow_runs": [run]}
+        if path.endswith("/pulls"):
+            return [{"number": 5}]
+        if path.endswith("/pulls/5"):
+            return {"node_id": "PR_5", "merged_by": {"login": f"{APP}[bot]"}}
+        if "issues?labels=main-broken" in path:
+            return self.broken_issues
+        self.writes.append((path, *args))
+        return None
+
+
+def conduct(github: FakeGitHub, *prs: PullRequest, dry_run: bool = False) -> str:
+    conductor = Conductor("idokatz86/archmorphv2", APP, dry_run, github)
+    conductor.pull_requests = lambda: list(prs)  # type: ignore[method-assign]
+    conductor.run()
+    return "\n".join(" ".join(call) for call in github.writes)
+
+
+def test_merges_one_pull_request_at_the_checked_commit() -> None:
+    writes = conduct(FakeGitHub("success"), GOOD, replace(GOOD, number=8))
+    assert "markPullRequestReadyForReview" in writes
+    assert "pulls/7/merge -X PUT -f sha=abc" in writes
+    assert "pulls/8" not in writes
+
+
+def test_dry_run_writes_nothing() -> None:
+    assert conduct(FakeGitHub("success"), GOOD, dry_run=True) == ""
+    assert conduct(FakeGitHub("failure"), GOOD, dry_run=True) == ""
+
+
+def test_broken_main_is_reverted_and_reported_once() -> None:
+    writes = conduct(FakeGitHub("failure"), GOOD)
+    assert "revertPullRequest" in writes
+    assert "id=PR_5" in writes
+    assert "title=main is broken at badc0de" in writes
+    assert "/merge" not in writes
+    assert conduct(FakeGitHub("failure", [{"number": 9}]), GOOD) == ""
+
+
+def test_repeated_failures_ask_for_a_person() -> None:
+    stuck = replace(GOOD, failed_runs=3, checks=[{**CI_OK, "conclusion": "failure"}])
+    writes = conduct(FakeGitHub("success"), stuck)
+    assert "issues/7/labels" in writes
+    assert "/merge" not in writes
+
+
+def test_details_are_loaded_only_for_the_agent_and_the_conductor() -> None:
+    authors = [("copilot-swe-agent", "Bot"), ("copilot-swe-agent", "User"), (APP, "Bot")]
+    nodes = [
+        {"number": i, "author": {"login": name, "__typename": kind}}
+        for i, (name, kind) in enumerate(authors)
+    ]
+    data = {"data": {"repository": {"pullRequests": {"nodes": nodes}}}}
+    conductor = Conductor("idokatz86/archmorphv2", APP, True, lambda *_: data)
+    conductor.load = lambda node: node["number"]  # type: ignore[method-assign, assignment]
+    assert conductor.pull_requests() == [0, 2]

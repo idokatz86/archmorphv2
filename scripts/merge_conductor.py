@@ -1,0 +1,328 @@
+"""Merge finished Copilot pull requests that pass every check.
+
+Runs only from main (see .github/workflows/merge-conductor.yml), so a pull request can
+never change the rules that judge it. Uses the standard library and the gh CLI.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+CODEOWNERS = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
+AGENT = "copilot-swe-agent"
+REVIEWER = "copilot-pull-request-reviewer"
+REQUIRED_CHECK = "ci-ok"
+TASK_LABEL = "autopilot"
+HUMAN_LABEL = "needs-human"
+BROKEN_LABEL = "main-broken"
+MAX_FAILED_RUNS = 3
+GOOD_CONCLUSIONS = {"success", "neutral", "skipped"}
+
+PULLS_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: ASC}) {
+      nodes {
+        id number isDraft isCrossRepository baseRefName headRefName headRefOid mergeable
+        author { login __typename }
+        labels(first: 50) { nodes { name } }
+        closingIssuesReferences(first: 10) {
+          nodes { author { login } labels(first: 50) { nodes { name } } }
+        }
+        reviews(last: 100) { nodes { state author { login __typename } commit { oid } } }
+        reviewThreads(first: 100) { nodes { isResolved } pageInfo { hasNextPage } }
+      }
+    }
+  }
+}
+"""
+
+
+@dataclass
+class PullRequest:
+    number: int
+    node_id: str
+    author: str
+    base: str
+    branch: str
+    head: str
+    draft: bool
+    from_fork: bool
+    mergeable: str
+    labels: set[str]
+    has_owner_task: bool
+    files: list[str]
+    agent_finished: bool
+    reviewed_heads: set[str]
+    open_threads: bool
+    changes_requested: bool
+    failed_runs: int
+    checks: list[dict[str, str]] = field(default_factory=list)
+
+
+def protected_paths(text: str) -> list[str]:
+    paths = [line.split()[0] for line in text.splitlines() if line.strip()[:1] not in ("", "#")]
+    for path in paths:
+        if not path.startswith("/") or any(c in path for c in "*?[!"):
+            raise ValueError(f"unsupported CODEOWNERS pattern: {path}")
+    return [path[1:] for path in paths]
+
+
+def is_protected(file: str, protected: list[str]) -> bool:
+    return any(file.startswith(p) if p.endswith("/") else file == p for p in protected)
+
+
+def blockers(pr: PullRequest, protected: list[str], app: str, main_healthy: bool) -> list[str]:
+    """Return every reason this pull request must not be merged now."""
+    found = []
+    is_revert = pr.author == f"{app}[bot]"
+    if pr.base != "main" or pr.from_fork:
+        found.append("not a same-repository pull request to main")
+    if HUMAN_LABEL in pr.labels:
+        found.append(f"labelled {HUMAN_LABEL}")
+    if not is_revert:
+        if pr.author != f"{AGENT}[bot]":
+            found.append(f"author is {pr.author}, not the Copilot cloud agent")
+        if not pr.has_owner_task:
+            found.append(f"no linked issue from the owner labelled {TASK_LABEL}")
+        if not pr.agent_finished:
+            found.append("the agent has not finished")
+        if pr.head not in pr.reviewed_heads:
+            found.append("Copilot has not reviewed the latest commit")
+        if not main_healthy:
+            found.append("main is not healthy")
+    if not pr.files:
+        found.append("no changed files")
+    if touched := [f for f in pr.files if is_protected(f, protected)]:
+        found.append(f"changes protected files: {', '.join(touched[:3])}")
+    if pr.open_threads:
+        found.append("unresolved review comments")
+    if pr.changes_requested:
+        found.append("changes requested")
+    if pr.mergeable != "MERGEABLE":
+        found.append(f"mergeable state is {pr.mergeable}")
+    if not any(
+        c["name"] == REQUIRED_CHECK
+        and c["app"] == "github-actions"
+        and c["conclusion"] == "success"
+        for c in pr.checks
+    ):
+        found.append(f"{REQUIRED_CHECK} has not passed")
+    bad = sorted({c["name"] for c in pr.checks if c["conclusion"] not in GOOD_CONCLUSIONS})
+    if bad:
+        found.append(f"checks failing or running: {', '.join(bad[:3])}")
+    return found
+
+
+Gh = Callable[..., Any]
+
+
+def gh(*args: str) -> Any:
+    is_read = not set(args) & {"-f", "-X"}
+    for _ in range(3 if is_read else 1):
+        result = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+        if not result.returncode:
+            break
+    if result.returncode:
+        raise RuntimeError(f"gh api {args[0]}: {result.stderr.strip()}")
+    return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+def login(actor: dict[str, str] | None) -> str:
+    """GraphQL drops the [bot] suffix. Restore it so a user cannot pose as a bot."""
+    if not actor:
+        return "ghost"
+    return actor["login"] + ("[bot]" if actor["__typename"] == "Bot" else "")
+
+
+class Conductor:
+    def __init__(self, repo: str, app: str, dry_run: bool, call: Gh = gh) -> None:
+        self.repo, self.app, self.dry_run, self.call = repo, app, dry_run, call
+        self.owner, self.name = repo.split("/")
+        self.protected = protected_paths(CODEOWNERS.read_text())
+
+    def get(self, path: str) -> Any:
+        return self.call(f"repos/{self.repo}/{path}")
+
+    def get_all(self, path: str) -> list[Any]:
+        pages = self.call(f"repos/{self.repo}/{path}", "--paginate", "--slurp")
+        return [item for page in pages for item in page]
+
+    def write(self, *args: str) -> Any:
+        if self.dry_run:
+            print("  dry run, would call:", args[0], *[a for a in args if a.startswith("title=")])
+            return None
+        return self.call(*args)
+
+    def mutate(self, name: str, node_id: str) -> None:
+        payload = (
+            f"mutation($id: ID!) {{ {name}(input: {{pullRequestId: $id}}) {{ clientMutationId }} }}"
+        )
+        self.write("graphql", "-f", f"query={payload}", "-f", f"id={node_id}")
+
+    def pull_requests(self) -> list[PullRequest]:
+        data = self.call(
+            "graphql",
+            "-f",
+            f"query={PULLS_QUERY}",
+            "-f",
+            f"owner={self.owner}",
+            "-f",
+            f"name={self.name}",
+        )
+        candidates = {f"{AGENT}[bot]", f"{self.app}[bot]"}
+        nodes = data["data"]["repository"]["pullRequests"]["nodes"]
+        return [self.load(n) for n in nodes if login(n["author"]) in candidates]
+
+    def load(self, node: dict[str, Any]) -> PullRequest:
+        number, head = node["number"], node["headRefOid"]
+        files = self.get_all(f"pulls/{number}/files?per_page=100")
+        work = [
+            e["event"]
+            for e in self.get_all(f"issues/{number}/timeline?per_page=100")
+            if str(e.get("event", "")).startswith("copilot_work_")
+        ]
+        runs = self.get(f"commits/{head}/check-runs?per_page=100&filter=latest")
+        if runs["total_count"] > len(runs["check_runs"]):
+            raise RuntimeError(f"#{number} has too many check runs to verify")
+        failed = self.get(
+            f"actions/workflows/ci.yml/runs?branch={node['headRefName']}&status=failure&per_page=1"
+        )
+        reviews = node["reviews"]["nodes"]
+        latest_state = {
+            login(r["author"]): r["state"] for r in reviews if r["state"] != "COMMENTED"
+        }
+        threads = node["reviewThreads"]
+        return PullRequest(
+            number=number,
+            node_id=node["id"],
+            author=login(node["author"]),
+            base=node["baseRefName"],
+            branch=node["headRefName"],
+            head=head,
+            draft=node["isDraft"],
+            from_fork=node["isCrossRepository"],
+            mergeable=node["mergeable"],
+            labels={x["name"] for x in node["labels"]["nodes"]},
+            has_owner_task=any(
+                (i["author"] or {}).get("login") == self.owner
+                and TASK_LABEL in {x["name"] for x in i["labels"]["nodes"]}
+                for i in node["closingIssuesReferences"]["nodes"]
+            ),
+            files=[p for f in files for p in (f["filename"], f.get("previous_filename")) if p],
+            agent_finished=bool(work) and work[-1] == "copilot_work_finished",
+            reviewed_heads={
+                r["commit"]["oid"]
+                for r in reviews
+                if r["commit"] and login(r["author"]) == f"{REVIEWER}[bot]"
+            },
+            open_threads=threads["pageInfo"]["hasNextPage"]
+            or any(not t["isResolved"] for t in threads["nodes"]),
+            changes_requested="CHANGES_REQUESTED" in latest_state.values(),
+            failed_runs=failed["total_count"],
+            checks=[
+                {
+                    "name": c["name"],
+                    "app": c["app"]["slug"],
+                    "conclusion": c["conclusion"] or c["status"],
+                }
+                for c in runs["check_runs"]
+            ],
+        )
+
+    def main_status(self) -> tuple[str, str]:
+        runs = self.get("actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1")
+        if not runs["workflow_runs"]:
+            return "unknown", ""
+        run = runs["workflow_runs"][0]
+        return run["conclusion"] or "running", run["head_sha"]
+
+    def handle_broken_main(self, sha: str) -> None:
+        """Revert the last automatic merge once, and tell the owner."""
+        if self.get(f"issues?labels={BROKEN_LABEL}&state=open&per_page=1"):
+            return
+        reverted = ""
+        for pull in self.get(f"commits/{sha}/pulls"):
+            detail = self.get(f"pulls/{pull['number']}")
+            if (detail.get("merged_by") or {}).get("login") == f"{self.app}[bot]":
+                self.mutate("revertPullRequest", detail["node_id"])
+                reverted = f"\n\nA pull request reverting #{pull['number']} has been opened."
+        self.write(
+            f"repos/{self.repo}/issues",
+            "-f",
+            f"title=main is broken at {sha[:7]}",
+            "-f",
+            f"body=CI failed on main at {sha}. Automatic merging is paused until it passes."
+            f"{reverted}",
+            "-f",
+            f"labels[]={BROKEN_LABEL}",
+            "-f",
+            f"assignees[]={self.owner}",
+        )
+
+    def close_broken_issues(self) -> None:
+        for issue in self.get(f"issues?labels={BROKEN_LABEL}&state=open&per_page=10"):
+            self.write(
+                f"repos/{self.repo}/issues/{issue['number']}", "-X", "PATCH", "-f", "state=closed"
+            )
+
+    def ask_for_human(self, pr: PullRequest) -> None:
+        issue = f"repos/{self.repo}/issues/{pr.number}"
+        self.write(f"{issue}/labels", "-f", f"labels[]={HUMAN_LABEL}")
+        self.write(
+            f"{issue}/comments",
+            "-f",
+            f"body=CI has failed {pr.failed_runs} times on this pull request, so automatic "
+            f"merging has stopped. Remove the `{HUMAN_LABEL}` label to resume. @{self.owner}",
+        )
+
+    def merge(self, pr: PullRequest) -> None:
+        if pr.draft:
+            self.mutate("markPullRequestReadyForReview", pr.node_id)
+        self.write(
+            f"repos/{self.repo}/pulls/{pr.number}/merge",
+            "-X",
+            "PUT",
+            "-f",
+            f"sha={pr.head}",
+            "-f",
+            "merge_method=squash",
+        )
+
+    def run(self) -> None:
+        status, sha = self.main_status()
+        print(f"main: {status}")
+        if status == "failure":
+            self.handle_broken_main(sha)
+        elif status == "success":
+            self.close_broken_issues()
+
+        for pr in self.pull_requests():
+            reasons = blockers(pr, self.protected, self.app, status == "success")
+            print(f"#{pr.number}: {'ready' if not reasons else '; '.join(reasons)}")
+            if (
+                pr.author == f"{AGENT}[bot]"
+                and pr.failed_runs >= MAX_FAILED_RUNS
+                and HUMAN_LABEL not in pr.labels
+                and reasons
+            ):
+                self.ask_for_human(pr)
+            if not reasons:
+                self.merge(pr)
+                return  # Let main's CI finish before the next merge.
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true")
+    options = parser.parse_args()
+    try:
+        Conductor(os.environ["REPO"], os.environ["APP_SLUG"], options.dry_run).run()
+    except RuntimeError as error:
+        sys.exit(str(error))

@@ -1,0 +1,40 @@
+name: Merge conductor
+
+# Always runs the version on main, never code from a pull request.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: merge-conductor
+
+jobs:
+  conduct:
+    # Repository variable AUTOPILOT_MERGE: "on", "dry-run", or anything else for off.
+    if: vars.AUTOPILOT_MERGE == 'on' || vars.AUTOPILOT_MERGE == 'dry-run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: merge-conductor
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.CONDUCTOR_APP_ID }}
+          private-key: ${{ secrets.CONDUCTOR_PRIVATE_KEY }}
+      - run: python3 scripts/merge_conductor.py ${{ vars.AUTOPILOT_MERGE == 'dry-run' && '--dry-run' || '' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          REPO: ${{ github.repository }}

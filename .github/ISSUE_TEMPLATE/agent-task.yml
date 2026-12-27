@@ -1,0 +1,29 @@
+name: Agent task
+description: One piece of work for a Copilot cloud agent
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What a user or developer can do when this is finished.
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: Things that can be checked. Include the failure and empty cases.
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: How to check it
+      description: Exact commands and, for screens, what to look at.
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: Out of scope
+      description: What not to change.

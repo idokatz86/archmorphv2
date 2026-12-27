@@ -1,0 +1,14 @@
+# Files that decide what counts as passing. A person must approve changes.
+# scripts/merge_conductor.py reads this list too: use only "/folder/" or "/file" paths.
+/.github/ @idokatz86
+/AGENTS.md @idokatz86
+/scripts/ @idokatz86
+/evals/ @idokatz86
+/infra/ @idokatz86
+/server/mypy.ini @idokatz86
+/server/pytest.ini @idokatz86
+/server/ruff.toml @idokatz86
+/web/biome.json @idokatz86
+/web/playwright.config.ts @idokatz86
+/web/tsconfig.json @idokatz86
+/web/vitest.config.ts @idokatz86

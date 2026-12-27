@@ -1,0 +1,5 @@
+{
+  "files": { "includes": ["**", "!dist", "!playwright-report", "!test-results"] },
+  "formatter": { "indentStyle": "space", "lineWidth": 100 },
+  "linter": { "enabled": true }
+}
