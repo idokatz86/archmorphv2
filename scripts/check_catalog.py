@@ -23,11 +23,15 @@ def is_documented(terraform_type: str) -> bool:
     terraform_type = ALIASES.get(terraform_type, terraform_type)
     provider, name = terraform_type.split("_", 1)
     # A few pages keep the provider prefix in the file name.
-    for page in (name, terraform_type):
+    pages = [name, terraform_type]
+    if provider == "google" and name.endswith(("_iam_policy", "_iam_binding", "_iam_member")):
+        pages.append(name.rsplit("_", 1)[0])
+    for page in pages:
         try:
             with urllib.request.urlopen(DOCS.format(provider, page), timeout=20) as response:
                 # A shared page, such as compute_instance_iam, does not name its own file as a type.
-                return bool(re.search(rf"\b{terraform_type}\b", response.read().decode()))
+                if re.search(rf"\b{re.escape(terraform_type)}\b", response.read().decode()):
+                    return True
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
