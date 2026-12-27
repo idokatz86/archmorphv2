@@ -47,7 +47,8 @@ export function App() {
           <p className="planned-note">These capabilities are planned.</p>
         </div>
 
-        <ol className="action-grid">
+        {/* biome-ignore lint/a11y/noRedundantRoles: Safari needs this role when list markers are hidden. */}
+        <ol className="action-grid" role="list">
           {actions.map((action, index) => (
             <li className="action-card" key={action.name}>
               <div className="card-heading">
