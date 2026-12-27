@@ -73,3 +73,65 @@ test("the graph table can select a component using the keyboard", async ({ page 
   await expect(component).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: testInfo.outputPath("graph-selection.png"), fullPage: true });
 });
+
+test("canvas nodes support keyboard selection and deselection", async ({ page }) => {
+  await page.goto("/");
+
+  const application = page.locator(".react-flow__node").filter({ hasText: "Application service" });
+  const database = page.locator(".react-flow__node").filter({ hasText: "Relational database" });
+  await application.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 3, name: "Application service" })).toBeVisible();
+  await database.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("heading", { level: 3, name: "Relational database" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByText("Select a component to see its evidence and dependencies."),
+  ).toBeVisible();
+});
+
+test("the graph fits a narrow canvas initially and with both fit controls", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/");
+
+  const canvas = page.locator(".graph-canvas");
+  const nodes = page.locator(".react-flow__node");
+  const expectNodesInside = async () => {
+    await expect(async () => {
+      const bounds = await canvas.boundingBox();
+      expect(bounds).not.toBeNull();
+      if (!bounds) throw new Error("Graph canvas has no bounds");
+      for (const node of await nodes.all()) {
+        const box = await node.boundingBox();
+        expect(box).not.toBeNull();
+        if (!box) throw new Error("Graph node has no bounds");
+        expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+      }
+    }).toPass();
+  };
+  await expect(nodes).toHaveCount(3);
+  await expectNodesInside();
+  await page.getByRole("button", { name: "zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom to fit" }).click();
+  await expectNodesInside();
+  await page.getByRole("button", { name: "zoom in" }).click();
+  await page.getByRole("button", { name: "fit view" }).click();
+  await expectNodesInside();
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`graph connections use the accent color in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/");
+    const edge = page.locator(".react-flow__edge-path").first();
+    await expect(edge).toBeAttached();
+    const colors = await edge.evaluate((element) => ({
+      stroke: getComputedStyle(element).stroke,
+      accent: getComputedStyle(document.documentElement).getPropertyValue("--color-accent").trim(),
+    }));
+    expect(colors.stroke).toBe(colorScheme === "light" ? "rgb(23, 99, 77)" : "rgb(164, 232, 193)");
+    expect(colors.accent).toBe(colorScheme === "light" ? "#17634d" : "#a4e8c1");
+  });
+}

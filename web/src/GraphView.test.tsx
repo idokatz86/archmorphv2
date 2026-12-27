@@ -1,6 +1,22 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { getNodesBounds, getViewportForBounds, type Node } from "@xyflow/react";
+import dagre from "dagre";
+import { type ComponentProps, createElement } from "react";
 import { expect, test, vi } from "vitest";
 import { GraphView } from "./GraphView";
+
+const canvas = vi.hoisted(() => ({ nodes: [] as Node[], minZoom: 0 }));
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@xyflow/react")>();
+  return {
+    ...actual,
+    ReactFlow: (props: ComponentProps<typeof actual.ReactFlow>) => {
+      canvas.nodes = props.nodes ?? [];
+      canvas.minZoom = props.minZoom ?? 0.5;
+      return createElement(actual.ReactFlow, props);
+    },
+  };
+});
 
 vi.stubGlobal(
   "ResizeObserver",
@@ -24,6 +40,7 @@ test("explains when graph data does not match the graph format", () => {
 });
 
 test("keeps a 200-component graph available to search and inspect", () => {
+  const layout = vi.spyOn(dagre, "layout");
   const graph = {
     nodes: Array.from({ length: 200 }, (_, index) => ({
       id: `service-${index}`,
@@ -44,4 +61,19 @@ test("keeps a 200-component graph available to search and inspect", () => {
 
   expect(screen.getByText("200 of 200 components")).toBeTruthy();
   expect(screen.getByText("View the same graph as tables")).toBeTruthy();
+  const bounds = getNodesBounds(canvas.nodes);
+  const viewport = getViewportForBounds(bounds, 250, 420, canvas.minZoom, 2, 0.2);
+  expect(bounds.width * viewport.zoom).toBeLessThanOrEqual(250);
+  expect(bounds.height * viewport.zoom).toBeLessThanOrEqual(420);
+  const layoutCount = layout.mock.calls.length;
+  fireEvent.click(screen.getByText("View the same graph as tables"));
+  fireEvent.click(screen.getByRole("button", { name: "Service 199" }));
+  expect(screen.getByRole("heading", { name: "Service 199" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close component details" }));
+  expect(layout).toHaveBeenCalledTimes(layoutCount);
+  fireEvent.change(screen.getByLabelText("Search by name or kind"), {
+    target: { value: "database" },
+  });
+  expect(layout).toHaveBeenCalledTimes(layoutCount + 1);
+  layout.mockRestore();
 });

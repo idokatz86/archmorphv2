@@ -4,6 +4,7 @@ import {
   type Edge,
   Handle,
   type Node,
+  type NodeChangeset,
   type NodeProps,
   Position,
   ReactFlow,
@@ -192,9 +193,24 @@ function GraphCanvas({
 }: {
   nodes: FlowNode[];
   edges: Edge[];
-  onSelect: (id: string) => void;
+  onSelect: (id: string | null) => void;
 }) {
   const { fitView } = useReactFlow();
+  function onNodesChange(changes: NodeChangeset<FlowNode>) {
+    const selectionChanges = changes.getByType("select");
+    const selected = selectionChanges.find((change) => change.selected);
+    if (selected) {
+      onSelect(selected.id);
+    } else if (
+      selectionChanges.some(
+        (change) =>
+          !change.selected && nodes.some((node) => node.id === change.id && node.selected),
+      )
+    ) {
+      onSelect(null);
+    }
+  }
+
   return (
     <div className="graph-canvas-wrap">
       <button
@@ -213,7 +229,9 @@ function GraphCanvas({
           nodesDraggable={false}
           nodesConnectable={false}
           edgesFocusable={false}
+          minZoom={0.00001}
           fitView
+          onNodesChange={onNodesChange}
           onNodeClick={(_event, node) => onSelect(node.id)}
           proOptions={{ hideAttribution: true }}
         >
@@ -265,10 +283,14 @@ export function GraphView({ graph }: { graph: unknown }) {
     : [];
   const nodeById = new Map(graphData.nodes.map((node) => [node.id, node]));
 
-  const flowNodes = useMemo(() => {
-    const layout = layoutNodes(visibleGraphNodes, visibleConnections);
-    return layout.map((node) => ({ ...node, selected: node.id === selectedId }));
-  }, [visibleGraphNodes, visibleConnections, selectedId]);
+  const layout = useMemo(
+    () => layoutNodes(visibleGraphNodes, visibleConnections),
+    [visibleGraphNodes, visibleConnections],
+  );
+  const flowNodes = useMemo(
+    () => layout.map((node) => ({ ...node, selected: node.id === selectedId })),
+    [layout, selectedId],
+  );
   const flowEdges = visibleConnections.map((connection) => ({
     id: connection.id,
     source: connection.source,
@@ -278,6 +300,7 @@ export function GraphView({ graph }: { graph: unknown }) {
     labelStyle: { fontSize: 11 },
     labelBgStyle: { fill: "var(--color-surface)", fillOpacity: 0.95 },
     style: {
+      stroke: "var(--color-accent)",
       strokeDasharray: connection.evidence.status === "observed" ? undefined : "5 4",
     },
     ariaLabel: `${readable(connection.evidence.status)} connection`,
