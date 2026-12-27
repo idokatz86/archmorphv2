@@ -144,6 +144,15 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     if any(node.id in selected and node.kind in control_kinds for node in graph.nodes):
         raise ValueError("Agent control components cannot be selected as tool targets.")
     result = graph.model_copy(deep=True)
+    node_kinds = {node.id: node.kind for node in result.nodes}
+    result.connections = [
+        edge
+        for edge in result.connections
+        if not (
+            node_kinds[edge.source] in {"archmorph_tool_gateway", "archmorph_approval_step"}
+            and node_kinds[edge.target] not in control_kinds
+        )
+    ]
     used_ids = {node.id for node in result.nodes} | {edge.id for edge in result.connections}
     added: list[AddedPart] = []
     parts: dict[str, Node] = {}
@@ -202,53 +211,6 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     gateway = parts["archmorph_tool_gateway"].id
     approval = parts["archmorph_approval_step"].id
     requested = {item.node_id: item.access for item in access}
-    gateways = {node.id for node in result.nodes if node.kind == "archmorph_tool_gateway"}
-    approvals = {node.id for node in result.nodes if node.kind == "archmorph_approval_step"}
-    node_kinds = {node.id: node.kind for node in result.nodes}
-
-    def stale_access(edge: Connection) -> bool:
-        if edge.evidence.status != "inferred":
-            return False
-        if (
-            edge.source in gateways
-            and edge.evidence.source == "Allow read access to the selected node."
-        ):
-            return requested.get(edge.target) != "read"
-        if (
-            edge.source in approvals
-            and edge.evidence.source == "Allow write access to the selected node."
-        ):
-            return requested.get(edge.target) != "write"
-        return (
-            edge.source in gateways
-            and edge.target in approvals
-            and edge.evidence.source == "Route write actions through human approval."
-            and "write" not in requested.values()
-        )
-
-    result.connections = [edge for edge in result.connections if not stale_access(edge)]
-    for edge in result.connections:
-        target_kind = node_kinds[edge.target]
-        if (
-            (
-                edge.source in gateways
-                and target_kind not in control_kinds
-                and requested.get(edge.target) != "read"
-            )
-            or (
-                edge.source in approvals
-                and target_kind not in control_kinds
-                and requested.get(edge.target) != "write"
-            )
-            or (
-                edge.source in gateways
-                and edge.target in approvals
-                and "write" not in requested.values()
-            )
-        ):
-            raise ValueError(
-                "Existing dependencies bypass or exceed the requested access controls."
-            )
 
     if any(item.access == "write" for item in access):
         connect(gateway, approval, "Route write actions through human approval.")
@@ -256,41 +218,32 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         source = gateway if item.access == "read" else approval
         connect(source, item.node_id, f"Allow {item.access} access to the selected node.")
 
-    def reachable(start: str, target: str, blocked: str) -> bool:
-        pending = [start]
-        seen = {blocked}
-        while pending:
-            current = pending.pop()
-            if current in seen:
-                continue
-            if current == target:
-                return True
-            seen.add(current)
-            pending.extend(edge.target for edge in result.connections if edge.source == current)
-        return False
-
-    all_runtimes = [node.id for node in result.nodes if node.kind == "archmorph_agent_runtime"]
-    for runtime in all_runtimes:
-        pending = [runtime]
-        reachable_nodes: set[str] = set()
-        while pending:
-            current = pending.pop()
-            if current in reachable_nodes:
-                continue
-            reachable_nodes.add(current)
-            pending.extend(edge.target for edge in result.connections if edge.source == current)
-        if any(
-            node_id not in selected and node_kinds[node_id] not in control_kinds
-            for node_id in reachable_nodes
-        ):
-            raise ValueError(
-                "Existing dependencies bypass or exceed the requested access controls."
-            )
-        for item in access:
-            if reachable(runtime, item.node_id, gateway) or (
-                item.access == "write" and reachable(runtime, item.node_id, approval)
+    node_kinds = {node.id: node.kind for node in result.nodes}
+    adjacency: dict[str, list[str]] = {node.id: [] for node in result.nodes}
+    for edge in result.connections:
+        adjacency[edge.source].append(edge.target)
+    pending = [
+        (node.id, False, False) for node in result.nodes if node.kind == "archmorph_agent_runtime"
+    ]
+    seen: set[tuple[str, bool, bool]] = set()
+    while pending:
+        node_id, through_gateway, through_approval = pending.pop()
+        kind = node_kinds[node_id]
+        through_gateway |= kind == "archmorph_tool_gateway"
+        through_approval |= kind == "archmorph_approval_step"
+        state = (node_id, through_gateway, through_approval)
+        if state in seen:
+            continue
+        seen.add(state)
+        if kind not in control_kinds:
+            if (
+                node_id not in requested
+                or not through_gateway
+                or (requested[node_id] == "write" and not through_approval)
             ):
                 raise ValueError("Existing dependencies bypass the required access controls.")
+            continue
+        pending.extend((target, through_gateway, through_approval) for target in adjacency[node_id])
 
     return MorphResult(graph=result, added=added)
 

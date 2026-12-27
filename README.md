@@ -36,9 +36,11 @@ Validation errors also include an `errors` list with `field` and `message` entri
 `gcp`), and an `access` list such as `[{"node_id": "database", "access": "read"}]`.
 Use `write` for access requiring approval. The response includes the original
 graph's `assessment`, the morphed `graph`, and the risks and controls for
-`added` parts. Changing access updates previously generated access edges.
-Existing observed or stated dependencies that bypass the gateway or write
-approval are rejected with 422 rather than silently removed.
+`added` parts. Connections from gateways and approval steps to application
+nodes are rebuilt from the requested access, including observed or stated
+connections. Other paths from an agent runtime must reach their first application
+node through a gateway, and through an approval step for writes, or are rejected
+with 422. Dependencies beyond that first application node are preserved.
 
 The assessment recognizes design elements by kind and cloud; it does not
 verify that controls are implemented. The added elements describe a design,
