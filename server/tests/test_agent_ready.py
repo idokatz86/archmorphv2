@@ -1,0 +1,165 @@
+from copy import deepcopy
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from archmorph.agent_ready import Access, assess, morph
+from archmorph.app import create_app
+from archmorph.graph import Graph
+
+
+def graph_data() -> dict[str, Any]:
+    return {
+        "nodes": [
+            {
+                "id": node_id,
+                "name": node_id,
+                "kind": "aws_s3_bucket",
+                "provider": "aws",
+                "evidence": {"source": "diagram", "status": "observed"},
+            }
+            for node_id in ("read-data", "write-data")
+        ],
+        "connections": [],
+    }
+
+
+def reachable(graph: Graph, start: str, end: str, blocked: str | None = None) -> bool:
+    pending = [start]
+    seen = {blocked}
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        if node == end:
+            return True
+        seen.add(node)
+        pending.extend(edge.target for edge in graph.connections if edge.source == node)
+    return False
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure", "gcp"])
+def test_morph_adds_evidenced_parts_and_controlled_paths(cloud: Any) -> None:
+    graph = Graph.model_validate(graph_data())
+    original = graph.model_copy(deep=True)
+    access = [
+        Access(node_id="read-data", access="read"),
+        Access(node_id="write-data", access="write"),
+    ]
+
+    before = assess(graph, cloud)
+    result = morph(graph, cloud, access)
+    after = assess(result.graph, cloud)
+
+    assert graph == original
+    assert len(before.missing) == 8
+    assert before.present == []
+    assert after.missing == []
+    assert len(after.present) == 8
+    assert len(result.added) == 8
+    assert all(item.risk.startswith("ASI") and item.control for item in result.added)
+    added = [node for node in result.graph.nodes if node.id not in {"read-data", "write-data"}]
+    assert len(added) == 8
+    assert all(
+        node.kind.startswith("archmorph_")
+        and node.provider == cloud
+        and node.name
+        and node.evidence.status == "inferred"
+        and node.evidence.source
+        for node in added
+    )
+    parts = {node.kind: node.id for node in added}
+    runtime = parts["archmorph_agent_runtime"]
+    gateway = parts["archmorph_tool_gateway"]
+    approval = parts["archmorph_approval_step"]
+    for target in ("read-data", "write-data"):
+        assert reachable(result.graph, runtime, target)
+        assert not reachable(result.graph, runtime, target, blocked=gateway)
+        assert not any(
+            edge.source == runtime and edge.target == target for edge in result.graph.connections
+        )
+    assert not reachable(result.graph, runtime, "write-data", blocked=approval)
+    assert reachable(result.graph, runtime, "read-data", blocked=approval)
+    assert all(edge.evidence.status == "inferred" for edge in result.graph.connections)
+
+    repeated = morph(result.graph, cloud, access)
+    assert repeated.graph == result.graph
+    assert repeated.added == []
+
+
+def test_api_returns_assessment_graph_and_added_controls() -> None:
+    data = graph_data()
+    request = {
+        "graph": data,
+        "cloud": "azure",
+        "access": [{"node_id": "read-data", "access": "read"}],
+    }
+    response = TestClient(create_app()).post("/api/morph/agent-ready", json=request)
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["assessment"]["missing"]) == 8
+    assert len(body["graph"]["nodes"]) == 10
+    assert len(body["added"]) == 8
+    request["graph"] = body["graph"]
+    second = TestClient(create_app()).post("/api/morph/agent-ready", json=request)
+    assert second.status_code == 200
+    assert second.json()["assessment"]["missing"] == []
+    assert second.json()["graph"] == body["graph"]
+    assert second.json()["added"] == []
+
+
+@pytest.mark.parametrize(
+    "access",
+    [
+        [{"node_id": "absent", "access": "read"}],
+        [{"node_id": "read-data", "access": "delete"}],
+        [
+            {"node_id": "read-data", "access": "read"},
+            {"node_id": "read-data", "access": "write"},
+        ],
+    ],
+)
+def test_invalid_access_is_rejected(access: list[dict[str, str]]) -> None:
+    response = TestClient(create_app()).post(
+        "/api/morph/agent-ready", json={"graph": graph_data(), "cloud": "aws", "access": access}
+    )
+    assert response.status_code == 422
+
+
+def test_existing_bypass_to_write_is_rejected() -> None:
+    graph = graph_data()
+    graph["connections"].append(
+        {
+            "id": "existing-dependency",
+            "source": "read-data",
+            "target": "write-data",
+            "evidence": {"source": "diagram", "status": "observed"},
+        }
+    )
+    original = deepcopy(graph)
+    response = TestClient(create_app()).post(
+        "/api/morph/agent-ready",
+        json={
+            "graph": graph,
+            "cloud": "aws",
+            "access": [
+                {"node_id": "read-data", "access": "read"},
+                {"node_id": "write-data", "access": "write"},
+            ],
+        },
+    )
+    assert response.status_code == 422
+    assert graph == original
+
+
+def test_id_collisions_and_partial_existing_parts() -> None:
+    data = graph_data()
+    data["nodes"][0]["id"] = "archmorph_agent_runtime"
+    graph = Graph.model_validate(data)
+    first = morph(graph, "aws", [])
+    assert len(first.added) == 8
+    assert first.graph.nodes[2].id != "archmorph_agent_runtime"
+    second = morph(first.graph, "aws", [])
+    assert second.graph == first.graph
+    assert second.added == []
