@@ -186,14 +186,15 @@ def test_reuses_partial_parts_and_does_not_mutate_them() -> None:
     assert morph(result.graph, "gcp", []).graph == result.graph
 
 
-def test_existing_direct_runtime_path_is_rejected() -> None:
+@pytest.mark.parametrize("provider", ["aws", "azure"])
+def test_existing_direct_runtime_path_is_rejected(provider: str) -> None:
     data = graph_data()
     data["nodes"].append(
         {
             "id": "runtime",
             "name": "Existing runtime",
             "kind": "archmorph_agent_runtime",
-            "provider": "aws",
+            "provider": provider,
             "evidence": {"source": "design", "status": "stated"},
         }
     )

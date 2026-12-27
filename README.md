@@ -32,6 +32,17 @@ API responses include an `X-Request-ID` header. Errors use `application/problem+
 with `type`, `title`, `status`, `detail`, and a `request_id` matching that header.
 Validation errors also include an `errors` list with `field` and `message` entries.
 
+`POST /api/morph/agent-ready` accepts a graph, a `cloud` (`aws`, `azure`, or
+`gcp`), and an `access` list such as `[{"node_id": "database", "access": "read"}]`.
+Use `write` for access requiring approval. The response includes the original
+graph's `assessment`, the morphed `graph`, and the risks and controls for
+`added` parts. Existing dependencies that bypass the gateway or write approval
+are rejected with 422 rather than silently removed.
+
+The assessment recognizes design elements by kind and cloud; it does not
+verify that controls are implemented. The added elements describe a design,
+not deployed resources or Terraform.
+
 ## Licence
 
 MIT. The successor to [Archmorph](https://github.com/idokatz86/Archmorph).

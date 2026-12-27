@@ -141,10 +141,7 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     _validate_access(graph, access)
     control_kinds = {part.kind for part in PARTS}
     selected = {item.node_id for item in access}
-    if any(
-        node.id in selected and node.kind in control_kinds and node.provider == cloud
-        for node in graph.nodes
-    ):
+    if any(node.id in selected and node.kind in control_kinds for node in graph.nodes):
         raise ValueError("Agent control components cannot be selected as tool targets.")
     result = graph.model_copy(deep=True)
     used_ids = {node.id for node in result.nodes} | {edge.id for edge in result.connections}
@@ -223,7 +220,8 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
             pending.extend(edge.target for edge in result.connections if edge.source == current)
         return False
 
-    for runtime in runtimes:
+    all_runtimes = [node.id for node in result.nodes if node.kind == "archmorph_agent_runtime"]
+    for runtime in all_runtimes:
         for item in access:
             if reachable(runtime, item.node_id, gateway) or (
                 item.access == "write" and reachable(runtime, item.node_id, approval)
