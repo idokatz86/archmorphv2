@@ -11,7 +11,7 @@
 | **Stress** | What fails when a resource, zone or region is lost | Traffic growth, attack paths, cost targets |
 | **Ship** | Terraform starting point and a decision record, through REST | Checked Terraform, reports, pull requests |
 
-The mapping catalog is small. Archmorph says "unsupported" when it does not know a resource type.
+The mapping catalog is small. When a design moves to another cloud, a resource type that the catalog does not know is marked "unsupported" and is not guessed.
 
 - [Product](docs/product.md)
 - [Architecture](docs/architecture.md)
