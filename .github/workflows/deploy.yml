@@ -52,6 +52,10 @@ jobs:
           docker push --quiet "$REGISTRY/archmorph:$SHA"
       - name: Update the app and wait until the new version runs
         run: |
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$SHA" ]; then
+            echo "main has moved on; the newer commit deploys itself."
+            exit 0
+          fi
           az containerapp update --name archmorph --resource-group "$GROUP" \
             --image "$REGISTRY/archmorph:$SHA" --revision-suffix "r${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --output none
           for _ in $(seq 30); do
