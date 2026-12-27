@@ -245,7 +245,12 @@ def test_who_opened_the_pull_request(author: str, app: Any, expected: bool) -> N
 
 
 def test_details_are_not_loaded_for_strangers() -> None:
-    authors = [("copilot-swe-agent", "Bot"), ("copilot-swe-agent", "User"), (APP, "Bot")]
+    authors = [
+        ("copilot-swe-agent", "Bot"),
+        ("copilot-swe-agent", "User"),
+        (APP, "Bot"),
+        ("idokatz86", "User"),
+    ]
     nodes = [
         {"number": i, "author": {"login": name, "__typename": kind}}
         for i, (name, kind) in enumerate(authors)
@@ -253,4 +258,4 @@ def test_details_are_not_loaded_for_strangers() -> None:
     data = {"data": {"repository": {"pullRequests": {"nodes": nodes}}}}
     conductor = Conductor("idokatz86/archmorphv2", APP, True, lambda *_: data)
     conductor.load = lambda node: node["number"]  # type: ignore[method-assign, assignment]
-    assert conductor.pull_requests() == [0, 2]
+    assert conductor.pull_requests() == [0, 2, 3]
