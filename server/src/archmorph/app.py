@@ -9,7 +9,6 @@ from archmorph.capture import router as capture_router
 from archmorph.compare import router as compare_router
 from archmorph.errors import configure_error_handling, is_api
 
-
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
 

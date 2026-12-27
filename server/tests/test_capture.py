@@ -189,6 +189,62 @@ resource "aws_d" "conditional" {}
     assert edges["aws_d.conditional"]["evidence"]["source"] == "main.tf:6"
 
 
+def test_template_comments_and_heredoc_reference_lines(client: TestClient) -> None:
+    text = """resource "aws_a" "source" {
+  script = <<EOF
+${join("", [ /* } */ aws_b.target.id])}
+EOF
+}
+resource "aws_c" "multiline" {
+  script = <<EOF
+${
+  aws_b.target.id
+}
+EOF
+}
+resource "aws_b" "target" {}
+"""
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 200
+    edges = {edge["source"]: edge for edge in response.json()["connections"]}
+    assert edges["aws_a.source"]["evidence"]["source"] == "main.tf:3"
+    assert edges["aws_c.multiline"]["evidence"]["source"] == "main.tf:9"
+
+
+def test_loop_variables_are_not_resource_dependencies(client: TestClient) -> None:
+    text = """resource "aws_a" "source" {}
+resource "aws_b" "target" {}
+resource "aws_c" "expression" {
+  values = [for aws_b in [aws_a.source] : aws_b.target]
+}
+resource "aws_c" "template" {
+  script = "%{ for aws_b in [aws_a.source] }${aws_b.target.id}%{ endfor }"
+}
+"""
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 200
+    edges = {(edge["source"], edge["target"]) for edge in response.json()["connections"]}
+    assert edges == {
+        ("aws_c.expression", "aws_a.source"),
+        ("aws_c.template", "aws_a.source"),
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'output "x" { value = "%{ endif }" }',
+        'data "aws_a" "x" { value = "%{ endfor }" }',
+        'module "x" { value = "%{ if true }unfinished" }',
+        'output "x" { value = <<EOF\n${aws_b.}\nEOF\n}',
+    ],
+)
+def test_templates_are_validated_in_all_blocks(client: TestClient, text: str) -> None:
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert response.status_code == 422
+    assert "main.tf:" in response.json()["detail"]
+
+
 def test_invalid_heredoc_expression_is_rejected(client: TestClient) -> None:
     text = 'resource "aws_a" "x" {\n  value = <<EOF\n${aws_b.}\nEOF\n}\n'
     response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})

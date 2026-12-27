@@ -135,11 +135,152 @@ def _address(tree: Tree[Any]) -> tuple[str, str] | None:
     return _identifier(base[0]), _identifier(names[0])
 
 
-def _template_references(text: str, filename: str, start_line: int) -> list[tuple[str, int]]:
+def _reference_lines(
+    tree: Tree[Any], filename: str, bound: frozenset[str] = frozenset(), line_offset: int = 0
+) -> list[tuple[str, int]]:
+    references: list[tuple[str, int]] = []
+    if tree.data in ("for_tuple_expr", "for_object_expr"):
+        intro = next(iter(_children(tree, "for_intro")), None)
+        bindings = (
+            frozenset(_identifier(identifier) for identifier in _children(intro, "identifier"))
+            if intro is not None
+            else frozenset()
+        )
+        for child in tree.children:
+            if not isinstance(child, Tree):
+                continue
+            if child is intro:
+                for expression in child.children:
+                    if isinstance(expression, Tree):
+                        references.extend(
+                            _reference_lines(expression, filename, bound, line_offset)
+                        )
+            else:
+                references.extend(_reference_lines(child, filename, bound | bindings, line_offset))
+        return references
+    if tree.data == "get_attr_expr_term":
+        parts = _address(tree)
+        if parts is not None and parts[0] not in bound:
+            references.append((".".join(parts), line_offset + tree.meta.line))
+    if tree.data == "string":
+        stack: list[dict[str, Any]] = []
+        for part in _children(tree, "string_part"):
+            if len(part.children) == 1 and isinstance(part.children[0], Token):
+                references.extend(
+                    _scan_template_text(
+                        str(part.children[0]), filename, part.meta.line, stack, False, bound
+                    )
+                )
+            else:
+                local = bound | frozenset(
+                    name
+                    for directive in stack
+                    if directive["kind"] == "for"
+                    for name in directive["bindings"]
+                )
+                for child in part.children:
+                    if isinstance(child, Tree):
+                        references.extend(_reference_lines(child, filename, local, line_offset))
+        _finish_template(stack, filename)
+        return references
+    if tree.data in ("heredoc_template", "heredoc_template_trim"):
+        stack = []
+        references.extend(
+            _scan_template_text(str(tree.children[0]), filename, tree.meta.line, stack, True, bound)
+        )
+        _finish_template(stack, filename)
+        return references
+    for child in tree.children:
+        if isinstance(child, Tree):
+            references.extend(_reference_lines(child, filename, bound, line_offset))
+    return references
+
+
+def _template_close(text: str, position: int, filename: str, line: int) -> int:
+    depth = 1
+    quoted = False
+    escaped = False
+    line_comment = False
+    block_comment = False
+    while position < len(text):
+        char = text[position]
+        following = text[position + 1 : position + 2]
+        if line_comment:
+            if char == "\n":
+                line_comment = False
+        elif block_comment:
+            if char == "*" and following == "/":
+                block_comment = False
+                position += 1
+        elif quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == "/" and following == "*":
+            block_comment = True
+            position += 1
+        elif char == "/" and following == "/":
+            line_comment = True
+            position += 1
+        elif char == "#":
+            line_comment = True
+        elif char == '"':
+            quoted = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return position
+        position += 1
+    raise CaptureError(f"{filename}:{line}: Invalid Terraform template")
+
+
+def _template_expression(
+    expression: str,
+    filename: str,
+    line: int,
+    bound: frozenset[str],
+    for_directive: bool = False,
+) -> tuple[list[tuple[str, int]], frozenset[str]]:
+    leading = len(expression) - len(expression.lstrip())
+    line_offset = line + expression[:leading].count("\n") - 1
+    expression = expression.strip()
+    source = f"value = [for {expression}: 0]\n" if for_directive else f"value = {expression}\n"
+    try:
+        parsed = parses(source)
+    except UnexpectedInput as exc:
+        raise CaptureError(f"{filename}:{line}: Invalid Terraform template expression") from exc
+    bindings = frozenset()
+    if for_directive:
+        for loop in parsed.find_data("for_tuple_expr"):
+            intro = next(iter(_children(loop, "for_intro")), None)
+            if intro is not None:
+                bindings = frozenset(
+                    _identifier(identifier) for identifier in _children(intro, "identifier")
+                )
+                break
+    return _reference_lines(parsed, filename, bound, line_offset), bindings
+
+
+def _finish_template(stack: list[dict[str, Any]], filename: str) -> None:
+    if stack:
+        raise CaptureError(f"{filename}:{stack[-1]['line']}: Unclosed Terraform template directive")
+
+
+def _scan_template_text(
+    text: str,
+    filename: str,
+    start_line: int,
+    stack: list[dict[str, Any]],
+    finish: bool,
+    bound: frozenset[str] = frozenset(),
+) -> list[tuple[str, int]]:
     references: list[tuple[str, int]] = []
     position = 0
-    line_cursor = 0
-    line = start_line
     while position < len(text) - 1:
         marker = text[position : position + 2]
         if marker not in ("${", "%{"):
@@ -150,47 +291,75 @@ def _template_references(text: str, filename: str, start_line: int) -> list[tupl
             continue
         start = position
         position += 2
-        depth = 1
-        quoted = False
-        escaped = False
-        while position < len(text) and depth:
-            char = text[position]
-            if quoted:
-                if escaped:
-                    escaped = False
-                elif char == "\\":
-                    escaped = True
-                elif char == '"':
-                    quoted = False
-            elif char == '"':
-                quoted = True
-            elif char == "{":
-                depth += 1
-            elif char == "}":
-                depth -= 1
-            position += 1
-        line += text.count("\n", line_cursor, start)
-        line_cursor = start
-        if depth:
-            raise CaptureError(f"{filename}:{line}: Invalid Terraform template")
-        expression = text[start + 2 : position - 1].strip().strip("~").strip()
+        line = start_line + text.count("\n", 0, start)
+        close = _template_close(text, position, filename, line)
+        raw_expression = text[position:close]
+        if raw_expression.startswith("~"):
+            raw_expression = raw_expression[1:]
+        if raw_expression.endswith("~"):
+            raw_expression = raw_expression[:-1]
+        position = close + 1
         if marker == "%{":
-            if expression.startswith("if "):
-                expression = expression[3:]
-            elif expression.startswith("for "):
-                expression = f"[{expression}: 0]"
-            elif expression in ("else", "endif", "endfor"):
-                continue
+            active = bound | frozenset(
+                name
+                for directive in stack
+                if directive["kind"] == "for"
+                for name in directive["bindings"]
+            )
+            leading = len(raw_expression) - len(raw_expression.lstrip())
+            command = raw_expression[leading:].split(None, 1)
+            keyword = command[0] if command else ""
+            if keyword == "if" and len(command) == 2:
+                body_start = leading + raw_expression[leading:].index(keyword) + len(keyword)
+                while body_start < len(raw_expression) and raw_expression[body_start].isspace():
+                    body_start += 1
+                expression_line = line + raw_expression[:body_start].count("\n")
+                refs, _ = _template_expression(
+                    raw_expression[body_start:], filename, expression_line, active
+                )
+                references.extend(refs)
+                stack.append({"kind": "if", "line": line, "else": False, "bindings": ()})
+            elif keyword == "for" and len(command) == 2:
+                body_start = leading + raw_expression[leading:].index(keyword) + len(keyword)
+                while body_start < len(raw_expression) and raw_expression[body_start].isspace():
+                    body_start += 1
+                expression_line = line + raw_expression[:body_start].count("\n")
+                refs, bindings = _template_expression(
+                    raw_expression[body_start:],
+                    filename,
+                    expression_line,
+                    active,
+                    for_directive=True,
+                )
+                references.extend(refs)
+                stack.append({"kind": "for", "line": line, "else": False, "bindings": bindings})
+            elif raw_expression.strip() == "else":
+                if not stack or stack[-1]["kind"] != "if" or stack[-1]["else"]:
+                    raise CaptureError(f"{filename}:{line}: Unmatched Terraform template directive")
+                stack[-1]["else"] = True
+            elif raw_expression.strip() in ("endif", "endfor"):
+                expected = "if" if raw_expression.strip() == "endif" else "for"
+                if not stack or stack[-1]["kind"] != expected:
+                    raise CaptureError(f"{filename}:{line}: Unmatched Terraform template directive")
+                stack.pop()
             else:
                 raise CaptureError(f"{filename}:{line}: Invalid Terraform template directive")
-        try:
-            parsed = parses(f"value = {expression}\n")
-        except UnexpectedInput as exc:
-            raise CaptureError(f"{filename}:{line}: Invalid Terraform template expression") from exc
-        for ref in parsed.find_data("get_attr_expr_term"):
-            parts = _address(ref)
-            if parts is not None:
-                references.append((".".join(parts), line + ref.meta.line - 1))
+        else:
+            refs, _ = _template_expression(
+                raw_expression,
+                filename,
+                line,
+                bound
+                | frozenset(
+                    name
+                    for directive in stack
+                    if directive["kind"] == "for"
+                    for name in directive["bindings"]
+                ),
+            )
+            references.extend(refs)
+    if finish:
+        _finish_template(stack, filename)
     return references
 
 
@@ -214,6 +383,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
             raise CaptureError(f"{filename}:{exc.line or 1}: Invalid Terraform syntax") from exc
         except RecursionError as exc:
             raise CaptureError(f"{filename}:1: Terraform nesting is too deep") from exc
+        _reference_lines(parsed, filename)
         for parsed_body in parsed.find_data("body"):
             attributes: set[str] = set()
             for attribute in _children(parsed_body, "attribute"):
@@ -316,23 +486,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 and _identifier(_children(attr, "identifier")[0]) == "provider"
             ):
                 continue
-            references: list[tuple[str, int]] = []
-            for ref in attr.find_data("get_attr_expr_term"):
-                parts = _address(ref)
-                if parts is not None and parts[0] not in ("var", "local", "data", "module"):
-                    references.append((".".join(parts), ref.meta.line))
-            for part in attr.find_data("string_part"):
-                if len(part.children) == 1 and isinstance(part.children[0], Token):
-                    references.extend(
-                        _template_references(str(part.children[0]), filename, part.meta.line)
-                    )
-            for template_type in ("heredoc_template", "heredoc_template_trim"):
-                for template in attr.find_data(template_type):
-                    references.extend(
-                        _template_references(
-                            str(template.children[0]), filename, template.meta.line
-                        )
-                    )
+            references = _reference_lines(attr, filename)
             for target, line in references:
                 if (
                     target.split(".", 1)[0] in ("var", "local", "data", "module")
