@@ -273,6 +273,8 @@ class Conductor:
         if not runs["workflow_runs"]:
             return "unknown", ""
         run = runs["workflow_runs"][0]
+        if run["head_sha"] != self.get("commits/main")["sha"]:
+            return "running", run["head_sha"]  # CI for the newest commit has not appeared yet.
         return run["conclusion"] or "running", run["head_sha"]
 
     def handle_broken_main(self, sha: str) -> None:

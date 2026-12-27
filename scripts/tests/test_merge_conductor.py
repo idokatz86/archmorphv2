@@ -155,11 +155,14 @@ class FakeGitHub:
         self.waiting: list[Any] = []
         self.head, self.base = GOOD.head, "main"
         self.refuse_rerun = False
+        self.newest = "badc0de123"
 
     def __call__(self, path: str, *args: str) -> Any:
         if "runs?branch=main" in path:
             run = {"conclusion": self.main, "head_sha": "badc0de123"}
             return {"workflow_runs": [run]}
+        if path.endswith("/commits/main"):
+            return {"sha": self.newest}
         if "status=action_required" in path:
             return {"workflow_runs": self.waiting}
         if path.endswith(("/pulls/7", "/pulls/8")):
@@ -225,6 +228,12 @@ def test_pull_requests_waiting_for_a_person_do_not_keep_the_watch_alive() -> Non
     assert conductor.run() is False
     conductor.pull_requests = lambda: [replace(GOOD, checks=[])]  # type: ignore[method-assign]
     assert conductor.run() is True
+
+
+def test_an_older_green_run_does_not_make_main_healthy() -> None:
+    github = FakeGitHub("success")
+    github.newest = "newer"
+    assert "/merge" not in conduct(github, GOOD)
 
 
 def test_dry_run_writes_nothing() -> None:
