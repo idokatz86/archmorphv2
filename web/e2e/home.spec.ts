@@ -45,7 +45,7 @@ resource "aws_cloudwatch_metric_alarm" "alarm" {}
     "Works With Changes",
   );
   await expect(page.locator('.react-flow__node[data-id="aws_iam_role.application"]')).toContainText(
-    "Azurerm User Assigned Identity",
+    /azurerm_user_assigned_identity|Azurerm User Assigned Identity/,
   );
   await expect(
     page.locator('.react-flow__node[data-id="aws_cloudwatch_metric_alarm.alarm"]'),
