@@ -155,11 +155,14 @@ class FakeGitHub:
         self.waiting: list[Any] = []
         self.head, self.base = GOOD.head, "main"
         self.refuse_rerun = False
+        self.newest = "badc0de123"
 
     def __call__(self, path: str, *args: str) -> Any:
         if "runs?branch=main" in path:
             run = {"conclusion": self.main, "head_sha": "badc0de123"}
             return {"workflow_runs": [run]}
+        if path.endswith("/commits/main"):
+            return {"sha": self.newest}
         if "status=action_required" in path:
             return {"workflow_runs": self.waiting}
         if path.endswith(("/pulls/7", "/pulls/8")):
@@ -190,6 +193,49 @@ def test_merges_one_pull_request_at_the_checked_commit() -> None:
     assert "pulls/8" not in writes
 
 
+def test_watch_stops_when_nothing_is_open_and_survives_a_failed_read() -> None:
+    conductor = Conductor("idokatz86/archmorphv2", APP, False, FakeGitHub("success"))
+    rounds: list[Any] = [True, RuntimeError("dropped connection"), *[False] * 6, True]
+    now = 0.0
+
+    def pass_time(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def run() -> bool:
+        result = rounds.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return bool(result)
+
+    conductor.run = run  # type: ignore[method-assign]
+    assert conductor.watch(50, clock=lambda: now, sleep=pass_time) is False
+    assert rounds == [True]
+
+    def slow_run() -> bool:
+        pass_time(100)
+        return True
+
+    conductor.run, now = slow_run, 0.0  # type: ignore[method-assign]
+    assert conductor.watch(10, clock=lambda: now, sleep=pass_time) is True
+    assert now <= 10 * 60 + 100 + 75
+
+
+def test_pull_requests_waiting_for_a_person_do_not_keep_the_watch_alive() -> None:
+    conductor = Conductor("idokatz86/archmorphv2", APP, False, FakeGitHub("success"))
+    waiting = replace(GOOD, labels={"needs-human"})
+    conductor.pull_requests = lambda: [waiting]  # type: ignore[method-assign]
+    assert conductor.run() is False
+    conductor.pull_requests = lambda: [replace(GOOD, checks=[])]  # type: ignore[method-assign]
+    assert conductor.run() is True
+
+
+def test_an_older_green_run_does_not_make_main_healthy() -> None:
+    github = FakeGitHub("success")
+    github.newest = "newer"
+    assert "/merge" not in conduct(github, GOOD)
+
+
 def test_dry_run_writes_nothing() -> None:
     assert conduct(FakeGitHub("success"), GOOD, dry_run=True) == ""
     assert conduct(FakeGitHub("failure"), GOOD, dry_run=True) == ""
@@ -209,6 +255,46 @@ def test_repeated_failures_ask_for_a_person() -> None:
     writes = conduct(FakeGitHub("success"), stuck)
     assert "issues/7/labels" in writes
     assert "/merge" not in writes
+
+
+def test_failures_are_counted_from_the_last_time_a_person_resumed() -> None:
+    label = {"name": "needs-human"}
+    events = [
+        {"event": "labeled", "label": label, "created_at": "2026-12-27T10:00:00Z"},
+        {"event": "unlabeled", "label": label, "created_at": "2026-12-27T11:00:00Z"},
+        {"event": "unlabeled", "label": {"name": "other"}, "created_at": "2026-12-27T12:00:00Z"},
+    ]
+    asked: list[str] = []
+
+    def call(path: str, *_: str) -> Any:
+        asked.append(path)
+        if "/timeline" in path:
+            return [events]
+        if "/files" in path:
+            return [[]]
+        if "check-runs" in path:
+            return {"total_count": 0, "check_runs": []}
+        return {"changed_files": 0, "total_count": 2}
+
+    empty: dict[str, Any] = {"nodes": []}
+    node = {
+        "id": "PR_7",
+        "number": 7,
+        "isDraft": True,
+        "isCrossRepository": False,
+        "baseRefName": "main",
+        "headRefName": "copilot/x",
+        "headRefOid": "abc",
+        "mergeable": "MERGEABLE",
+        "author": {"login": "copilot-swe-agent", "__typename": "Bot"},
+        "labels": empty,
+        "closingIssuesReferences": empty,
+        "reviews": empty,
+        "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+    }
+    assert Conductor("idokatz86/archmorphv2", APP, True, call).load(node).failed_runs == 2
+    failures = next(path for path in asked if "status=failure" in path)
+    assert failures.endswith("&created=>2026-12-27T11:00:00Z")
 
 
 @pytest.mark.parametrize(

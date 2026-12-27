@@ -21,13 +21,13 @@ All of these must be true:
 - No protected file changed. The list is in [CODEOWNERS](../.github/CODEOWNERS).
 - `main` is healthy.
 
-It merges one pull request at a time, then waits for `main` to pass.
+It starts when a task is assigned and watches while agent pull requests are open. It merges one pull request at a time, then waits for `main` to pass.
 
 ## When it stops
 
 - **`main` breaks:** it opens a pull request that reverts the last automatic merge, opens an issue for the owner and pauses.
-- **CI fails three times on one pull request:** it adds `needs-human` and asks for help.
-- **Off switch:** set the repository variable `AUTOPILOT_MERGE` to `off`.
+- **CI fails three times on one pull request:** it adds `needs-human` and asks for help. Remove the label to resume. It asks again after three more failures.
+- **Off switch:** set the repository variable `AUTOPILOT_MERGE` to `off`. A running watch stops within about ten minutes. To stop at once, also cancel the running **Merge conductor** workflow.
 
 The conductor always runs from `main`, so a pull request cannot change the rules that judge it. A second required check, `protected-files`, also runs from `main` and fails when a protected file changes. Only the owner can merge such a pull request, by deliberately bypassing the rule. GitHub's code owner rule is on too, but a test showed that it does not block merging here, so nothing relies on it.
 

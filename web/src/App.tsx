@@ -1,3 +1,6 @@
+import exampleGraphJson from "../public/examples/three-tier.json?raw";
+import { GraphView } from "./GraphView";
+
 const actions = [
   {
     name: "Capture",
@@ -21,6 +24,8 @@ const actions = [
   },
 ];
 
+const exampleGraph: unknown = JSON.parse(exampleGraphJson);
+
 export function App() {
   return (
     <main className="page-shell">
@@ -36,6 +41,17 @@ export function App() {
           One live model of a system that you can reshape in any direction and test before you
           build.
         </p>
+      </section>
+
+      <section className="example-section" aria-labelledby="example-title">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">Try the graph explorer</p>
+            <h2 id="example-title">Explore an example</h2>
+          </div>
+          <p className="planned-note">Synthetic three-tier architecture</p>
+        </div>
+        <GraphView graph={exampleGraph} />
       </section>
 
       <section className="actions" aria-labelledby="actions-title">
@@ -65,7 +81,7 @@ export function App() {
       </section>
 
       <footer className="page-footer">
-        <p>Nothing to try just yet. We’re building the foundations first.</p>
+        <p>Explore the synthetic graph above. Capture, Morph, Stress, and Ship are planned.</p>
       </footer>
     </main>
   );

@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,8 @@ TASK_LABEL = "autopilot"
 HUMAN_LABEL = "needs-human"
 BROKEN_LABEL = "main-broken"
 MAX_FAILED_RUNS = 3
+WATCH_SECONDS = 75
+IDLE_ROUNDS = 6
 GOOD_CONCLUSIONS = {"success", "neutral", "skipped"}
 
 PULLS_QUERY = """
@@ -63,7 +66,7 @@ class PullRequest:
     reviewed_heads: set[str]
     open_threads: bool
     changes_requested: bool
-    failed_runs: int
+    failed_runs: int  # since a person last removed the needs-human label
     checks: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -219,8 +222,14 @@ class Conductor:
         runs = self.get(f"commits/{head}/check-runs?per_page=100&filter=latest")
         if runs["total_count"] > len(runs["check_runs"]):
             raise RuntimeError(f"#{number} has too many check runs to verify")
+        resumed = [
+            e["created_at"]
+            for e in events
+            if e.get("event") == "unlabeled" and e["label"]["name"] == HUMAN_LABEL
+        ]
         failed = self.get(
             f"actions/workflows/ci.yml/runs?branch={node['headRefName']}&status=failure&per_page=1"
+            + (f"&created=>{resumed[-1]}" if resumed else "")
         )
         reviews = node["reviews"]["nodes"]
         latest_state = {
@@ -270,6 +279,8 @@ class Conductor:
         if not runs["workflow_runs"]:
             return "unknown", ""
         run = runs["workflow_runs"][0]
+        if run["head_sha"] != self.get("commits/main")["sha"]:
+            return "running", run["head_sha"]  # CI for the newest commit has not appeared yet.
         return run["conclusion"] or "running", run["head_sha"]
 
     def handle_broken_main(self, sha: str) -> None:
@@ -357,7 +368,8 @@ class Conductor:
             "merge_method=squash",
         )
 
-    def run(self) -> None:
+    def run(self) -> bool:
+        """Do one round. Return whether any pull request may still need the conductor."""
         status, sha = self.main_status()
         print(f"main: {status}")
         if status == "failure":
@@ -380,14 +392,44 @@ class Conductor:
                 self.ask_for_human(pr)
             if not reasons:
                 self.merge(pr)
-                return  # Let main's CI finish before the next merge.
+                return True  # Let main's CI finish before the next merge.
+        return any(
+            HUMAN_LABEL not in pr.labels and (pr.by_agent or pr.author == f"{self.app}[bot]")
+            for pr in pulls
+        )
+
+    def watch(
+        self,
+        minutes: int,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> bool:
+        """Repeat until nothing is open for a while. Return whether work was left at the end."""
+        idle, deadline = 0, clock() + minutes * 60
+        while clock() < deadline:
+            try:
+                idle = 0 if self.run() else idle + 1
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                print(f"::warning::{error}")
+            if idle >= IDLE_ROUNDS:
+                return False
+            sys.stdout.flush()
+            sleep(WATCH_SECONDS)
+        return True
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--watch", type=int, metavar="MINUTES")
     options = parser.parse_args()
     try:
-        Conductor(os.environ["REPO"], os.environ["APP_SLUG"], options.dry_run).run()
+        conductor = Conductor(os.environ["REPO"], os.environ["APP_SLUG"], options.dry_run)
+        if options.watch:
+            more = conductor.watch(options.watch)
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                output.write(f"more={str(more).lower()}\n")
+        else:
+            conductor.run()
     except RuntimeError as error:
         sys.exit(str(error))

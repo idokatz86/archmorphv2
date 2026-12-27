@@ -133,3 +133,10 @@ def test_unexpected_api_error_is_logged(tmp_path: Path, caplog: pytest.LogCaptur
 
     assert response.status_code == 500
     assert "private diagnostic" in caplog.text
+
+
+def test_feature_routes_are_found_automatically() -> None:
+    paths = create_app(Path("missing")).openapi()["paths"]
+
+    assert "/api/stress/failure" in paths
+    assert "/api/compare" in paths

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
 from archmorph.compare import compare_graphs
-from archmorph.graph import Graph
+from archmorph.graph import Connection, Graph, Node
 
 
 def graph_data() -> dict[str, Any]:
@@ -87,6 +87,40 @@ def test_connection_changes_report_old_and_new_values(field: str) -> None:
         result.connections.changed[0].fields[field].before == before_data["connections"][0][field]
     )
     assert result.connections.changed[0].fields[field].after == "worker"
+
+
+def test_all_model_fields_except_id_and_evidence_are_compared() -> None:
+    before = graph(graph_data())
+    excluded = {"id", "evidence"}
+
+    for model, collection_name, item_id in (
+        (Node, "nodes", "web"),
+        (Connection, "connections", "web-db"),
+    ):
+        for field in model.model_fields:
+            if field in excluded:
+                continue
+
+            old_item = next(item for item in getattr(before, collection_name) if item.id == item_id)
+            changed_value: Any = [{"changed_field": field}]
+            while changed_value == getattr(old_item, field):
+                changed_value.append("changed")
+            new_item = old_item.model_copy(update={field: changed_value})
+            new_collection = [
+                new_item if item.id == item_id else item
+                for item in getattr(before, collection_name)
+            ]
+            after = before.model_copy(update={collection_name: new_collection})
+
+            result = compare_graphs(before, after)
+
+            changes = (
+                result.nodes.changed if collection_name == "nodes" else result.connections.changed
+            )
+            assert len(changes) == 1
+            assert set(changes[0].fields) == {field}
+            assert changes[0].fields[field].before == getattr(old_item, field)
+            assert changes[0].fields[field].after == changed_value
 
 
 def test_added_and_removed_items_are_sorted_by_id() -> None:
@@ -212,3 +246,13 @@ def test_post_compare_endpoint() -> None:
     assert response.json()["nodes"]["unchanged"] == 3
     assert response.json()["connections"]["unchanged"] == 1
     assert response.json()["evidence_changes"] == []
+
+
+def test_post_compare_endpoint_rejects_unknown_fields() -> None:
+    data = graph_data()
+    response = TestClient(create_app()).post(
+        "/api/compare",
+        json={"before": data, "after": deepcopy(data), "unexpected": True},
+    )
+
+    assert response.status_code == 422
