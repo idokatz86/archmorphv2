@@ -25,6 +25,7 @@ class Node(_GraphModel):
     kind: str
     provider: Literal["aws", "azure", "gcp", "other"]
     region: str | None = None
+    zones: list[str] = Field(default_factory=list)
     evidence: Evidence
 
 

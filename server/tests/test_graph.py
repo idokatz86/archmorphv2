@@ -39,6 +39,7 @@ def graph_data() -> dict[str, Any]:
 def test_json_round_trip() -> None:
     graph = Graph.model_validate(graph_data())
 
+    assert graph.nodes[0].zones == []
     assert Graph.model_validate_json(graph.model_dump_json()) == graph
 
 
