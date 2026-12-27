@@ -1,6 +1,6 @@
 # Infrastructure
 
-Private preview, in resource group `rg-archmorph-v2`. Reachable only from the listed addresses, because the app has no sign-in yet and model calls cost money.
+Private preview, in resource group `rg-archmorph-v2`. Azure asks for a Microsoft sign-in before any request reaches the app, and only listed people get in, because model calls cost money.
 
 | File | Creates |
 |---|---|
@@ -13,12 +13,9 @@ There are no keys or passwords. The app and the deploy workflow sign in with man
 
 **Deploy:** `.github/workflows/deploy.yml` deploys `main` after CI passes. Set the repository variable `DEPLOY` to `off` to stop it.
 
-**Allow another address:**
+**Let someone in:** both steps are needed. In Entra ID, open the enterprise application **Archmorph v2 preview** and assign the person under **Users and groups**. Then add their object ID to `allowedUserIds` and deploy `app.bicep` again.
 
-```bash
-az containerapp ingress access-restriction set -n archmorph -g rg-archmorph-v2 \
-  --rule-name NAME --ip-address ADDRESS/32 --action Allow
-```
+**Use MCP or A2A on the preview:** clients must send an Entra access token for this app. This is not set up yet. Run Archmorph locally to use them.
 
 **Go back to an earlier version:** run `az containerapp update -n archmorph -g rg-archmorph-v2 --image REGISTRY/archmorph:COMMIT` with the commit of a version that worked.
 
@@ -28,4 +25,15 @@ az containerapp ingress access-restriction set -n archmorph -g rg-archmorph-v2 \
 
 About $5 a month for the registry. The app stops when nobody uses it. The model is paid per use, about $0.01 for a diagram. The budget sends email at $25 and $50 but does not stop spending.
 
-Running `app.bicep` again resets the image unless you pass `image`, and the address list to `allowedIps`.
+## Setting it up again
+
+1. Deploy `model.bicep`.
+2. Register an app in Entra ID: one tenant, ID tokens on, redirect address `https://HOST/.auth/login/aad/callback`. Require assignment and assign yourself. There is no client secret.
+3. Deploy `app.bicep`:
+
+```bash
+az deployment group create -g rg-archmorph-v2 -f infra/app.bicep \
+  -p modelAccount=ACCOUNT signInClientId=CLIENT_ID allowedUserIds='["OBJECT_ID"]' githubSubject=SUBJECT image=IMAGE
+```
+
+Without `image`, the app goes back to a placeholder page until the next deployment. `SUBJECT` is the `sub_claim_prefix` from `gh api repos/OWNER/REPO/actions/oidc/customization/sub`, followed by `:environment:production`.
