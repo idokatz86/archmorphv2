@@ -5,8 +5,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from archmorph.app import create_app
 from fastapi.testclient import TestClient
+
+from archmorph.app import create_app
 
 HERE = Path(__file__).resolve().parent
 EDGE = ("source", "target")
@@ -52,7 +53,16 @@ def run_case(client: TestClient, name: str) -> list[str]:
         return [*problems, f"stress: {response.status_code} {response.text}"]
     failed = {e["node_id"] for e in response.json()["affected"] if e["status"] == "failed"}
     problems += compare("failed", set(answer["node_failure"]["failed"]), failed)
-    return problems
+
+    response = client.post(
+        "/api/morph/cloud",
+        json={"graph": graph_of(body), "target_cloud": answer["morph"]["target"]},
+    )
+    if response.status_code != 200:
+        return [*problems, f"morph: {response.status_code} {response.text}"]
+    entries = response.json()["report"]["entries"]
+    unsupported = {e["node_id"] for e in entries if e["verdict"] == "unsupported"}
+    return problems + compare("unsupported", set(answer["morph"]["unsupported"]), unsupported)
 
 
 def check_evidence(files: dict[str, str], body: dict[str, Any]) -> list[str]:

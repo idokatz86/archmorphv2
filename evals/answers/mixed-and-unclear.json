@@ -36,6 +36,7 @@
   "morph": {
     "target": "aws",
     "unsupported": [
+      "azurerm_storage_account.archive",
       "random_id.suffix"
     ]
   }
