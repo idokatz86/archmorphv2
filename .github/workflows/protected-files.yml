@@ -1,20 +1,23 @@
 name: Protected files
 
-# pull_request_target runs this file and the script from main. It reads the list of
-# changed files through the API and never checks out code from the pull request.
+# Runs from main after CI, so a pull request cannot change this check. It reads the list
+# of changed files through the API and never checks out code from the pull request.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, edited]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
 permissions: {}
 
 jobs:
-  protected-files:
+  report:
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
       contents: read
       pull-requests: read
+      statuses: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,4 +27,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
