@@ -42,6 +42,12 @@ GOOD = PullRequest(
     failed_runs=0,
     checks=[CI_OK],
 )
+HELD_RUN = {
+    "id": 99,
+    "event": "pull_request",
+    "run_attempt": 1,
+    "pull_requests": [{"number": 7}],
+}
 REVERT = replace(
     GOOD,
     author=f"{APP}[bot]",
@@ -126,6 +132,7 @@ class FakeGitHub:
         self.main, self.broken_issues, self.writes = main, broken_issues or [], []
         self.waiting: list[Any] = []
         self.head = GOOD.head
+        self.refuse_rerun = False
 
     def __call__(self, path: str, *args: str) -> Any:
         if "runs?branch=main" in path:
@@ -142,6 +149,8 @@ class FakeGitHub:
         if "issues?labels=main-broken" in path:
             return self.broken_issues
         self.writes.append((path, *args))
+        if self.refuse_rerun and path.endswith("/rerun"):
+            raise RuntimeError("refused")
         return None
 
 
@@ -181,23 +190,34 @@ def test_repeated_failures_ask_for_a_person() -> None:
 
 
 @pytest.mark.parametrize(
-    ("change", "head", "attempt", "started"),
+    ("change", "head", "run", "started"),
     [
-        ({}, "abc", 1, True),
-        ({"files": [".github/workflows/ci.yml"]}, "abc", 1, False),
-        ({"has_owner_task": False}, "abc", 1, False),
-        ({}, "moved", 1, False),
-        ({}, "abc", 2, False),
+        ({}, "abc", {}, True),
+        ({"files": [".github/workflows/ci.yml"]}, "abc", {}, False),
+        ({"has_owner_task": False}, "abc", {}, False),
+        ({"base": "other"}, "abc", {}, False),
+        ({"from_fork": True}, "abc", {}, False),
+        ({}, "moved", {}, False),
+        ({}, "abc", {"run_attempt": 2}, False),
+        ({}, "abc", {"pull_requests": [{"number": 7}, {"number": 8}]}, False),
     ],
 )
 def test_held_ci_starts_only_when_the_workflows_are_unchanged(
-    change: dict[str, Any], head: str, attempt: int, started: bool
+    change: dict[str, Any], head: str, run: dict[str, Any], started: bool
 ) -> None:
     github = FakeGitHub("success")
     github.head = head
-    github.waiting = [{"id": 99, "event": "pull_request", "run_attempt": attempt}]
+    github.waiting = [{**HELD_RUN, **run}]
     writes = conduct(github, replace(GOOD, checks=[], **change))
     assert ("actions/runs/99/rerun" in writes) is started
+
+
+def test_a_refused_start_does_not_stop_other_merges() -> None:
+    github = FakeGitHub("success")
+    github.waiting, github.refuse_rerun = [HELD_RUN], True
+    writes = conduct(github, replace(GOOD, checks=[]), replace(GOOD, number=8))
+    assert "actions/runs/99/rerun" in writes
+    assert "pulls/8/merge" in writes
 
 
 def test_details_are_loaded_only_for_the_agent_and_the_conductor() -> None:

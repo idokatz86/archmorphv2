@@ -298,6 +298,8 @@ class Conductor:
         """
         if (
             pr.author != f"{AGENT}[bot]"
+            or pr.base != "main"
+            or pr.from_fork
             or not pr.has_owner_task
             or not pr.files
             or any(is_protected(f, self.protected) for f in pr.files)
@@ -310,9 +312,14 @@ class Conductor:
         if not runs or self.get(f"pulls/{pr.number}")["head"]["sha"] != pr.head:
             return
         for run in runs:
-            if run["event"] == "pull_request" and run["run_attempt"] == 1:
-                print(f"#{pr.number}: starting CI")
+            belongs = [p["number"] for p in run["pull_requests"]] == [pr.number]
+            if not belongs or run["event"] != "pull_request" or run["run_attempt"] != 1:
+                continue
+            print(f"#{pr.number}: starting CI")
+            try:
                 self.write(f"repos/{self.repo}/actions/runs/{run['id']}/rerun", "-X", "POST")
+            except RuntimeError as error:
+                print(f"::warning::#{pr.number}: approve CI on the pull request. {error}")
 
     def merge(self, pr: PullRequest) -> None:
         if pr.draft:

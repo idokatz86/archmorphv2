@@ -38,7 +38,7 @@ The conductor needs its own GitHub App, because a merge made with the standard A
 1. Create a GitHub App owned by the repository owner. Turn the webhook off.
 2. Repository permissions: **Actions** write (to start held CI), **Checks** read, **Contents** write, **Issues** write, **Pull requests** write.
 3. Install it on this repository only.
-4. Save the App ID as the variable `CONDUCTOR_APP_ID` and a private key as the secret `CONDUCTOR_PRIVATE_KEY`, both in the `merge-conductor` environment.
+4. Save the app's client ID as the variable `CONDUCTOR_CLIENT_ID` and a private key as the secret `CONDUCTOR_PRIVATE_KEY`, both in the `merge-conductor` environment.
 5. Leave **Settings > Copilot > Cloud > Require approval for workflow runs** on. Without it, a pull request could change a workflow, give itself write access and run before anyone looks.
 6. Set `AUTOPILOT_MERGE` to `dry-run`, read the log of a run, then set it to `on`.
 
