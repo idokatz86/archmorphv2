@@ -42,6 +42,7 @@ GOOD = PullRequest(
     open_threads=False,
     changes_requested=False,
     failed_runs=0,
+    times_escalated=0,
     checks=[CI_OK],
 )
 HELD_RUN = {
@@ -255,6 +256,9 @@ def test_repeated_failures_ask_for_a_person() -> None:
     writes = conduct(FakeGitHub("success"), stuck)
     assert "issues/7/labels" in writes
     assert "/merge" not in writes
+    resumed = replace(stuck, times_escalated=1)
+    assert "/labels" not in conduct(FakeGitHub("success"), resumed)
+    assert "/labels" in conduct(FakeGitHub("success"), replace(resumed, failed_runs=6))
 
 
 @pytest.mark.parametrize(

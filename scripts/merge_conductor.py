@@ -67,6 +67,7 @@ class PullRequest:
     open_threads: bool
     changes_requested: bool
     failed_runs: int
+    times_escalated: int
     checks: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -258,6 +259,9 @@ class Conductor:
             or any(not t["isResolved"] for t in threads["nodes"]),
             changes_requested="CHANGES_REQUESTED" in latest_state.values(),
             failed_runs=failed["total_count"],
+            times_escalated=sum(
+                e.get("event") == "labeled" and e["label"]["name"] == HUMAN_LABEL for e in events
+            ),
             checks=[
                 {
                     "name": c["name"],
@@ -379,7 +383,7 @@ class Conductor:
             print(f"#{pr.number}: {'ready' if not reasons else '; '.join(reasons)}")
             if (
                 pr.by_agent
-                and pr.failed_runs >= MAX_FAILED_RUNS
+                and pr.failed_runs >= MAX_FAILED_RUNS * (pr.times_escalated + 1)
                 and HUMAN_LABEL not in pr.labels
                 and reasons
             ):
