@@ -1,9 +1,8 @@
 from datetime import date
 from typing import Any
 
-import hcl2
-import pytest
 from fastapi.testclient import TestClient
+from hcl2.api import loads
 
 from archmorph.app import create_app
 from archmorph.graph import Graph
@@ -39,8 +38,8 @@ def test_exports_each_cloud_and_connections() -> None:
         ],
     }
     result = ship_graph(Graph.model_validate(data))
-    main = hcl2.loads(result.files["main.tf"])
-    versions = hcl2.loads(result.files["versions.tf"])
+    main = loads(result.files["main.tf"])
+    versions = loads(result.files["versions.tf"])
 
     assert [next(iter(resource)) for resource in main["resource"]] == [
         "aws_instance",
@@ -86,10 +85,10 @@ def test_unsupported_nodes_and_only_used_providers() -> None:
         }
     )
     result = ship_graph(graph)
-    assert len(hcl2.loads(result.files["main.tf"])["resource"]) == 1
-    providers = hcl2.loads(result.files["versions.tf"])["terraform"][0]["required_providers"][0]
+    assert len(loads(result.files["main.tf"])["resource"]) == 1
+    providers = loads(result.files["versions.tf"])["terraform"][0]["required_providers"][0]
     assert list(providers) == ["aws"]
-    assert "not_a_resource" in result.files["decision.md"]
+    assert r"not\_a\_resource" in result.files["decision.md"]
     assert "Unsupported" in result.files["decision.md"]
     assert '"b" depends on "a"' in result.files["main.tf"]
     assert "other" in result.files["decision.md"]
@@ -108,7 +107,7 @@ def test_names_are_valid_unique_and_order_independent() -> None:
     forward = ship_graph(Graph.model_validate({"nodes": nodes}))
     reverse = ship_graph(Graph.model_validate({"nodes": nodes[::-1]}))
     assert forward == reverse
-    resources = hcl2.loads(forward.files["main.tf"])["resource"]
+    resources = loads(forward.files["main.tf"])["resource"]
     names = [next(iter(resource["aws_instance"])) for resource in resources]
     assert len(set(names)) == len(nodes)
     assert all(name.isascii() and name.isidentifier() for name in names)
@@ -137,7 +136,7 @@ def test_hostile_text_cannot_escape_comments_or_markdown() -> None:
     }
     result = ship_graph(Graph.model_validate(data))
     main = result.files["main.tf"]
-    assert len(hcl2.loads(main)["resource"]) == 1
+    assert len(loads(main)["resource"]) == 1
     assert "<script>" not in result.files["decision.md"]
     assert '\nresource "aws_instance" "injected"' not in main
     assert '\nresource "aws_instance" "injected"' not in result.files["decision.md"]
@@ -150,7 +149,7 @@ def test_empty_graph_and_api_validation() -> None:
     body = response.json()
     assert body["validated"] is False
     assert set(body["files"]) == {"main.tf", "versions.tf", "decision.md"}
-    hcl2.loads(body["files"]["main.tf"])
-    hcl2.loads(body["files"]["versions.tf"])
+    loads(body["files"]["main.tf"])
+    loads(body["files"]["versions.tf"])
     assert client.post("/api/ship", json={"graph": {}, "unexpected": True}).status_code == 422
     assert client.post("/api/ship", json={"graph": {"connections": [{}]}}).status_code == 422
