@@ -1,6 +1,5 @@
-// Archmorph as one container. Only the listed addresses can reach it, because the app has no sign-in yet.
-// Deploy after model.bicep: az deployment group create -g <group> -f infra/app.bicep -p modelAccount=<name> allowedIps='["203.0.113.7/32"]'
-// The deploy workflow then replaces the placeholder image.
+// Archmorph as one container. Azure checks the Microsoft sign-in before any request reaches the app.
+// Deploy after model.bicep. README.md has the command. The deploy workflow then replaces the placeholder image.
 
 param location string = resourceGroup().location
 
@@ -10,9 +9,12 @@ param appLocation string = 'northeurope'
 @description('Name of the account created by model.bicep.')
 param modelAccount string
 
-@description('Addresses that may open the app, in CIDR form. An empty list would open it to everyone.')
+@description('Client ID of the Entra app registration used for sign-in.')
+param signInClientId string
+
+@description('Object IDs of the people who may open the app. An empty list would let in the whole tenant.')
 @minLength(1)
-param allowedIps array
+param allowedUserIds array
 
 @description('Current image. The deploy workflow changes it, so pass the running one when you deploy this file again.')
 param image string = 'mcr.microsoft.com/k8se/quickstart:latest'
@@ -95,11 +97,6 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
         external: true
         targetPort: 8000
         allowInsecure: false
-        ipSecurityRestrictions: [for (ip, i) in allowedIps: {
-          name: 'allow-${i}'
-          action: 'Allow'
-          ipAddressRange: ip
-        }]
       }
     }
     template: {
@@ -120,6 +117,34 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
     }
   }
   dependsOn: [pull]
+}
+
+// No client secret: the sign-in page returns an ID token directly.
+resource signIn 'Microsoft.App/containerApps/authConfigs@2025-01-01' = {
+  parent: app
+  name: 'current'
+  properties: {
+    platform: { enabled: true }
+    globalValidation: {
+      unauthenticatedClientAction: 'RedirectToLoginPage'
+      redirectToProvider: 'azureactivedirectory'
+    }
+    identityProviders: {
+      azureActiveDirectory: {
+        enabled: true
+        registration: {
+          clientId: signInClientId
+          openIdIssuer: '${az.environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
+        }
+        validation: {
+          allowedAudiences: [signInClientId]
+          defaultAuthorizationPolicy: {
+            allowedPrincipals: { identities: allowedUserIds }
+          }
+        }
+      }
+    }
+  }
 }
 
 var roles = {
