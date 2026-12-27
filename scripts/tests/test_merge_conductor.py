@@ -193,6 +193,11 @@ def test_merges_one_pull_request_at_the_checked_commit() -> None:
 def test_watch_stops_when_nothing_is_open_and_survives_a_failed_read() -> None:
     conductor = Conductor("idokatz86/archmorphv2", APP, False, FakeGitHub("success"))
     rounds: list[Any] = [True, RuntimeError("dropped connection"), *[False] * 6, True]
+    now = 0.0
+
+    def pass_time(seconds: float) -> None:
+        nonlocal now
+        now += seconds
 
     def run() -> bool:
         result = rounds.pop(0)
@@ -201,10 +206,16 @@ def test_watch_stops_when_nothing_is_open_and_survives_a_failed_read() -> None:
         return bool(result)
 
     conductor.run = run  # type: ignore[method-assign]
-    assert conductor.watch(50, sleep=lambda _: None) is False
+    assert conductor.watch(50, clock=lambda: now, sleep=pass_time) is False
     assert rounds == [True]
-    conductor.run = lambda: True  # type: ignore[method-assign]
-    assert conductor.watch(5, sleep=lambda _: None) is True
+
+    def slow_run() -> bool:
+        pass_time(100)
+        return True
+
+    conductor.run, now = slow_run, 0.0  # type: ignore[method-assign]
+    assert conductor.watch(10, clock=lambda: now, sleep=pass_time) is True
+    assert now <= 10 * 60 + 100 + 75
 
 
 def test_pull_requests_waiting_for_a_person_do_not_keep_the_watch_alive() -> None:

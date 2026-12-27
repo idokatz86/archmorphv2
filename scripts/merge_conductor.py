@@ -390,10 +390,15 @@ class Conductor:
             for pr in pulls
         )
 
-    def watch(self, minutes: int, sleep: Callable[[float], None] = time.sleep) -> bool:
+    def watch(
+        self,
+        minutes: int,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> bool:
         """Repeat until nothing is open for a while. Return whether work was left at the end."""
-        idle = 0
-        for _ in range(minutes * 60 // WATCH_SECONDS):
+        idle, deadline = 0, clock() + minutes * 60
+        while clock() < deadline:
             try:
                 idle = 0 if self.run() else idle + 1
             except (RuntimeError, subprocess.TimeoutExpired) as error:

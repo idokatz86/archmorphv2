@@ -23,7 +23,7 @@ jobs:
     # Repository variable AUTOPILOT_MERGE: "on", "dry-run", or anything else for off.
     if: vars.AUTOPILOT_MERGE == 'on' || vars.AUTOPILOT_MERGE == 'dry-run'
     runs-on: ubuntu-latest
-    timeout-minutes: 58
+    timeout-minutes: 20
     environment: merge-conductor
     permissions:
       actions: write # to start the next watch
@@ -38,9 +38,9 @@ jobs:
         with:
           client-id: ${{ vars.CONDUCTOR_CLIENT_ID }}
           private-key: ${{ secrets.CONDUCTOR_PRIVATE_KEY }}
-      # The app token lasts one hour, so each watch is shorter and hands over to the next.
+      # Watches are short and hand over to a new run, which reads AUTOPILOT_MERGE again.
       - id: watch
-        run: python3 scripts/merge_conductor.py --watch 50 ${{ vars.AUTOPILOT_MERGE == 'dry-run' && '--dry-run' || '' }}
+        run: python3 scripts/merge_conductor.py --watch 10 ${{ vars.AUTOPILOT_MERGE == 'dry-run' && '--dry-run' || '' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
