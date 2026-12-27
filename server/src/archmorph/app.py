@@ -1,13 +1,13 @@
+from importlib import import_module
 from pathlib import Path
+from pkgutil import iter_modules
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Match, Mount
 from starlette.types import Scope
 
-from archmorph.compare import router as compare_router
 from archmorph.errors import configure_error_handling, is_api
-from archmorph.stress import router as stress_router
 
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
@@ -19,11 +19,20 @@ class WebMount(Mount):
         return super().matches(scope)
 
 
+def include_features(app: FastAPI) -> None:
+    """Add the `router` of every feature module, so features never edit this file."""
+    for module in iter_modules([str(Path(__file__).parent)]):
+        if module.name != "app":
+            router = getattr(import_module(f"archmorph.{module.name}"), "router", None)
+            if isinstance(router, APIRouter):
+                app.include_router(router)
+
+
 def create_app(web_dist: Path = WEB_DIST) -> FastAPI:
     app = FastAPI(title="Archmorph", version="0.1.0")
     configure_error_handling(app)
-    app.include_router(compare_router)
-    app.include_router(stress_router)
+
+    include_features(app)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
