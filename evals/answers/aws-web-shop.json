@@ -1,0 +1,55 @@
+{
+  "about": "References across two files, a repeated target, depends_on, and a variable that is not a connection.",
+  "nodes": {
+    "aws_lb.front": "aws_lb",
+    "aws_ecs_service.shop": "aws_ecs_service",
+    "aws_lambda_function.receipt": "aws_lambda_function",
+    "aws_db_instance.orders": "aws_db_instance",
+    "aws_s3_bucket.receipts": "aws_s3_bucket",
+    "aws_sqs_queue.paid": "aws_sqs_queue",
+    "aws_lambda_event_source_mapping.paid": "aws_lambda_event_source_mapping"
+  },
+  "providers": {
+    "aws_lb.front": "aws",
+    "aws_sqs_queue.paid": "aws"
+  },
+  "regions": {
+    "aws_db_instance.orders": "eu-west-1"
+  },
+  "connections": [
+    [
+      "aws_ecs_service.shop",
+      "aws_lb.front"
+    ],
+    [
+      "aws_lambda_function.receipt",
+      "aws_db_instance.orders"
+    ],
+    [
+      "aws_lambda_function.receipt",
+      "aws_s3_bucket.receipts"
+    ],
+    [
+      "aws_lambda_event_source_mapping.paid",
+      "aws_lambda_function.receipt"
+    ],
+    [
+      "aws_lambda_event_source_mapping.paid",
+      "aws_sqs_queue.paid"
+    ]
+  ],
+  "node_failure": {
+    "fail": "aws_db_instance.orders",
+    "failed": [
+      "aws_db_instance.orders",
+      "aws_lambda_event_source_mapping.paid",
+      "aws_lambda_function.receipt"
+    ]
+  },
+  "morph": {
+    "target": "gcp",
+    "unsupported": [
+      "aws_lambda_event_source_mapping.paid"
+    ]
+  }
+}
