@@ -1,3 +1,4 @@
+import re
 import time
 from operator import index
 from pathlib import Path
@@ -613,6 +614,9 @@ def test_rejects_bad_request_types_and_duplicates(client: TestClient) -> None:
     assert "main.tf:3" in response.json()["detail"]
 
 
+LONG_MARKER = "Heredoc marker is longer than 200 characters"
+
+
 def _timed_post(client: TestClient, text: str, limit: float) -> tuple[int, str]:
     start = time.perf_counter()
     response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
@@ -626,10 +630,7 @@ def test_unclosed_heredoc_at_one_megabyte_is_refused_quickly(
 ) -> None:
     text = f'resource "a" "b" {{\n x = {opener}' + "A" * 500_000 + "\n" + "line\n" * 99_990 + "}\n"
     assert len(text) <= 1_000_000
-    status, detail = _timed_post(client, text, 2)
-    assert status == 422
-    assert detail.startswith("main.tf:2: Heredoc AAAA")
-    assert detail.endswith("is never closed")
+    assert _timed_post(client, text, 2) == (422, f"main.tf:2: {LONG_MARKER}")
 
 
 def test_many_different_unclosed_heredoc_markers(client: TestClient) -> None:
@@ -667,20 +668,17 @@ def test_heredoc_check_skips_comments_strings_and_bodies(
     valid = 'resource "a" "b" {\n' + prefix + "}\n"
     assert _timed_post(client, valid, 5)[0] == 200
     unclosed = 'resource "a" "b" {\n' + prefix + "  z = <<" + "A" * 200_000 + "\n}\n"
-    assert _timed_post(client, unclosed, 2) == (
-        422,
-        f"main.tf:{line}: Heredoc {'A' * 40} is never closed",
-    )
+    assert _timed_post(client, unclosed, 2) == (422, f"main.tf:{line}: {LONG_MARKER}")
 
 
 def test_unclosed_heredoc_inside_template_expression(client: TestClient) -> None:
     text = 'resource "a" "b" {\n x = <<EOF\nline\n${<<' + "A" * 200_000 + "\n}\nEOF\n}\n"
-    assert _timed_post(client, text, 2) == (422, f"main.tf:4: Heredoc {'A' * 40} is never closed")
+    assert _timed_post(client, text, 2) == (422, f"main.tf:4: {LONG_MARKER}")
 
 
 def test_unclosed_heredoc_on_a_later_line_of_a_template_expression(client: TestClient) -> None:
     text = 'resource "a" "b" {\n x = <<EOF\nline\n${\n\n <<' + "A" * 200_000 + "\n}\nEOF\n}\n"
-    assert _timed_post(client, text, 2) == (422, f"main.tf:6: Heredoc {'A' * 40} is never closed")
+    assert _timed_post(client, text, 2) == (422, f"main.tf:6: {LONG_MARKER}")
 
 
 @pytest.mark.parametrize("opener", ["<<", "<<-"])
@@ -707,7 +705,24 @@ def test_many_different_empty_heredocs(client: TestClient) -> None:
 
 def test_unclosed_heredoc_with_windows_line_endings(client: TestClient) -> None:
     text = 'resource "a" "b" {\r\n x = 1\r\n y = <<' + "A" * 200_000 + "\r\nline\r\n}\r\n"
-    assert _timed_post(client, text, 2) == (422, f"main.tf:3: Heredoc {'A' * 40} is never closed")
+    assert _timed_post(client, text, 2) == (422, f"main.tf:3: {LONG_MARKER}")
+
+
+def test_heredoc_marker_over_200_characters_is_refused_before_compiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def template(marker: str) -> str:
+        return f'resource "a" "b" {{\n x = 1\n y = <<{marker}\nline\n{marker}\n}}\n'
+
+    _check_heredocs(template("M" * 200), "main.tf")
+
+    def refuse_compile(*args: object) -> None:
+        raise AssertionError("compiled a pattern from the marker")
+
+    monkeypatch.setattr(re, "compile", refuse_compile)
+    with pytest.raises(CaptureError) as error:
+        _check_heredocs(template("M" * 201), "main.tf")
+    assert str(error.value) == f"main.tf:3: {LONG_MARKER}"
 
 
 VALID_HEREDOC_FILES = [

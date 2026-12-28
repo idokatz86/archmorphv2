@@ -52,6 +52,7 @@ _STRING_TOKEN = re.compile(r'\\[\s\S]|"|\$\$\{|\$\{')
 _BLANK_RUN = re.compile(r"\n[^\S\n]*\n\s*")
 _BLANK_RUN_BUDGET = 10_000_000
 _EMPTY_SCAN_BUDGET = 10_000_000
+_MARKER_LIMIT = 200
 
 
 def _check_heredocs(text: str, filename: str, first_line: int = 1) -> None:
@@ -108,6 +109,10 @@ def _check_heredocs(text: str, filename: str, first_line: int = 1) -> None:
             marker = match.group(1)
             line += text.count("\n", line_position, match.start())
             line_position = match.start()
+            if len(marker) > _MARKER_LIMIT:
+                raise CaptureError(
+                    f"{filename}:{line}: Heredoc marker is longer than {_MARKER_LIMIT} characters"
+                )
             closing_line = re.compile(r"\n[^\S\n]*" + re.escape(marker) + r"\n")
             closing = closing_line.search(text, position)
             if closing is None:
