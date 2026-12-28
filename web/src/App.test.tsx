@@ -115,6 +115,9 @@ test("shows uncertain parts in the workspace checklist and restores menu focus",
   const menu = screen.getByRole("button", { name: "Archmorph menu" });
   fireEvent.click(menu);
   fireEvent.click(screen.getByRole("button", { name: "View as a list" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Components and connections" }),
+  );
   fireEvent.keyDown(window, { key: "Escape" });
   expect(document.activeElement).toBe(menu);
 });
@@ -208,8 +211,18 @@ test("workspace tools replace the open panel and Escape closes it", async () => 
   fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
   expect(screen.queryByRole("complementary", { name: "change panel" })).toBeNull();
   expect(screen.getByRole("complementary", { name: "test panel" })).toBeTruthy();
+  const part = screen.getByTestId("rf__node-service");
+  part.focus();
+  fireEvent.click(part);
+  expect(screen.getByRole("complementary", { name: "Service" })).toBeTruthy();
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("complementary", { name: "test panel" })).toBeNull();
+  expect(document.activeElement).toBe(part);
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("searchbox", { name: "Search by name or kind" }),
+  );
+  fireEvent.keyDown(window, { key: "Escape" });
 });
 
 test("preserves input and displays the server error and request ID on failure", async () => {

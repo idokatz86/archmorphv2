@@ -553,6 +553,8 @@ export function GraphView({
   failureHighlight?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listHeadingRef = useRef<HTMLHeadingElement>(null);
   const [vertical, setVertical] = useState(
     () => window.matchMedia?.("(max-width: 700px)").matches ?? false,
   );
@@ -560,6 +562,11 @@ export function GraphView({
   const selectedIdRef = useRef<string | null>(initialSelectedId);
   const [capabilities, setCapabilities] = useState<Map<string, CatalogMatch>>(() => new Map());
   const [catalogState, setCatalogState] = useState<"loading" | "ready" | "error">("loading");
+
+  useEffect(() => {
+    if (panelMode === "search") searchRef.current?.focus();
+    if (panelMode === "list") listHeadingRef.current?.focus();
+  }, [panelMode]);
 
   useEffect(() => {
     const media = window.matchMedia?.("(max-width: 700px)");
@@ -825,6 +832,7 @@ export function GraphView({
           </div>
           <label htmlFor="graph-search">Search by name or kind</label>
           <input
+            ref={searchRef}
             id="graph-search"
             type="search"
             value={query}
@@ -987,7 +995,9 @@ export function GraphView({
           aria-label="Components and connections"
         >
           <div className="integrated-panel-heading">
-            <h2>Components and connections</h2>
+            <h2 ref={listHeadingRef} tabIndex={-1}>
+              Components and connections
+            </h2>
             <button
               type="button"
               className="panel-close"

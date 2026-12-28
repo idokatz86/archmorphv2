@@ -44,10 +44,15 @@ export function Workspace({
   const trigger = useRef<HTMLElement | null>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const previousPanel = useRef<Panel>(null);
+  const openerCaptured = useRef(false);
 
   useEffect(() => {
-    if (!previousPanel.current && panel) {
-      if (!trigger.current?.isConnected) trigger.current = document.activeElement as HTMLElement;
+    if (panel && previousPanel.current !== panel) {
+      const active = document.activeElement;
+      if (!openerCaptured.current && active instanceof HTMLElement && active !== document.body) {
+        trigger.current = active;
+      }
+      openerCaptured.current = false;
     } else if (previousPanel.current && !panel) {
       trigger.current?.focus();
       trigger.current = null;
@@ -58,6 +63,7 @@ export function Workspace({
   function show(next: Panel) {
     if (next) {
       trigger.current = menuOpen ? menuTrigger.current : (document.activeElement as HTMLElement);
+      openerCaptured.current = true;
     }
     onPanel(next);
     setMenuOpen(false);
