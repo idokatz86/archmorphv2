@@ -495,3 +495,52 @@ test("arrow keys move the focus to the nearest part in that direction and Enter 
   fireEvent.keyDown(element("end"), { key: "Enter" });
   expect(screen.getByRole("heading", { level: 3, name: "End" })).toBeTruthy();
 });
+
+test("the list and the part panel show the product's own icon beside its name", async () => {
+  const graph: GraphData = {
+    nodes: [
+      {
+        id: "app",
+        name: "Application",
+        kind: "aws_ecs_service",
+        provider: "aws",
+        region: null,
+        evidence: { source: "input", status: "observed" },
+      },
+      {
+        id: "mystery",
+        name: "Mystery",
+        kind: "custom_thing",
+        provider: "aws",
+        region: null,
+        evidence: { source: "input", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  const onCatalog = vi.fn();
+  const { container, rerender } = render(
+    <GraphView graph={graph} panelMode="list" onCatalog={onCatalog} />,
+  );
+  await waitFor(() => expect(onCatalog).toHaveBeenCalled());
+  expect(onCatalog.mock.lastCall?.[0].get("aws_ecs_service")?.serviceName).toBe(
+    "Amazon ECS on AWS Fargate",
+  );
+  const list = screen.getByRole("list", { name: "Components" });
+  const icon = list.querySelector('img.part-icon[src="/icons/aws/serverless_container.svg"]');
+  expect(icon?.getAttribute("alt")).toBe("");
+  expect(icon?.getAttribute("width")).toBe("24");
+  expect(icon?.parentElement?.textContent).toBe("Amazon ECS on AWS Fargate");
+  expect(list.querySelectorAll("img.part-icon")).toHaveLength(1);
+  expect(list.querySelectorAll("svg.part-icon")).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Application" }));
+  rerender(<GraphView graph={graph} panelMode="details" onCatalog={onCatalog} />);
+  const panel = screen.getByRole("complementary", { name: "Application" });
+  expect(
+    panel.querySelector('img.part-icon[src="/icons/aws/serverless_container.svg"]'),
+  ).toBeTruthy();
+  expect(container.querySelector("p.part-product")?.textContent).toContain(
+    "Amazon ECS on AWS Fargate",
+  );
+});

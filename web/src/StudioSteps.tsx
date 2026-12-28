@@ -2,7 +2,7 @@ import { Bot, Download, Shuffle } from "lucide-react";
 import { useState } from "react";
 import { changeSummary } from "./answers";
 import type { MorphResult } from "./DesignFiles";
-import type { GraphData } from "./GraphView";
+import { type Catalog, type GraphData, PartProduct } from "./GraphView";
 
 export type Cloud = "aws" | "azure" | "gcp";
 export type RequestState = {
@@ -30,6 +30,7 @@ export function RequestMessage({ request }: { request: RequestState }) {
 export function MorphStep({
   original,
   variant,
+  catalog,
   morphType,
   cloud,
   onMorphType,
@@ -39,6 +40,7 @@ export function MorphStep({
 }: {
   original: GraphData | null;
   variant: MorphResult | null;
+  catalog?: Catalog;
   morphType: "cloud" | "agent-ready";
   cloud: Cloud;
   onMorphType: (value: "cloud" | "agent-ready") => void;
@@ -47,6 +49,7 @@ export function MorphStep({
   request: RequestState;
 }) {
   const summary = variant ? changeSummary(variant, cloud) : null;
+  const nodes = new Map(variant?.graph.nodes.map((node) => [node.id, node]));
   const options = [
     {
       value: "cloud",
@@ -107,6 +110,7 @@ export function MorphStep({
                 {group.lines.map((line) => (
                   <li key={line.id} className="answer-line">
                     <b>{line.name}</b>
+                    <PartProduct node={nodes.get(line.id)} catalog={catalog} />
                     <span className="answer-reason">{line.reason}</span>
                     {line.notes.length > 0 && (
                       <ul>

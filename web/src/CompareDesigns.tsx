@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { cloudNames, namer, plural, readableName } from "./answers";
-import type { GraphConnection, GraphData, GraphNode } from "./GraphView";
+import {
+  type Catalog,
+  type GraphConnection,
+  type GraphData,
+  type GraphNode,
+  PartProduct,
+} from "./GraphView";
 
 type FieldChange = { before: unknown; after: unknown };
 type Change = { id: string; fields: Record<string, FieldChange> };
@@ -67,10 +73,12 @@ function sentence(added: number, removed: number, changed: number) {
 export function CompareDesigns({
   original,
   variant,
+  catalog,
   onSelect,
 }: {
   original: GraphData;
   variant: GraphData;
+  catalog?: Catalog;
   onSelect: (id: string, version: "original" | "variant") => void;
 }) {
   const [result, setResult] = useState<Result | null>(null);
@@ -89,21 +97,34 @@ export function CompareDesigns({
   const afterName = namer(variant);
   const beforeName = namer(original);
   const inVariant = new Set(variant.nodes.map((node) => node.id));
+  const nodeById = new Map(
+    [...original.nodes, ...variant.nodes].map((node) => [node.id, node] as const),
+  );
   const changedFields = new Map<string, Record<string, FieldChange>>();
   for (const change of result?.nodes.changed ?? [])
     changedFields.set(change.id, { ...change.fields });
+  const connectionFields = new Map<string, Record<string, FieldChange>>();
+  for (const change of result?.connections.changed ?? [])
+    connectionFields.set(change.id, { ...change.fields });
   for (const change of result?.evidence_changes ?? []) {
-    if (change.item_type !== "node") continue;
-    changedFields.set(change.id, {
-      ...changedFields.get(change.id),
+    const fields = change.item_type === "node" ? changedFields : connectionFields;
+    fields.set(change.id, {
+      ...fields.get(change.id),
       evidence: { before: change.before, after: change.after },
     });
   }
   const changed = [...changedFields].map(([id, fields]) => ({ id, fields }));
+  const changedConnections = [...connectionFields].map(([id, fields]) => ({ id, fields }));
+  const connectionById = new Map(
+    [...original.connections, ...variant.connections].map((connection) => [
+      connection.id,
+      connection,
+    ]),
+  );
   const connectionCount =
     (result?.connections.added.length ?? 0) +
     (result?.connections.removed.length ?? 0) +
-    (result?.connections.changed.length ?? 0);
+    changedConnections.length;
 
   async function compare() {
     const current = ++sequence.current;
@@ -168,6 +189,7 @@ export function CompareDesigns({
                     <button type="button" onClick={() => onSelect(node.id, "variant")}>
                       {readableName(node.name)}
                     </button>
+                    <PartProduct node={node} catalog={catalog} />
                     <details>
                       <summary>Details</summary>
                       <Values
@@ -191,6 +213,7 @@ export function CompareDesigns({
                     <button type="button" onClick={() => onSelect(node.id, "original")}>
                       {readableName(node.name)}
                     </button>
+                    <PartProduct node={node} catalog={catalog} />
                     <details>
                       <summary>Details</summary>
                       <Values
@@ -217,6 +240,7 @@ export function CompareDesigns({
                     >
                       {afterName(id)}
                     </button>
+                    <PartProduct node={nodeById.get(id)} catalog={catalog} />
                     <ul>
                       {Object.entries(fields).map(([field, value]) => (
                         <li key={field}>{describe(field, value)}</li>
@@ -246,16 +270,27 @@ export function CompareDesigns({
                     Removed: {beforeName(connection.source)} needs {beforeName(connection.target)}
                   </li>
                 ))}
-                {result.connections.changed.map((connection) => (
-                  <li key={`changed-${connection.id}`}>
-                    Changed: a connection
-                    <details>
-                      <summary>Details</summary>
-                      <p>ID: {connection.id}</p>
-                      <Values fields={connection.fields} />
-                    </details>
-                  </li>
-                ))}
+                {changedConnections.map(({ id, fields }) => {
+                  const connection = connectionById.get(id);
+                  return (
+                    <li key={`changed-${id}`}>
+                      Changed:{" "}
+                      {connection
+                        ? `${afterName(connection.source)} needs ${afterName(connection.target)}`
+                        : "a connection"}
+                      <ul>
+                        {Object.entries(fields).map(([field, value]) => (
+                          <li key={field}>{describe(field, value)}</li>
+                        ))}
+                      </ul>
+                      <details>
+                        <summary>Details</summary>
+                        <p>ID: {id}</p>
+                        <Values fields={fields} />
+                      </details>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

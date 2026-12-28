@@ -273,6 +273,7 @@ p {
   z-index: 5;
 }
 .workspace-menu {
+  z-index: 6;
   top: 20px;
   left: 20px;
 }

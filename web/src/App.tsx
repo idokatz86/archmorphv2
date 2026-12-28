@@ -12,7 +12,13 @@ import {
 import { type CaptureKind, type CaptureMode, CaptureStep, detectKind } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
-import { type GraphData, GraphView, type HighlightPath, type NodeAnnotation } from "./GraphView";
+import {
+  type Catalog,
+  type GraphData,
+  GraphView,
+  type HighlightPath,
+  type NodeAnnotation,
+} from "./GraphView";
 import { type Question, StressStep, type TestStage, validMultiplier } from "./StressStep";
 import { type Cloud, MorphStep, type RequestState, type ShipResult, ShipStep } from "./StudioSteps";
 import { type Panel, Workspace } from "./Workspace";
@@ -31,6 +37,7 @@ export function App() {
   const [original, setOriginal] = useState<GraphData | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [variant, setVariant] = useState<MorphResult | null>(null);
+  const [catalog, setCatalog] = useState<Catalog>();
   const [variantDescription, setVariantDescription] = useState("");
   const [version, setVersion] = useState<"original" | "variant">("original");
   const [cloud, setCloud] = useState<Cloud>("azure");
@@ -166,7 +173,7 @@ export function App() {
         : { graph: original, cloud, access: [] };
     void post<MorphResult>("morph", `/api/morph/${morphType}`, body, "", (data) => {
       invalidate("stress", "ship");
-      setVariant(data);
+      setVariant({ ...data, cloud });
       setGraphRevision((revision) => revision + 1);
       setSelection(null);
       setVariantDescription(
@@ -436,6 +443,7 @@ export function App() {
                 <MorphStep
                   original={original}
                   variant={variant}
+                  catalog={catalog}
                   morphType={morphType}
                   cloud={cloud}
                   onMorphType={(value) => {
@@ -453,6 +461,7 @@ export function App() {
               <div hidden={panel !== "test"}>
                 <StressStep
                   graph={graph}
+                  catalog={catalog}
                   stage={testStage}
                   question={question}
                   onChoose={(value) => {
@@ -503,6 +512,7 @@ export function App() {
                     key={graphRevision}
                     original={original}
                     variant={variant.graph}
+                    catalog={catalog}
                     onSelect={(id, next) => {
                       selectVersion(next);
                       setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
@@ -534,6 +544,7 @@ export function App() {
             }
             onNodeSelect={(node) => setPanel(node ? "details" : null)}
             onPanelClose={() => setPanel(null)}
+            onCatalog={setCatalog}
           />
         </Workspace>
       )}

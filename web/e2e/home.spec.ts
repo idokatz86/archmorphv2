@@ -1169,3 +1169,115 @@ test("services show their real product icons and unknown parts a neutral one", a
   await expect(node(page, "random_id.suffix").locator("img")).toHaveCount(0);
   await expect(node(page, "random_id.suffix").locator(".capability-tile svg")).toBeVisible();
 });
+
+test("the list, the part panel and the answers show the same 24 pixel product icon", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("textbox")
+    .fill('resource "aws_sqs_queue" "orders" {}\nresource "random_id" "suffix" {}');
+  await page.getByRole("button", { name: "Show my system" }).click();
+  const expectIcon = async (scope: ReturnType<Page["locator"]>) => {
+    const icon = scope.locator('img.part-icon[src="/icons/aws/queue.svg"]').first();
+    await expect(icon).toHaveAttribute("alt", "");
+    await expect(icon.locator("xpath=following-sibling::span[1]")).toHaveText(/^Amazon SQS\b/);
+    const box = await icon.boundingBox();
+    expect(Math.round(box?.width ?? 0)).toBe(24);
+    expect(Math.round(box?.height ?? 0)).toBe(24);
+  };
+
+  await openMenuItem(page, "View as a list");
+  const list = page.getByRole("list", { name: "Components" });
+  await expectIcon(list);
+  await expect(list.locator("svg.part-icon")).toHaveCount(1);
+  await expect(list.locator("img.part-icon")).toHaveCount(1);
+
+  await node(page, "aws_sqs_queue.orders").click();
+  await expectIcon(page.locator(".node-details"));
+
+  await tools(page).getByRole("button", { name: "Test", exact: true }).click();
+  await page.getByRole("button", { name: question.failure }).click();
+  await pickPart(page, "Orders");
+  await expectIcon(page.getByRole("complementary", { name: "test panel" }));
+});
+
+for (const { width, height } of [
+  { width: 1440, height: 860 },
+  { width: 390, height: 844 },
+]) {
+  test(`after reading a description at ${width} pixels, the first card is below the menu, the dock and the things to check`, async ({
+    page,
+  }, testInfo) => {
+    const evidence = { source: "description", status: "inferred" };
+    const part = (id: string, kind: string) => ({
+      id,
+      name: id,
+      kind,
+      provider: kind === "unknown" ? "other" : "aws",
+      region: null,
+      evidence,
+    });
+    await page.setViewportSize({ width, height });
+    await page.route("**/api/capture/description", (route) =>
+      route.fulfill({
+        json: {
+          nodes: [
+            part("web", "aws_ecs_service"),
+            part("jobs", "aws_sqs_queue"),
+            part("orders", "unknown"),
+          ],
+          connections: [
+            { id: "c1", source: "web", target: "jobs", evidence },
+            { id: "c2", source: "web", target: "orders", evidence },
+          ],
+          warnings: ["Check the queue."],
+        },
+      }),
+    );
+    await page.goto("/");
+    await page.getByRole("textbox", { name: "Terraform" }).fill("A web app that queues jobs");
+    await page.getByRole("button", { name: "Show my system" }).click();
+    const check = page.getByRole("button", { name: /things? to check$/ });
+    await expect(check).toBeVisible();
+    const nodes = page.locator(".react-flow__node");
+    await expect(nodes).toHaveCount(3);
+    const covers = [
+      page.getByRole("button", { name: "Archmorph menu" }),
+      tools(page),
+      check,
+      page.locator(".workspace-actions"),
+    ];
+    await expect(async () => {
+      const boxes = await Promise.all((await nodes.all()).map((item) => item.boundingBox()));
+      const first = boxes.reduce((top, box) => (box && (!top || box.y < top.y) ? box : top));
+      if (!first) throw new Error("A part has no bounds");
+      expect(first.x).toBeGreaterThanOrEqual(0);
+      expect(first.x + first.width).toBeLessThanOrEqual(width);
+      expect(first.y + first.height).toBeLessThanOrEqual(height);
+      for (const cover of covers) {
+        const box = await cover.boundingBox();
+        if (!box) throw new Error("A control has no bounds");
+        const apart =
+          first.x >= box.x + box.width ||
+          box.x >= first.x + first.width ||
+          first.y >= box.y + box.height ||
+          box.y >= first.y + first.height;
+        expect(apart).toBe(true);
+      }
+    }).toPass();
+    await page.screenshot({ path: testInfo.outputPath(`description-${width}.png`) });
+
+    await page.getByRole("button", { name: "Archmorph menu" }).click();
+    for (const item of await page.locator(".menu-popover button").all()) {
+      const covered = await item.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return !element.contains(top);
+      });
+      expect(covered, (await item.textContent()) ?? "").toBe(false);
+    }
+    await page.getByRole("button", { name: "View as a list", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Components" })).toBeVisible();
+  });
+}

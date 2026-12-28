@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight, FlaskConical, Gauge, ShieldAlert, Unplug } from "lucide-react";
+import { useEffect, useRef } from "react";
 import {
   type Answer,
   type FailureType,
@@ -10,7 +11,7 @@ import {
   tagInfo,
   toneIcons,
 } from "./answers";
-import type { GraphData } from "./GraphView";
+import { type Catalog, type GraphData, type GraphNode, PartProduct } from "./GraphView";
 import { RequestMessage, type RequestState } from "./StudioSteps";
 
 export type { Answer, Question } from "./answers";
@@ -47,10 +48,14 @@ export function validMultiplier(value: string) {
 
 function Item({
   line,
+  node,
+  catalog,
   active,
   onFocusLine,
 }: {
   line: Line;
+  node?: GraphNode;
+  catalog?: Catalog;
   active: boolean;
   onFocusLine: (line: Line) => void;
 }) {
@@ -69,6 +74,7 @@ function Item({
         </span>
         <span>
           <b>{line.name}</b>
+          <PartProduct node={node} catalog={catalog} />
           <span className="answer-reason">{line.reason}</span>
           {line.notes.map((note) => (
             <span key={note} className="answer-note">
@@ -83,15 +89,20 @@ function Item({
 
 export function AnswerView({
   summary,
+  graph,
+  catalog,
   focus,
   onFocusLine,
   onReceiver,
 }: {
   summary: Summary;
+  graph?: GraphData | null;
+  catalog?: Catalog;
   focus: string | null;
   onFocusLine: (line: Line) => void;
   onReceiver: (id: string) => void;
 }) {
+  const nodes = new Map(graph?.nodes.map((node) => [node.id, node]));
   return (
     <>
       <h3 className="answer-sentence">{summary.sentence}</h3>
@@ -111,6 +122,8 @@ export function AnswerView({
               <Item
                 key={line.id}
                 line={line}
+                node={nodes.get(line.id)}
+                catalog={catalog}
                 active={focus === line.id}
                 onFocusLine={onFocusLine}
               />
@@ -126,6 +139,7 @@ export function AnswerView({
               <li key={receiver.id} className="answer-receiver">
                 <span>
                   <b>{receiver.name}</b>
+                  <PartProduct node={nodes.get(receiver.id)} catalog={catalog} />
                   <span className="answer-reason">{receiver.reason}</span>
                 </span>
                 <button
@@ -146,6 +160,7 @@ export function AnswerView({
 
 export function StressStep({
   graph,
+  catalog,
   stage,
   question,
   onChoose,
@@ -162,6 +177,7 @@ export function StressStep({
   request,
 }: {
   graph: GraphData | null;
+  catalog?: Catalog;
   stage: TestStage;
   question: Question;
   onChoose: (value: Question) => void;
@@ -187,11 +203,20 @@ export function StressStep({
   const summary = graph && stress ? summarize(graph, stress) : null;
   const canPick = question !== "traffic" || validMultiplier(multiplier);
   const custom = !["2", "5", "10"].includes(multiplier);
+  const titleRef = useRef<HTMLHeadingElement & HTMLParagraphElement>(null);
+  const shownStage = useRef(stage);
+  useEffect(() => {
+    if (shownStage.current === stage) return;
+    shownStage.current = stage;
+    titleRef.current?.focus();
+  }, [stage]);
 
   if (stage === "choose") {
     return (
       <section className="studio-step stress-step" aria-labelledby="stress-title">
-        <h3 id="stress-title">What do you want to know?</h3>
+        <h3 id="stress-title" ref={titleRef} tabIndex={-1}>
+          What do you want to know?
+        </h3>
         {!graph?.nodes.length && <p>Show your system first. It has no parts yet.</p>}
         {choices.map((item) => (
           <button
@@ -221,7 +246,9 @@ export function StressStep({
         <button type="button" className="back-action" onClick={onBack}>
           <ChevronLeft size={18} aria-hidden="true" /> Other questions
         </button>
-        <h3 id="stress-title">{choice.title}</h3>
+        <h3 id="stress-title" ref={titleRef} tabIndex={-1}>
+          {choice.title}
+        </h3>
         {question === "traffic" && (
           <fieldset className="multiplier-choice">
             <legend>How much more traffic?</legend>
@@ -306,13 +333,15 @@ export function StressStep({
 
   return (
     <section className="studio-step stress-step" aria-labelledby="stress-title">
-      <p className="answer-kick" id="stress-title">
+      <p className="answer-kick" id="stress-title" ref={titleRef} tabIndex={-1}>
         <FlaskConical size={16} aria-hidden="true" /> {summary?.title ?? choice.title}
       </p>
       <RequestMessage request={request} />
       {summary && (
         <AnswerView
           summary={summary}
+          graph={graph}
+          catalog={catalog}
           focus={focus}
           onFocusLine={onFocusLine}
           onReceiver={onReceiver}

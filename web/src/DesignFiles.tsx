@@ -18,6 +18,8 @@ export type MorphResult = {
   graph: GraphData;
   report?: { entries: MorphEntry[] };
   added?: { node_id: string; risk: string; control: string }[];
+  /** The cloud chosen when this version was made. */
+  cloud?: Cloud;
 };
 
 export type Design = {
@@ -48,6 +50,8 @@ const strings = (value: unknown): value is string[] =>
 
 function isMorph(value: unknown): value is MorphResult {
   if (!isRecord(value) || !isGraph(value.graph)) return false;
+  if (value.cloud !== undefined && !["aws", "azure", "gcp"].includes(value.cloud as string))
+    return false;
   if (
     value.report !== undefined &&
     (!isRecord(value.report) ||

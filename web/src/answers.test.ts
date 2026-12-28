@@ -107,6 +107,24 @@ test("failure: weakened and unknown-location parts are separate and named as suc
   expect(summary.bar).toEqual(["stops", "weakened", "unknown", "fine", "fine", "fine"]);
 });
 
+test("failure: a weakened part with an unknown location says it might stop", () => {
+  const summary = failureSummary(
+    graph,
+    { type: "zone", value: "a" },
+    {
+      affected: [{ node_id: "mail", status: "degraded", path: ["orders", "mail"] }],
+      unknown: ["mail"],
+      total: 6,
+      affected_count: 1,
+      unaffected_count: 5,
+    },
+  );
+  expect(summary.groups.map((group) => group.title)).toEqual(["Weakened"]);
+  expect(summary.groups[0]?.lines[0]?.notes).toEqual([
+    "Its zones are not recorded, so it might stop too",
+  ]);
+});
+
 test("failure: none affected", () => {
   const summary = failureSummary(
     graph,
@@ -227,8 +245,18 @@ test("traffic: one part, settings only, and nothing affected", () => {
     affected: [effect("paid", ["paid"], "check_limits")],
   });
   expect(fine.sentence).toBe(
-    "If traffic to Paid orders grows 10 times, every part should cope within its limits.",
+    "If traffic to Paid orders grows 10 times, 1 part should cope within its limits.",
   );
+  const quiet = trafficSummary(graph, "paid", {
+    multiplier: 10,
+    assumption: "a",
+    affected: [effect("paid", ["paid"], "not_affected")],
+  });
+  expect(quiet.sentence).toBe(
+    "If traffic to Paid orders grows 10 times, no part it reaches needs to scale.",
+  );
+  expect(quiet.groups[0]?.title).toBe("Not affected by traffic");
+  expect(quiet.groups[0]?.lines[0]?.tag).toBeUndefined();
   const unknown = trafficSummary(graph, "mail", {
     multiplier: 2,
     assumption: "a",
@@ -277,6 +305,35 @@ test("change: says how many parts move and lists no match first", () => {
     "Stays the same",
   ]);
   expect(summary.groups[1]?.lines[0]?.notes).toEqual(["Scaling differs."]);
+});
+
+test("change: counts only parts that move, in the cloud the version was made for", () => {
+  const entry = (node_id: string, verdict: string) => ({
+    node_id,
+    original_kind: "a",
+    new_kind: "b",
+    verdict,
+    differences: [],
+    location_required: false,
+  });
+  const summary = changeSummary(
+    {
+      graph,
+      cloud: "gcp",
+      report: {
+        entries: [
+          entry("front", "equivalent"),
+          entry("shop", "unchanged"),
+          entry("orders", "unchanged"),
+          entry("mail", "unsupported"),
+        ],
+      },
+    },
+    "azure",
+  );
+  expect(summary.sentence).toBe(
+    "1 of 4 parts move to Google Cloud. 1 has no match. 2 are already there.",
+  );
 });
 
 test("change: explains each part added for AI agents in one sentence", () => {

@@ -161,7 +161,9 @@ export function failureSummary(
   const name = namer(graph);
   const total = data.total ?? graph.nodes.length;
   const affectedIds = new Set(data.affected.map((effect) => effect.node_id));
+  const unknownIds = new Set(data.unknown);
   const unknown = data.unknown.filter((id) => !affectedIds.has(id));
+  const location = failure.type === "zone" ? "zones are" : "region is";
   const stops: Line[] = [];
   const weakened: Line[] = [];
   for (const effect of data.affected) {
@@ -178,11 +180,15 @@ export function failureSummary(
     } else {
       reason = `It runs in zone ${failure.value} and in other zones`;
     }
+    const notes = inferred(graph, effect.path) ? [inferredNote] : [];
+    if (effect.status !== "failed" && unknownIds.has(effect.node_id)) {
+      notes.push(`Its ${location} not recorded, so it might stop too`);
+    }
     const line: Line = {
       id: effect.node_id,
       name: name(effect.node_id),
       reason,
-      notes: inferred(graph, effect.path) ? [inferredNote] : [],
+      notes,
       tag:
         effect.status === "degraded"
           ? "weakened"
@@ -196,7 +202,7 @@ export function failureSummary(
   const unknownLines: Line[] = unknown.map((id) => ({
     id,
     name: name(id),
-    reason: `Its ${failure.type === "zone" ? "zones are" : "region is"} not recorded, so it might stop too`,
+    reason: `Its ${location} not recorded, so it might stop too`,
     notes: [],
     tag: "unknownLocation",
     path: [id],
@@ -368,7 +374,7 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
               "which gets it from",
             ),
       notes,
-      tag: group?.tag ?? "unknownType",
+      tag: group ? group.tag : "unknownType",
       path: effect.path,
     };
     const status = group?.status ?? "unknown";
@@ -378,6 +384,7 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
   const bottlenecks = lines.get("likely_bottleneck") ?? [];
   const settings = lines.get("needs_configuration")?.length ?? 0;
   const unknown = lines.get("unknown")?.length ?? 0;
+  const cope = lines.get("check_limits")?.length ?? 0;
   const head = `If traffic to ${name(startId)} grows ${times(data.multiplier)}`;
   let sentence: string;
   if (bottlenecks[0]) {
@@ -389,8 +396,10 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
     sentence = `${head}, no part is a likely bottleneck, but ${settings} ${plural(settings, "needs a setting", "need a setting")} to keep up.`;
   } else if (unknown) {
     sentence = `${head}, no known part is a bottleneck.`;
+  } else if (cope) {
+    sentence = `${head}, ${cope} ${plural(cope, "part", "parts")} should cope within ${plural(cope, "its", "their")} limits.`;
   } else {
-    sentence = `${head}, every part should cope within its limits.`;
+    sentence = `${head}, no part it reaches needs to scale.`;
   }
   if (unknown) {
     sentence += ` ${unknown} ${plural(unknown, "part is", "parts are")} of unknown type and ${plural(unknown, "was", "were")} not checked.`;
@@ -447,6 +456,7 @@ export function changeSummary(
     graph: GraphData;
     report?: { entries: MorphEntry[] };
     added?: { node_id: string }[];
+    cloud?: string;
   },
   fallbackCloud: string,
 ): ChangeSummary {
@@ -454,11 +464,11 @@ export function changeSummary(
   const nodes = new Map(variant.graph.nodes.map((node) => [node.id, node]));
   if (variant.report) {
     const entries = variant.report.entries;
-    const moved = entries.find(
-      (entry) => entry.verdict !== "unchanged" && entry.verdict !== "unsupported",
+    const moved = entries.filter(
+      (entry) => entry.verdict === "equivalent" || entry.verdict === "works_with_changes",
     );
-    const cloud =
-      cloudNames[nodes.get(moved?.node_id ?? "")?.provider ?? fallbackCloud] ?? fallbackCloud;
+    const target = variant.cloud ?? nodes.get(moved[0]?.node_id ?? "")?.provider ?? fallbackCloud;
+    const cloud = cloudNames[target] ?? target;
     const line = (entry: MorphEntry, reason: string, notes: string[] = []): Line => ({
       id: entry.node_id,
       name: name(entry.node_id),
@@ -469,8 +479,10 @@ export function changeSummary(
     const unsupported = entries.filter((entry) => entry.verdict === "unsupported");
     const total = entries.length;
     const u = unsupported.length;
-    let sentence = `${total - u} of ${total} ${plural(total, "part moves", "parts move")} to ${cloud}.`;
+    const there = entries.filter((entry) => entry.verdict === "unchanged").length;
+    let sentence = `${moved.length} of ${total} ${plural(total, "part moves", "parts move")} to ${cloud}.`;
     if (u) sentence += ` ${u} ${plural(u, "has", "have")} no match.`;
+    if (there) sentence += ` ${there} ${plural(there, "is", "are")} already there.`;
     const sorted = (list: MorphEntry[]) =>
       [...list].sort((a, b) => name(a.node_id).localeCompare(name(b.node_id)));
     return {

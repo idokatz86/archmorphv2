@@ -157,12 +157,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-type CatalogMatch = {
+export type CatalogMatch = {
   capability: CapabilityKind;
   capabilityName?: string;
   serviceName?: string;
   productIcon?: string;
 };
+export type Catalog = Map<string, CatalogMatch>;
 
 function capabilityMap(value: unknown): Map<string, CatalogMatch> {
   const map = new Map<string, CatalogMatch>();
@@ -226,6 +227,39 @@ const specificIcons: Record<string, LucideIcon> = {
   serverless_container: Box,
   load_balancer: GitFork,
 };
+
+/** A product's own icon at 24 pixels, or the neutral icon of a part without a product. */
+export function PartIcon({ match }: { match?: CatalogMatch }) {
+  const [brokenIcon, setBrokenIcon] = useState<string>();
+  const productIcon = match?.productIcon === brokenIcon ? undefined : match?.productIcon;
+  const Icon =
+    specificIcons[match?.capabilityName ?? ""] ?? capabilityIcons[match?.capability ?? "other"];
+  return productIcon ? (
+    <img
+      className="part-icon"
+      src={productIcon}
+      alt=""
+      width={24}
+      height={24}
+      draggable={false}
+      onError={() => setBrokenIcon(productIcon)}
+    />
+  ) : (
+    <Icon className="part-icon" size={24} aria-hidden="true" focusable="false" />
+  );
+}
+
+/** The icon of a part with the name of its product beside it. */
+export function PartProduct({ node, catalog }: { node?: GraphNode; catalog?: Catalog }) {
+  if (!node) return null;
+  const match = catalog?.get(node.kind);
+  return (
+    <span className="part-product">
+      <PartIcon match={match} />
+      <span>{match?.serviceName ?? node.kind}</span>
+    </span>
+  );
+}
 
 const verdictBadges: Record<
   string,
@@ -628,7 +662,7 @@ function GraphCanvas({
       nodes: focusKey.split("\n").map((id) => ({ id })),
       padding: vertical
         ? { top: `${topInset(canvas) + 16}px`, right: "16px", bottom: "16px", left: "16px" }
-        : { top: "96px", right: "420px", bottom: "120px", left: "48px" },
+        : { top: "96px", right: "48px", bottom: "120px", left: "48px" },
       minZoom: 0.00001,
       maxZoom: 1,
       duration: prefersReducedMotion ? 0 : 200,
@@ -802,6 +836,7 @@ export function GraphView({
   paths,
   focusPath,
   onPick,
+  onCatalog,
 }: {
   graph: unknown;
   annotations?: Record<string, NodeAnnotation>;
@@ -815,6 +850,8 @@ export function GraphView({
   focusPath?: HighlightPath | null;
   /** When set, choosing a part picks it for a test instead of opening it. */
   onPick?: (id: string) => void;
+  /** Receives the catalog once it is read, so other panels can show the same icons. */
+  onCatalog?: (catalog: Catalog) => void;
 }) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -867,6 +904,10 @@ export function GraphView({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (catalogState === "ready") onCatalog?.(capabilities);
+  }, [capabilities, catalogState, onCatalog]);
 
   const viewRef = useRef<HTMLElement>(null);
   const returnTo = useRef<string | null>(null);
@@ -1048,7 +1089,8 @@ export function GraphView({
   function partDetails(node: GraphNode) {
     const annotation = annotations[node.id];
     const match = capabilities.get(node.kind);
-    const service = match?.serviceName ?? (match ? readable(match.capabilityName) : undefined);
+    const service =
+      match?.serviceName ?? (match?.capabilityName ? readable(match.capabilityName) : undefined);
     const newService = serviceOf(annotation?.newKind ?? "") ?? "a matching service";
     const needs = dependencies.map((connection) => connection.target);
     const neededBy = dependents.map((connection) => connection.source);
@@ -1060,12 +1102,15 @@ export function GraphView({
     const name = (id: string) => readableName(nodeById.get(id)?.name ?? id);
     return (
       <>
-        <p>
-          {service ?? "Unknown type"}
-          {match ? ` · ${capabilityLabels[capabilityGroups[match.capabilityName] ?? "other"]}` : ""}
-          {" · "}
-          {readableProvider(node.provider)}
-          {node.region ? `, ${node.region}` : ", location not recorded"}
+        <p className="part-product">
+          <PartIcon match={match} />
+          <span>
+            {service ?? "Unknown type"}
+            {match ? ` · ${capabilityLabels[match.capability]}` : ""}
+            {" · "}
+            {readableProvider(node.provider)}
+            {node.region ? `, ${node.region}` : ", location not recorded"}
+          </span>
         </p>
         {annotation?.tag && (
           <p className="part-test">
@@ -1186,7 +1231,7 @@ export function GraphView({
                 >
                   {readableName(node.name)}
                 </button>{" "}
-                <span>{capabilities.get(node.kind)?.serviceName ?? node.kind}</span>
+                <PartProduct node={node} catalog={capabilities} />
               </span>
               <small>
                 {[
