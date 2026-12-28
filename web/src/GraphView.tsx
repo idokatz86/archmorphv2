@@ -280,6 +280,10 @@ function readableProvider(provider: Provider) {
   return readable(provider);
 }
 
+function readableName(name: string) {
+  return name.replaceAll("_", " ").replace(/^./, (letter) => letter.toLocaleUpperCase());
+}
+
 function ServiceNode({ data }: NodeProps<FlowNode>) {
   const Icon = specificIcons[data.capabilityName ?? ""] ?? capabilityIcons[data.capability];
   const notes: string[] = [];
@@ -349,7 +353,7 @@ function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNo
       width: nodeWidth,
       height: nodeHeight,
       data: {
-        label: node.name,
+        label: readableName(node.name),
         kind: node.kind,
         provider: readableProvider(node.provider),
         region: node.region ?? "Region not specified",

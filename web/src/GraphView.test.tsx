@@ -91,6 +91,25 @@ test("explains when a graph has no components", () => {
   expect(screen.getByText(/This graph is empty/)).toBeTruthy();
 });
 
+test("shows readable part names while retaining the exact name in details", () => {
+  const graph: GraphData = {
+    nodes: [
+      {
+        id: "queue",
+        name: "paid_orders",
+        kind: "aws_sqs_queue",
+        provider: "aws",
+        region: null,
+        evidence: { source: "main.tf", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  const { container } = render(<GraphView graph={graph} initialSelectedId="queue" />);
+  expect(container.querySelector(".graph-node-name")?.textContent).toBe("Paid orders");
+  expect(container.querySelector(".node-details")?.textContent).toContain("paid_orders");
+});
+
 test("explains when graph data does not match the graph format", () => {
   render(<GraphView graph={{ nodes: [{ id: "orphan" }], connections: [] }} />);
 

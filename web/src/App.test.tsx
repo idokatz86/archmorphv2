@@ -224,10 +224,10 @@ test("a late capture cannot replace a newer capture", async () => {
     }),
   });
   await act(async () => pending[1]?.(response("newer")));
-  expect(screen.getByText("newer")).toBeTruthy();
+  expect(screen.getByText("Newer")).toBeTruthy();
   await act(async () => pending[0]?.(response("older")));
-  expect(screen.getByText("newer")).toBeTruthy();
-  expect(screen.queryByText("older")).toBeNull();
+  expect(screen.getByText("Newer")).toBeTruthy();
+  expect(screen.queryByText("Older")).toBeNull();
 });
 
 test("only changes to an operation's inputs invalidate its pending response", async () => {

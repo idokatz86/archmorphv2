@@ -14,18 +14,18 @@ const webShopTerraform = `provider "aws" {
   region = "us-east-1"
 }
 
-resource "aws_lb" "shop" {}
+resource "aws_lb" "front_door" {}
 resource "aws_ecs_service" "shop" {
-  load_balancer = aws_lb.shop.arn
-  database = aws_db_instance.shop.id
-  bucket = aws_s3_bucket.shop.id
-  queue = aws_sqs_queue.orders.id
+  load_balancer = aws_lb.front_door.arn
+  database = aws_db_instance.orders.id
+  bucket = aws_s3_bucket.receipts.id
+  queue = aws_sqs_queue.paid_orders.id
 }
-resource "aws_db_instance" "shop" {}
-resource "aws_s3_bucket" "shop" {}
-resource "aws_sqs_queue" "orders" {}
-resource "aws_lambda_function" "fulfillment" {
-  queue = aws_sqs_queue.orders.id
+resource "aws_db_instance" "orders" {}
+resource "aws_s3_bucket" "receipts" {}
+resource "aws_sqs_queue" "paid_orders" {}
+resource "aws_lambda_function" "send_receipt" {
+  queue = aws_sqs_queue.paid_orders.id
 }
 `;
 
@@ -51,19 +51,19 @@ const claimsTerraform = `provider "azurerm" {
   features {}
 }
 
-resource "azurerm_service_plan" "claims" {
+resource "azurerm_service_plan" "app_plan" {
   name = "claims-plan"
 }
-resource "azurerm_linux_web_app" "claims" {
+resource "azurerm_linux_web_app" "claims_app" {
   name = "claims-app"
-  service_plan_id = azurerm_service_plan.claims.id
-  storage_account = azurerm_storage_account.claims.id
-  queue = azurerm_servicebus_queue.claims.id
+  service_plan_id = azurerm_service_plan.app_plan.id
+  storage_account = azurerm_storage_account.claim_documents.id
+  queue = azurerm_servicebus_queue.pending_claims.id
 }
-resource "azurerm_storage_account" "claims" {
+resource "azurerm_storage_account" "claim_documents" {
   name = "claimstorage"
 }
-resource "azurerm_servicebus_queue" "claims" {
+resource "azurerm_servicebus_queue" "pending_claims" {
   name = "claims"
 }
 `;
