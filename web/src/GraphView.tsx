@@ -83,6 +83,7 @@ type GraphNodeData = {
   capability: CapabilityKind;
   capabilityName?: string;
   serviceName: string | null;
+  dimmed?: boolean;
   annotation?: NodeAnnotation;
 };
 
@@ -288,10 +289,8 @@ function readableName(name: string) {
 function ServiceNode({ data }: NodeProps<FlowNode>) {
   const Icon = specificIcons[data.capabilityName ?? ""] ?? capabilityIcons[data.capability];
   const notes: string[] = [];
-  if (data.annotation?.status) {
-    notes.push(
-      `${data.annotation.status === "failed" ? "✕" : "△"} ${readable(data.annotation.status)}`,
-    );
+  if (data.annotation?.status === "degraded") {
+    notes.push("△ Degraded");
   }
   if (data.annotation?.unknown) notes.push("? Unknown location");
   if (!notes.length && data.annotation?.result) notes.push(`◆ ${readable(data.annotation.result)}`);
@@ -301,7 +300,7 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
   const note = notes.join(" · ");
   return (
     <div
-      className={`graph-node capability-${data.capability} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : data.annotation?.result ? "result" : "none")}`}
+      className={`graph-node capability-${data.capability} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : data.annotation?.result ? "result" : "none")}${data.dimmed ? " impact-dimmed" : ""}`}
     >
       <Handle type="target" position={Position.Left} aria-label="Incoming dependency" />
       <div className="graph-node-main">
@@ -318,6 +317,7 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
           {note}
         </span>
       )}
+      {data.annotation?.status === "failed" && <span className="failure-badge">× Stops</span>}
       <Handle type="source" position={Position.Right} aria-label="Outgoing dependency" />
     </div>
   );
@@ -503,6 +503,7 @@ export function GraphView({
   panelMode,
   onNodeSelect,
   onPanelClose,
+  failureHighlight = false,
 }: {
   graph: unknown;
   annotations?: Record<string, NodeAnnotation>;
@@ -510,6 +511,7 @@ export function GraphView({
   panelMode?: GraphPanelMode;
   onNodeSelect?: (node: GraphNode | null) => void;
   onPanelClose?: () => void;
+  failureHighlight?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
@@ -609,11 +611,12 @@ export function GraphView({
             capabilityName: catalogMatch?.capabilityName,
             serviceName: catalogMatch?.serviceName ?? null,
             annotation: annotations[node.id],
+            dimmed: failureHighlight && !annotations[node.id]?.status,
           },
           ariaLabel: `${node.data.label}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}`,
         };
       }),
-    [layout, selectedId, annotations, capabilities],
+    [layout, selectedId, annotations, capabilities, failureHighlight],
   );
   const flowEdges = visibleConnections.map((connection) => ({
     id: connection.id,

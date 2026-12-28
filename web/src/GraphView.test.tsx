@@ -200,7 +200,7 @@ test("updates annotations without recomputing graph layout", () => {
   const count = layout.mock.calls.length;
   rerender(<GraphView graph={graph} annotations={{ service: { status: "failed" } }} />);
   expect(layout).toHaveBeenCalledTimes(count);
-  expect(container.querySelector(".impact-failed")?.textContent).toContain("Failed");
+  expect(container.querySelector(".impact-failed")?.textContent).toContain("Stops");
   unmount();
   layout.mockRestore();
 });

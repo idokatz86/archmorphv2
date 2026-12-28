@@ -141,7 +141,24 @@
 }
 
 .graph-node.impact-failed {
-  border: 4px double #b3261e;
+  border-color: var(--color-danger);
+  background: #fdebe7;
+}
+
+.graph-node.impact-dimmed {
+  opacity: 0.45;
+}
+
+.failure-badge {
+  position: absolute;
+  top: -10px;
+  right: 8px;
+  padding: 2px 8px;
+  color: #fff;
+  background: var(--color-danger);
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 700;
 }
 
 .graph-node.impact-degraded {

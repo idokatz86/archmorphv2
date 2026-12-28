@@ -267,10 +267,10 @@ export function App() {
       annotations[part.node_id] = { verdict: "added", differences: [part.risk, part.control] };
     }
   }
-  for (const id of stress?.kind === "failure" ? stress.data.unknown : []) {
+  for (const id of panel === "test" && stress?.kind === "failure" ? stress.data.unknown : []) {
     annotations[id] = { ...annotations[id], unknown: true };
   }
-  for (const effect of stress?.kind === "failure" ? stress.data.affected : []) {
+  for (const effect of panel === "test" && stress?.kind === "failure" ? stress.data.affected : []) {
     annotations[effect.node_id] = {
       ...annotations[effect.node_id],
       status: effect.status,
@@ -519,6 +519,7 @@ export function App() {
             key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
             graph={graph}
             annotations={annotations}
+            failureHighlight={panel === "test" && stress?.kind === "failure"}
             initialSelectedId={selection?.id}
             panelMode={
               panel === "details" || panel === "list" || panel === "search" ? panel : "none"
