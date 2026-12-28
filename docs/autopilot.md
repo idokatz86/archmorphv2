@@ -46,7 +46,7 @@ The conductor needs its own GitHub App, because a merge made with the standard A
 
 - If GitHub refuses to start held CI, click **Approve and run workflows** on the pull request.
 - Copilot code review often finds new, rarer cases on every round. It cannot tell when to stop, so a person sometimes has to resolve a comment or move it to an issue.
-- Agent Merge does not reliably fix conflicts. Asking `@copilot` in a comment does.
+- Agent Merge does not reliably fix conflicts. Asking `@copilot` in a comment does. A comment runs the default agent, though. Larger follow-up work starts as a task that names the agent and the branch.
 - Automated checks can miss a bad design. Read the merged changes regularly.
 - An agent can still write weak tests in unprotected test files. Code review and the evaluation set are the defence.
 - Two changes can pass separately and fail together. CI on `main` catches that, and the conductor reverts it.
