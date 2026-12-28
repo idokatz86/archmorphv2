@@ -1,8 +1,9 @@
 import {
   Background,
+  type BuiltInEdge,
   ControlButton,
   Controls,
-  type Edge,
+  getNodesBounds,
   Handle,
   MarkerType,
   type Node,
@@ -11,6 +12,7 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  type SmoothStepPathOptions,
   useReactFlow,
 } from "@xyflow/react";
 import dagre from "dagre";
@@ -84,7 +86,6 @@ type GraphNodeData = {
   capabilityName?: string;
   serviceName: string | null;
   dimmed?: boolean;
-  vertical?: boolean;
   annotation?: NodeAnnotation;
 };
 
@@ -96,6 +97,9 @@ const providers: Provider[] = ["aws", "azure", "gcp", "other"];
 const statuses: EvidenceStatus[] = ["observed", "inferred", "stated"];
 const nodeWidth = 224;
 const nodeHeight = 80;
+const phoneNodeWidth = 192;
+const phoneColumnGap = 40;
+const phoneBlockGap = 56;
 
 const capabilityLabels: Record<CapabilityKind, string> = {
   runs: "Runs things",
@@ -304,8 +308,15 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
       className={`graph-node capability-${data.capability} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : data.annotation?.result ? "result" : "none")}${data.dimmed ? " impact-dimmed" : ""}`}
     >
       <Handle
+        id="left-target"
         type="target"
-        position={data.vertical ? Position.Right : Position.Left}
+        position={Position.Left}
+        aria-label="Incoming dependency"
+      />
+      <Handle
+        id="right-target"
+        type="target"
+        position={Position.Right}
         aria-label="Incoming dependency"
       />
       <div className="graph-node-main">
@@ -323,12 +334,54 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
         </span>
       )}
       {data.annotation?.status === "failed" && <span className="failure-badge">× Stops</span>}
-      <Handle type="source" position={Position.Right} aria-label="Outgoing dependency" />
+      <Handle
+        id="left-source"
+        type="source"
+        position={Position.Left}
+        aria-label="Outgoing dependency"
+      />
+      <Handle
+        id="right-source"
+        type="source"
+        position={Position.Right}
+        aria-label="Outgoing dependency"
+      />
     </div>
   );
 }
 
 const nodeTypes = { service: ServiceNode };
+
+// On phones, a line between the two columns stays in the gap. A line within one column runs
+// along that column's outer side, each in its own lane, so it never passes behind a card.
+function route(
+  vertical: boolean,
+  sourceX: number,
+  targetX: number,
+  lanes: { left: number; right: number },
+):
+  | { sourceHandle: string; targetHandle: string; type: "default" }
+  | {
+      sourceHandle: string;
+      targetHandle: string;
+      type: "smoothstep";
+      pathOptions: SmoothStepPathOptions;
+    } {
+  if (!vertical || sourceX < targetX) {
+    return { sourceHandle: "right-source", targetHandle: "left-target", type: "default" };
+  }
+  if (sourceX > targetX) {
+    return { sourceHandle: "left-source", targetHandle: "right-target", type: "default" };
+  }
+  const side = sourceX === 0 ? "left" : "right";
+  const lane = lanes[side]++;
+  return {
+    sourceHandle: `${side}-source`,
+    targetHandle: `${side}-target`,
+    type: "smoothstep",
+    pathOptions: { offset: 16 + lane * 10, borderRadius: 12 },
+  };
+}
 
 function layoutNodes(
   nodes: GraphNode[],
@@ -338,7 +391,7 @@ function layoutNodes(
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
-  layout.setGraph({ rankdir: vertical ? "TB" : "LR", nodesep: 36, ranksep: 76 });
+  layout.setGraph({ rankdir: "LR", nodesep: vertical ? 24 : 36, ranksep: 76 });
 
   for (const node of nodes) {
     layout.setNode(layoutIds.get(node.id) as string, { width: nodeWidth, height: nodeHeight });
@@ -351,16 +404,39 @@ function layoutNodes(
   }
   dagre.layout(layout);
 
+  // Phones fold the left-to-right ranks into two columns: even ranks on the left and odd ranks
+  // on the right, two ranks per block. Lines then cross the gap between the columns instead of
+  // passing behind cards.
+  const centers = nodes.map((node) => layout.node(layoutIds.get(node.id) as string));
+  const ranks = [...new Set(centers.map((center) => Math.round(center.x)))].sort((a, b) => a - b);
+  const rankOf = (index: number) => ranks.indexOf(Math.round(centers[index]?.x ?? 0));
+  const blockTops: number[] = [];
+  const blockBottoms: number[] = [];
+  centers.forEach((center, index) => {
+    const block = Math.floor(rankOf(index) / 2);
+    blockTops[block] = Math.min(blockTops[block] ?? Infinity, center.y - nodeHeight / 2);
+    blockBottoms[block] = Math.max(blockBottoms[block] ?? -Infinity, center.y + nodeHeight / 2);
+  });
+  const blockOffsets: number[] = [];
+  let nextTop = 0;
+  for (let block = 0; block < blockTops.length; block += 1) {
+    blockOffsets[block] = nextTop - (blockTops[block] ?? 0);
+    nextTop += (blockBottoms[block] ?? 0) - (blockTops[block] ?? 0) + phoneBlockGap;
+  }
+
   return nodes.map((node, index) => {
-    const position = layout.node(layoutIds.get(node.id) as string);
+    const position = centers[index] ?? { x: 0, y: 0 };
+    const rank = rankOf(index);
     return {
       id: node.id,
       type: "service",
-      position: {
-        x: vertical ? 0 : position.x - nodeWidth / 2,
-        y: vertical ? index * (nodeHeight + 32) : position.y - nodeHeight / 2,
-      },
-      width: nodeWidth,
+      position: vertical
+        ? {
+            x: (rank % 2) * (phoneNodeWidth + phoneColumnGap),
+            y: position.y - nodeHeight / 2 + (blockOffsets[Math.floor(rank / 2)] ?? 0),
+          }
+        : { x: position.x - nodeWidth / 2, y: position.y - nodeHeight / 2 },
+      width: vertical ? phoneNodeWidth : nodeWidth,
       height: nodeHeight,
       data: {
         label: readableName(node.name),
@@ -369,13 +445,16 @@ function layoutNodes(
         region: node.region ?? "Region not specified",
         status: node.evidence.status,
         capability: "other",
-        vertical,
         serviceName: null,
       },
       ariaLabel: `${node.name}, ${readable(node.kind)}, ${capabilityLabels.other}${node.evidence.status === "observed" ? "" : `, ${readable(node.evidence.status)}`}`,
       className: `evidence-${node.evidence.status}`,
     };
   });
+}
+
+function topInset(element: HTMLElement) {
+  return Number.parseFloat(getComputedStyle(element).getPropertyValue("--graph-top-inset")) || 0;
 }
 
 function GraphCanvas({
@@ -385,7 +464,7 @@ function GraphCanvas({
   vertical,
 }: {
   nodes: FlowNode[];
-  edges: Edge[];
+  edges: BuiltInEdge[];
   onSelect: (id: string | null) => void;
   vertical: boolean;
 }) {
@@ -416,9 +495,10 @@ function GraphCanvas({
         if (!selected || !size.width || !size.height) return;
         const left = selected.position.x * viewport.zoom + viewport.x;
         const top = selected.position.y * viewport.zoom + viewport.y;
-        const right = left + nodeWidth * viewport.zoom;
+        const right = left + (selected.width ?? nodeWidth) * viewport.zoom;
         const bottom = top + nodeHeight * viewport.zoom;
         const margin = 24;
+        const topMargin = Math.max(margin, topInset(canvasElement));
         const dx =
           left < margin
             ? margin - left
@@ -426,8 +506,8 @@ function GraphCanvas({
               ? size.width - margin - right
               : 0;
         const dy =
-          top < margin
-            ? margin - top
+          top < topMargin
+            ? topMargin - top
             : bottom > size.height - margin
               ? size.height - margin - bottom
               : 0;
@@ -450,6 +530,33 @@ function GraphCanvas({
       cancelAnimationFrame(frame);
     };
   }, [getViewport, nodes, setViewport]);
+
+  const highlighted = nodes
+    .filter((node) => node.data.annotation?.status || node.data.annotation?.result)
+    .map((node) => node.id)
+    .join("\n");
+  const shownHighlight = useRef("");
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (shownHighlight.current === highlighted) return;
+    shownHighlight.current = highlighted;
+    if (!vertical || !highlighted || !canvas) return;
+    const ids = new Set(highlighted.split("\n"));
+    const affected = nodes.filter((node) => ids.has(node.id));
+    const viewport = getViewport();
+    const top = Math.min(...affected.map((node) => node.position.y)) * viewport.zoom + viewport.y;
+    const bottom =
+      Math.max(...affected.map((node) => node.position.y + nodeHeight)) * viewport.zoom +
+      viewport.y;
+    const visibleTop = topInset(canvas) + 16;
+    if (top >= visibleTop && bottom <= canvas.clientHeight - 16) return;
+    const prefersReducedMotion =
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    void setViewport(
+      { ...viewport, y: viewport.y + visibleTop - top },
+      { duration: prefersReducedMotion ? 0 : 150 },
+    );
+  }, [getViewport, highlighted, nodes, setViewport, vertical]);
 
   function onNodesChange(changes: NodeChangeset<FlowNode>) {
     const selectionChanges = changes.getByType("select");
@@ -479,17 +586,40 @@ function GraphCanvas({
           edgesFocusable={false}
           minZoom={0.00001}
           maxZoom={1}
-          fitView
+          fitView={!vertical}
           fitViewOptions={{ padding: 0.2, minZoom: 0.7, maxZoom: 1 }}
           onInit={(instance) => {
+            const canvas = canvasRef.current;
+            const first = nodes.find((node) => node.selected) ?? nodes[0];
+            if (vertical) {
+              if (!canvas || !first) return;
+              const nodeBounds = getNodesBounds(nodes);
+              const lane = (side: string) => {
+                const count = edges.filter(
+                  (edge) => edge.sourceHandle === `${side}-source` && edge.type === "smoothstep",
+                ).length;
+                return count ? 24 + count * 10 : 0;
+              };
+              const bounds = {
+                x: nodeBounds.x - lane("left"),
+                y: nodeBounds.y,
+                width: nodeBounds.width + lane("left") + lane("right"),
+              };
+              const zoom = Math.min(1, Math.max(0.7, (canvas.clientWidth - 32) / bounds.width));
+              const top = first.selected ? first.position.y : bounds.y;
+              void instance.setViewport({
+                x: (canvas.clientWidth - bounds.width * zoom) / 2 - bounds.x * zoom,
+                y: topInset(canvas) + 16 - top * zoom,
+                zoom,
+              });
+              return;
+            }
             void instance.fitView({ padding: 0.2, minZoom: 0.7, maxZoom: 1 }).then(() => {
-              const canvas = canvasRef.current;
-              const first = nodes.find((node) => node.selected) ?? nodes[0];
               if (!canvas || !first) return;
               const viewport = instance.getViewport();
-              if (!vertical && viewport.zoom > 0.701) return;
-              const x = vertical ? (canvas.clientWidth - nodeWidth * viewport.zoom) / 2 : 48;
-              const y = vertical ? 150 : (canvas.clientHeight - nodeHeight * viewport.zoom) / 2;
+              if (viewport.zoom > 0.701) return;
+              const x = 48;
+              const y = (canvas.clientHeight - nodeHeight * viewport.zoom) / 2;
               void instance.setViewport({
                 x: x - first.position.x * viewport.zoom,
                 y: y - first.position.y * viewport.zoom,
@@ -511,7 +641,21 @@ function GraphCanvas({
             <ControlButton
               aria-label="Zoom to fit"
               title="Zoom to fit"
-              onClick={() => void fitView({ padding: 0.2, minZoom: 0.00001, maxZoom: 1 })}
+              onClick={() =>
+                void fitView({
+                  padding:
+                    vertical && canvasRef.current
+                      ? {
+                          top: `${topInset(canvasRef.current) + 16}px`,
+                          right: "16px",
+                          bottom: "80px",
+                          left: "16px",
+                        }
+                      : 0.2,
+                  minZoom: 0.00001,
+                  maxZoom: 1,
+                })
+              }
             >
               <Maximize aria-hidden="true" />
             </ControlButton>
@@ -664,11 +808,18 @@ export function GraphView({
       }),
     [layout, selectedId, annotations, capabilities, failureHighlight],
   );
-  const flowEdges = visibleConnections.map((connection) => ({
+  const columnOf = new Map(layout.map((node) => [node.id, node.position.x]));
+  const sideLanes = { left: 0, right: 0 };
+  const flowEdges: BuiltInEdge[] = visibleConnections.map((connection) => ({
     id: connection.id,
     source: connection.source,
     target: connection.target,
-    type: "default" as const,
+    ...route(
+      vertical,
+      columnOf.get(connection.source) ?? 0,
+      columnOf.get(connection.target) ?? 0,
+      sideLanes,
+    ),
     markerEnd: {
       type: MarkerType.ArrowClosed,
       color: "var(--color-connection)",

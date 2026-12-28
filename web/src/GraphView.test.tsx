@@ -110,15 +110,21 @@ test("shows readable part names while retaining the exact name in details", () =
   expect(container.querySelector(".node-details")?.textContent).toContain("paid_orders");
 });
 
-test("stacks parts in their input order on narrow screens", () => {
+test("places dependents and dependencies in two columns on narrow screens", () => {
   const previous = window.matchMedia;
   vi.stubGlobal("matchMedia", () => ({
     matches: true,
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
+  const edge = (source: string, target: string) => ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    evidence: { source: "input", status: "observed" as const },
+  });
   const graph: GraphData = {
-    nodes: ["front", "shop"].map((id) => ({
+    nodes: ["front", "shop", "orders", "worker", "audit"].map((id) => ({
       id,
       name: id,
       kind: "service",
@@ -127,17 +133,28 @@ test("stacks parts in their input order on narrow screens", () => {
       evidence: { source: "input", status: "observed" },
     })),
     connections: [
-      {
-        id: "edge",
-        source: "shop",
-        target: "front",
-        evidence: { source: "input", status: "observed" },
-      },
+      edge("shop", "front"),
+      edge("shop", "orders"),
+      edge("orders", "worker"),
+      edge("shop", "worker"),
+      edge("worker", "audit"),
     ],
   };
   const { unmount } = render(<GraphView graph={graph} />);
-  expect(canvas.nodes[0]?.position).toEqual({ x: 0, y: 0 });
-  expect(canvas.nodes[1]?.position).toEqual({ x: 0, y: 112 });
+  const x = Object.fromEntries(canvas.nodes.map((node) => [node.id, node.position.x]));
+  expect(x).toEqual({ shop: 0, front: 232, orders: 232, worker: 0, audit: 232 });
+  const top = (id: string) => canvas.nodes.find((node) => node.id === id)?.position.y ?? 0;
+  expect(top("worker")).toBeGreaterThanOrEqual(Math.max(top("front"), top("orders")) + 80);
+  const route = Object.fromEntries(
+    canvas.edges.map((item) => [item.id, [item.sourceHandle, item.targetHandle, item.type]]),
+  );
+  expect(route).toEqual({
+    "shop-front": ["right-source", "left-target", "default"],
+    "shop-orders": ["right-source", "left-target", "default"],
+    "orders-worker": ["left-source", "right-target", "default"],
+    "shop-worker": ["left-source", "left-target", "smoothstep"],
+    "worker-audit": ["right-source", "left-target", "default"],
+  });
   unmount();
   vi.stubGlobal("matchMedia", previous);
 });

@@ -87,7 +87,9 @@ export function Workspace({
   });
 
   return (
-    <main className={`workspace-shell${panel ? " has-panel" : ""}`}>
+    <main
+      className={`workspace-shell${panel ? " has-panel" : ""}${hasVariant ? " has-versions" : ""}`}
+    >
       <div className="workspace-graph">{children}</div>
       <div className="workspace-menu">
         <button

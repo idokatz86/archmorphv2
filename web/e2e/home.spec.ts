@@ -727,3 +727,52 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(colors.accent).toBe(colorScheme === "light" ? "#17634d" : "#a4e8c1");
   });
 }
+
+test("a phone opens the web shop with its first parts below the menu", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
+  const dock = page.getByRole("navigation", { name: "System tools" });
+  const nodes = page.locator(".react-flow__node");
+  await expect(nodes).toHaveCount(6);
+  await expect(async () => {
+    const menu = await page.getByRole("button", { name: "Archmorph menu" }).boundingBox();
+    const tools = await dock.boundingBox();
+    if (!menu || !tools) throw new Error("The menu has no bounds");
+    const boxes = await Promise.all((await nodes.all()).map((node) => node.boundingBox()));
+    const top = Math.min(...boxes.map((box) => box?.y ?? Number.POSITIVE_INFINITY));
+    for (const box of boxes) {
+      if (!box) throw new Error("A part has no bounds");
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+      if (box.y !== top) continue;
+      expect(box.y).toBeGreaterThanOrEqual(
+        Math.max(menu.y + menu.height, tools.y + tools.height) + 8,
+      );
+      expect(box.y + box.height).toBeLessThanOrEqual(844);
+    }
+  }).toPass();
+  await page.screenshot({ path: testInfo.outputPath("phone-canvas.png") });
+
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  await page.getByLabel("Component", { exact: true }).selectOption("aws_db_instance.orders");
+  await page.getByRole("button", { name: "Test failure" }).click();
+  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Zoom to fit" })).toBeHidden();
+  const panel = page.getByRole("complementary", { name: "test panel" });
+  await expect(async () => {
+    const tools = await dock.boundingBox();
+    const sheet = await panel.boundingBox();
+    if (!tools || !sheet) throw new Error("The dock or panel has no bounds");
+    expect(tools.y).toBeLessThan(sheet.y);
+    for (const id of ["aws_db_instance.orders", "aws_ecs_service.shop"]) {
+      const box = await page.locator(`.react-flow__node[data-id="${id}"]`).boundingBox();
+      if (!box) throw new Error("A stopped part has no bounds");
+      expect(box.y).toBeGreaterThanOrEqual(tools.y + tools.height);
+      expect(box.y + box.height).toBeLessThanOrEqual(sheet.y);
+    }
+  }).toPass();
+  await page.screenshot({ path: testInfo.outputPath("phone-test.png") });
+});

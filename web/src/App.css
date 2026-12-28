@@ -486,17 +486,30 @@ p {
   .workspace-actions button {
     padding-inline: 10px;
   }
+  .workspace-shell {
+    --graph-top-inset: 134px;
+  }
+  .workspace-shell.has-versions {
+    --graph-top-inset: 196px;
+  }
   .workspace-versions {
-    top: 76px;
+    top: 142px;
   }
   .workspace-dock {
-    bottom: 16px;
-  }
-  .workspace-shell.has-panel .workspace-dock {
     top: 76px;
     bottom: auto;
   }
   .workspace-shell.has-panel .react-flow__controls {
     display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .workspace-dock {
+    gap: 0;
+  }
+  .workspace-dock button {
+    gap: 6px;
+    padding-inline: 8px;
   }
 }
