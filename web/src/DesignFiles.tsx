@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { X } from "lucide-react";
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { CaptureKind } from "./CaptureStep";
 import { type GraphData, isGraph } from "./GraphView";
 import type { Question } from "./StressStep";
@@ -38,6 +39,7 @@ export type Design = {
 };
 
 const maxFileSize = 5 * 1024 * 1024;
+const noticeTime = 5000;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -84,8 +86,7 @@ function isDesign(value: unknown): value is Design {
       value.captureKind === "terraform" ||
       value.captureKind === "diagram" ||
       value.captureKind === "description") &&
-    (value.description === undefined ||
-      (typeof value.description === "string" && value.description.length <= 20000)) &&
+    (value.description === undefined || typeof value.description === "string") &&
     (value.original === null || isGraph(value.original)) &&
     strings(value.warnings) &&
     (value.variant === null || (value.original !== null && isMorph(value.variant))) &&
@@ -111,25 +112,35 @@ function isDesign(value: unknown): value is Design {
 export function DesignFiles({
   design,
   onOpen,
+  ref,
 }: {
   design: Design;
   onOpen: (design: Design) => void;
+  ref?: Ref<{ save: () => void; open: () => void }>;
 }) {
   const serialized = JSON.stringify(design);
   const saved = useRef(serialized);
   const latest = useRef(serialized);
   const sequence = useRef(0);
   latest.current = serialized;
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  useImperativeHandle(ref, () => ({ save, open: () => fileInput.current?.click() }));
+
+  // Confirmations close themselves; errors stay until closed or replaced.
+  useEffect(() => {
+    if (!notice || notice.error) return;
+    const timer = window.setTimeout(() => setNotice(null), noticeTime);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const fail = (text: string) => setNotice({ text, error: true });
 
   function save() {
     const blob = new Blob([serialized], { type: "application/json" });
     if (blob.size > maxFileSize) {
-      setError(true);
-      setMessage(
-        "This design is larger than 5 MB and cannot be saved. Reduce its size and try again.",
-      );
+      fail("This design is larger than 5 MB and cannot be saved. Reduce its size and try again.");
       return;
     }
     const url = URL.createObjectURL(blob);
@@ -139,16 +150,14 @@ export function DesignFiles({
     link.click();
     URL.revokeObjectURL(url);
     saved.current = serialized;
-    setError(false);
-    setMessage("Design downloaded.");
+    setNotice({ text: "Design downloaded.", error: false });
   }
 
   async function open(file: File | undefined) {
     if (!file) return;
     const current = ++sequence.current;
     if (file.size > maxFileSize) {
-      setError(true);
-      setMessage("This file is larger than 5 MB.");
+      fail("This file is larger than 5 MB.");
       return;
     }
     if (
@@ -156,17 +165,16 @@ export function DesignFiles({
       !window.confirm("Discard unsaved work and open this design?")
     )
       return;
-    setError(true);
     const before = latest.current;
     try {
       const data: unknown = JSON.parse(await file.text());
       if (current !== sequence.current) return;
       if (latest.current !== before) {
-        setMessage("Your work changed while opening the file. Try again.");
+        fail("Your work changed while opening the file. Try again.");
       } else if (!isRecord(data) || data.formatVersion !== 1) {
-        setMessage("Unsupported design format version.");
+        fail("Unsupported design format version.");
       } else if (!isDesign(data)) {
-        setMessage("This design contains invalid data or an invalid graph.");
+        fail("This design contains invalid data or an invalid graph.");
       } else {
         saved.current = JSON.stringify({
           formatVersion: data.formatVersion,
@@ -186,11 +194,10 @@ export function DesignFiles({
           failureValue: data.failureValue,
         });
         onOpen(data);
-        setError(false);
-        setMessage("Design opened.");
+        setNotice({ text: "Design opened.", error: false });
       }
     } catch {
-      if (current === sequence.current) setMessage("Could not read the file as valid JSON.");
+      if (current === sequence.current) fail("Could not read the file as valid JSON.");
     }
   }
 
@@ -208,6 +215,7 @@ export function DesignFiles({
         <label className="open-design">
           Open design
           <input
+            ref={fileInput}
             type="file"
             accept=".json,application/json"
             onChange={(event) => {
@@ -217,7 +225,14 @@ export function DesignFiles({
           />
         </label>
       </div>
-      {message && <p role={error ? "alert" : "status"}>{message}</p>}
+      {notice && (
+        <div className="design-file-message">
+          <p role={notice.error ? "alert" : "status"}>{notice.text}</p>
+          <button type="button" aria-label="Close message" onClick={() => setNotice(null)}>
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </section>
   );
 }

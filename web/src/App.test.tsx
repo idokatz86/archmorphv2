@@ -13,6 +13,167 @@ vi.stubGlobal(
 
 afterEach(cleanup);
 
+test("keeps an empty capture editable", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({ nodes: [], connections: [], warnings: ["No parts found."] }),
+    }),
+  );
+  render(<App />);
+  const input = screen.getByRole("textbox", { name: "Terraform" }) as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: 'provider "aws" {}' } });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  expect(await screen.findByText("No parts found.")).toBeTruthy();
+  expect(input.value).toBe('provider "aws" {}');
+  expect(screen.queryByRole("navigation", { name: "System tools" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "A web application" },
+  });
+  expect(screen.getByText(/Reading this as a description/)).toBeTruthy();
+});
+
+test("sends Terraform with unquoted labels to the Terraform reader, never the model", () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise(() => {})),
+  );
+  render(<App />);
+  const terraform = "# Shop\r\nprovider aws { }\r\nresource aws_a example {}\r\n";
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: terraform },
+  });
+  expect(screen.getByText(/Reading this as Terraform/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  const [path, init] = vi.mocked(fetch).mock.calls[0] ?? [];
+  expect(path).toBe("/api/capture/terraform");
+  expect(JSON.parse(String(init?.body))).toEqual({
+    files: { "main.tf": terraform.replaceAll("\r\n", "\n") },
+  });
+});
+
+test("a description over 20,000 characters is saved whole and the design opens", async () => {
+  let saved: Blob | undefined;
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    saved = blob as Blob;
+    return "blob:design";
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const long = `A web shop ${"x".repeat(20_000)}`;
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: long },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save design" }));
+  const text = await (saved as Blob).text();
+  expect(JSON.parse(text).description).toBe(long);
+
+  cleanup();
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Open design"), {
+    target: { files: [new File([text], "design.json", { type: "application/json" })] },
+  });
+  expect(await screen.findByText("Design opened.")).toBeTruthy();
+  expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe(
+    long,
+  );
+  expect(screen.getByText(/20,000 characters or fewer/)).toBeTruthy();
+  expect(
+    (screen.getByRole("button", { name: "Show my system" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  vi.restoreAllMocks();
+});
+
+test("editing a pending description beyond the limit cancels its answer", async () => {
+  let resolve: (response: unknown) => void = () => {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    ),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "A web application" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  const signal = vi.mocked(fetch).mock.calls[0]?.[1]?.signal;
+  fireEvent.change(screen.getByRole("textbox", { name: "Description" }), {
+    target: { value: "x".repeat(20_001) },
+  });
+  expect(signal?.aborted).toBe(true);
+  expect(screen.getByText(/20,000 characters or fewer/)).toBeTruthy();
+  await act(async () =>
+    resolve({
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({
+        nodes: [
+          {
+            id: "late",
+            name: "Late",
+            kind: "x",
+            provider: "aws",
+            region: null,
+            evidence: { source: "text", status: "stated" },
+          },
+        ],
+        connections: [],
+        warnings: [],
+      }),
+    }),
+  );
+  expect(screen.queryByRole("navigation", { name: "System tools" })).toBeNull();
+});
+
+test("shows uncertain parts in the workspace checklist and restores menu focus", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        headers: new Headers(),
+        json: async () =>
+          url === "/api/capture/terraform"
+            ? {
+                nodes: [
+                  {
+                    id: "uncertain",
+                    name: "Unknown part",
+                    kind: "unknown",
+                    provider: "other",
+                    region: null,
+                    evidence: { source: "input", status: "inferred" },
+                  },
+                ],
+                connections: [],
+                warnings: [],
+              }
+            : [],
+      }),
+    ),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  fireEvent.click(await screen.findByRole("button", { name: "1 thing to check" }));
+  expect(screen.getByText("Unknown part: inferred, unknown kind")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  const menu = screen.getByRole("button", { name: "Archmorph menu" });
+  fireEvent.click(menu);
+  fireEvent.click(screen.getByRole("button", { name: "View as a list" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Components and connections" }),
+  );
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(menu);
+});
+
 test("cancelling a description ignores an answer even if the request completes late", async () => {
   let resolve: (response: unknown) => void = () => {};
   vi.stubGlobal(
@@ -25,9 +186,10 @@ test("cancelling a description ignores an answer even if the request completes l
     ),
   );
   render(<App />);
-  fireEvent.change(screen.getByLabelText("Start from"), { target: { value: "description" } });
-  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "A system" } });
-  fireEvent.click(screen.getByRole("button", { name: "Capture description" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "A system" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
   const signal = vi.mocked(fetch).mock.calls[0]?.[1]?.signal;
   fireEvent.click(screen.getByRole("button", { name: "Cancel capture" }));
   expect(signal?.aborted).toBe(true);
@@ -55,20 +217,64 @@ test("cancelling a description ignores an answer even if the request completes l
   expect(screen.getByText("Capture cancelled.")).toBeTruthy();
 });
 
-test("introduces the four steps and explains when a graph is needed", () => {
+test("starts with one input before showing workspace tools", () => {
   render(<App />);
-  expect(
-    screen.getByRole("heading", { name: "Reshape any system. Test before you build." }),
-  ).toBeTruthy();
-  for (const step of ["Capture", "Morph", "Stress", "Ship"]) {
-    expect(screen.getByRole("heading", { name: step })).toBeTruthy();
-  }
-  expect(screen.getAllByText("Capture a graph with components first.")).toHaveLength(3);
-  expect((screen.getByRole("button", { name: "Morph graph" }) as HTMLButtonElement).disabled).toBe(
-    true,
+  expect(screen.getByRole("heading", { name: "What does your system look like?" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Terraform" })).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "System tools" })).toBeNull();
+  expect(screen.queryByText(/Reading this as/)).toBeNull();
+});
+
+test("workspace tools replace the open panel and Escape closes it", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        headers: new Headers(),
+        json: async () =>
+          url === "/api/capture/terraform"
+            ? {
+                nodes: [
+                  {
+                    id: "service",
+                    name: "Service",
+                    kind: "service",
+                    provider: "aws",
+                    region: null,
+                    evidence: { source: "main.tf:1", status: "observed" },
+                  },
+                ],
+                connections: [],
+                warnings: [],
+              }
+            : [],
+      }),
+    ),
   );
-  expect(screen.getByText(/Remove secrets before submitting/)).toBeTruthy();
-  expect(screen.getByText(/starting point to review, not ready to deploy/)).toBeTruthy();
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: 'resource "aws_instance" "example" {}' },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  await screen.findByRole("navigation", { name: "System tools" });
+  fireEvent.click(await screen.findByRole("button", { name: /^Change$/ }));
+  expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "change panel" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
+  expect(screen.queryByRole("complementary", { name: "change panel" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "test panel" }));
+  const part = screen.getByTestId("rf__node-service");
+  part.focus();
+  fireEvent.click(part);
+  expect(screen.getByRole("complementary", { name: "Service" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("complementary", { name: "test panel" })).toBeNull();
+  expect(document.activeElement).toBe(part);
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("searchbox", { name: "Search by name or kind" }),
+  );
+  fireEvent.keyDown(window, { key: "Escape" });
 });
 
 test("preserves input and displays the server error and request ID on failure", async () => {
@@ -81,15 +287,19 @@ test("preserves input and displays the server error and request ID on failure", 
     }),
   );
   render(<App />);
-  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "invalid input" } });
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
-  await waitFor(() =>
-    expect(screen.getByRole("alert").textContent).toContain(
-      "Invalid Terraform. Request ID: request-123",
-    ),
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "invalid input" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.change(screen.getByLabelText("Start from"), { target: { value: "terraform" } });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  await screen.findByText("Invalid Terraform.");
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByText("Request ID: request-123")).toBeTruthy();
+  expect((screen.getByRole("textbox", { name: "Terraform" }) as HTMLTextAreaElement).value).toBe(
+    "invalid input",
   );
-  expect((screen.getByLabelText("Terraform") as HTMLTextAreaElement).value).toBe("invalid input");
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
 });
 
@@ -100,12 +310,15 @@ test("a late capture cannot replace a newer capture", async () => {
     vi.fn(() => new Promise((resolve) => pending.push(resolve))),
   );
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Load example" }));
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: 'resource "aws_instance" "example" {}' },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
   expect(
-    within(screen.getByRole("region", { name: "Capture" })).getByRole("status").textContent,
+    within(screen.getByRole("region", { name: "Start your architecture" })).getByRole("status")
+      .textContent,
   ).toContain("Working");
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reading…" }));
   const response = (name: string) => ({
     ok: true,
     headers: new Headers({ "X-Request-ID": name }),
@@ -125,17 +338,21 @@ test("a late capture cannot replace a newer capture", async () => {
     }),
   });
   await act(async () => pending[1]?.(response("newer")));
-  expect(screen.getByText("Capture complete. Request ID: newer")).toBeTruthy();
+  expect(screen.getByText("Newer")).toBeTruthy();
   await act(async () => pending[0]?.(response("older")));
-  expect(screen.getByText("Capture complete. Request ID: newer")).toBeTruthy();
-  expect(screen.queryByText("Capture complete. Request ID: older")).toBeNull();
+  expect(screen.getByText("Newer")).toBeTruthy();
+  expect(screen.queryByText("Older")).toBeNull();
 });
 
 test("only changes to an operation's inputs invalidate its pending response", async () => {
   const pending: ((response: unknown) => void)[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+    vi.fn((url: string) =>
+      url === "/api/catalog"
+        ? Promise.resolve({ ok: true, json: async () => [] })
+        : new Promise((resolve) => pending.push(resolve)),
+    ),
   );
   const graph = {
     nodes: [
@@ -156,34 +373,40 @@ test("only changes to an operation's inputs invalidate its pending response", as
     json: async () => data,
   });
   render(<App />);
-  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "first" } });
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
-  fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), {
-    target: { value: "gcp" },
+  fireEvent.change(screen.getByLabelText("Terraform"), {
+    target: { value: 'resource "aws_instance" "first" {}' },
   });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
   expect(
-    within(screen.getByRole("region", { name: "Capture" })).getByRole("status").textContent,
+    within(screen.getByRole("region", { name: "Start your architecture" })).getByRole("status")
+      .textContent,
   ).toContain("Working");
   await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
-  expect(screen.getByText("Capture complete.")).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
-  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "second" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), { target: { value: "gcp" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
   fireEvent.change(screen.getByLabelText("Fail a"), { target: { value: "region" } });
   await act(async () => pending[1]?.(response({ graph })));
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
   expect(screen.getByText("Morph complete.")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
-  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "third" } });
-  await act(async () => pending[2]?.(response({ ...graph, warnings: ["stale"] })));
-  expect(screen.queryByText("stale")).toBeNull();
-
-  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), {
     target: { value: "aws" },
   });
-  await act(async () => pending[3]?.(response({ graph, added: [{ node_id: "stale" }] })));
-  expect(screen.queryByText(/New version: Cloud morph · AWS/)).toBeNull();
+  await act(async () => pending[2]?.(response({ graph, added: [{ node_id: "stale" }] })));
+  expect(screen.queryByText("Morph complete.")).toBeNull();
+
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start from other text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  fireEvent.change(screen.getByLabelText("Terraform"), {
+    target: { value: 'resource "aws_instance" "third" {}' },
+  });
+  await act(async () => pending[3]?.(response({ ...graph, warnings: ["stale"] })));
+  expect(screen.queryByText("stale")).toBeNull();
 });
 
 test("zone failures are enabled only for the displayed graph with zones", async () => {
@@ -197,59 +420,63 @@ test("zone failures are enabled only for the displayed graph with zones", async 
   };
   const graph = { nodes: [node], connections: [] };
   const zonedGraph = { ...graph, nodes: [{ ...node, zones: ["us-east-1a"] }] };
+  const stressResult = { affected: [], unknown: [], affected_count: 0, unaffected_count: 1 };
+  const reply = (data: unknown) => ({
+    ok: true,
+    headers: new Headers(),
+    json: async () => data,
+  });
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        headers: new Headers(),
-        json: async () => ({ ...graph, warnings: [] }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        headers: new Headers(),
-        json: async () => ({ graph: zonedGraph }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        headers: new Headers(),
-        json: async () => ({ affected: [], unknown: [], affected_count: 0, unaffected_count: 1 }),
-      }),
+    vi.fn((url: string) => {
+      if (url === "/api/capture/terraform")
+        return Promise.resolve(reply({ ...graph, warnings: [] }));
+      if (url === "/api/morph/cloud") return Promise.resolve(reply({ graph: zonedGraph }));
+      if (url === "/api/stress/failure") return Promise.resolve(reply(stressResult));
+      return Promise.resolve(reply([]));
+    }),
   );
   render(<App />);
-  const zone = screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement;
-  expect(zone.disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
-  await screen.findByText("Capture complete.");
-  expect(zone.disabled).toBe(true);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: 'resource "aws_instance" "example" {}' },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Test$/ }));
+  expect((screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement).disabled).toBe(true);
   expect(screen.getByText(/Zone failures need zone information/)).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   await screen.findByText("Morph complete.");
-  expect(zone.disabled).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
+  expect((screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement).disabled).toBe(false);
   expect(screen.queryByText(/Zone failures need zone information/)).toBeNull();
   fireEvent.change(screen.getByLabelText("Fail a"), { target: { value: "zone" } });
   fireEvent.change(screen.getByLabelText("Zone name"), { target: { value: "us-east-1a" } });
   fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
   await screen.findByText("Stress test complete.");
-  expect(JSON.parse(vi.mocked(fetch).mock.calls[2]?.[1]?.body as string)).toEqual({
+  const stressCall = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/stress/failure");
+  expect(JSON.parse(stressCall?.[1]?.body as string)).toEqual({
     graph: zonedGraph,
     failure: { type: "zone", value: "us-east-1a" },
   });
 
-  fireEvent.click(screen.getByLabelText("Original", { exact: true }));
-  expect(zone.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /^Original$/ }));
+  expect((screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement).disabled).toBe(true);
   expect((screen.getByLabelText("Fail a") as HTMLSelectElement).value).toBe("node");
-  fireEvent.click(screen.getByLabelText("New version"));
-  expect(zone.disabled).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "New version" }));
+  expect((screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement).disabled).toBe(false);
 });
 
 test("overlapping operations apply independently until their graph input changes", async () => {
   const pending: ((response: unknown) => void)[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+    vi.fn((url: string) =>
+      url === "/api/catalog"
+        ? Promise.resolve({ ok: true, json: async () => [] })
+        : new Promise((resolve) => pending.push(resolve)),
+    ),
   );
   const graph = {
     nodes: [
@@ -271,27 +498,29 @@ test("overlapping operations apply independently until their graph input changes
   });
   const result = { affected: [], unknown: [], affected_count: 0, unaffected_count: 1 };
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
   await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
 
+  fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   await act(async () => pending[1]?.(response(result)));
+  expect(
+    within(screen.getByRole("region", { name: "Change your system" })).getByRole("status")
+      .textContent,
+  ).toContain("Working");
+  fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
   expect(screen.getByText(/0 affected; 1 unaffected/)).toBeTruthy();
   expect(
-    within(screen.getByRole("region", { name: "Capture" })).getByRole("status").textContent,
-  ).toContain("Working");
-  expect(
-    within(screen.getByRole("region", { name: "Stress" })).getByRole("status").textContent,
+    within(screen.getByRole("region", { name: "Test your system" })).getByRole("status")
+      .textContent,
   ).toContain("Stress test complete.");
 
-  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
   fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
-  await act(async () => pending[2]?.(response({ ...graph, warnings: [] })));
+  await act(async () => pending[2]?.(response({ graph })));
   expect(screen.queryByText(/0 affected; 1 unaffected/)).toBeNull();
-  await act(async () => pending[3]?.(response({ graph })));
-  await act(async () => pending[4]?.(response(result)));
-  expect(screen.queryByRole("group", { name: "Graph version" })).toBeNull();
+  await act(async () => pending[3]?.(response(result)));
   expect(screen.queryByText(/0 affected; 1 unaffected/)).toBeNull();
 });
 
@@ -299,7 +528,11 @@ test("exports the displayed version, shows findings as text, and ignores stale e
   const pending: ((response: unknown) => void)[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+    vi.fn((url: string) =>
+      url === "/api/catalog"
+        ? Promise.resolve({ ok: true, json: async () => [] })
+        : new Promise((resolve) => pending.push(resolve)),
+    ),
   );
   const graph = {
     nodes: [
@@ -332,22 +565,25 @@ test("exports the displayed version, shows findings as text, and ignores stale e
     },
   });
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
   await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
-  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   await act(async () => pending[1]?.(response({ graph: variant })));
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
-  expect(JSON.parse(vi.mocked(fetch).mock.calls[2]?.[1]?.body as string)).toEqual({
+  const shipCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/ship");
+  expect(JSON.parse(shipCalls()[0]?.[1]?.body as string)).toEqual({
     graph: variant,
   });
 
-  fireEvent.click(screen.getByLabelText("Original", { exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: /^Original$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
-  expect(JSON.parse(vi.mocked(fetch).mock.calls[3]?.[1]?.body as string)).toEqual({ graph });
+  expect(JSON.parse(shipCalls()[1]?.[1]?.body as string)).toEqual({ graph });
   await act(async () =>
     pending[3]?.(response(result("# TODO: configure providers\n<img src=x onerror=alert(1)>"))),
   );
-  const ship = screen.getByRole("region", { name: "Ship" });
+  const ship = screen.getByRole("region", { name: "Export" });
   const findings = ship.querySelector(".ship-result > pre");
   expect(findings?.textContent).toContain("TODO: configure settings");
   expect(findings?.textContent).toContain("- unknown");
@@ -359,10 +595,11 @@ test("exports the displayed version, shows findings as text, and ignores stale e
     expect(copy).toHaveBeenCalledWith("# TODO: configure providers\n<img src=x onerror=alert(1)>"),
   );
   expect(await within(ship).findByText("Copied main.tf.")).toBeTruthy();
-  expect(within(ship).getByText("Export complete. Request ID: req-ship")).toBeTruthy();
+  expect(within(ship).getByText("Export complete.")).toBeTruthy();
+  expect(within(ship).queryByText("Request ID: req-ship")).toBeNull();
   await act(async () => pending[2]?.(response(result("stale export"))));
   expect(screen.queryByText("stale export")).toBeNull();
-  fireEvent.click(screen.getByLabelText("New version"));
+  fireEvent.click(screen.getByRole("button", { name: "New version" }));
   expect(screen.queryByText(/<img src=x onerror=alert\(1\)>/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
@@ -372,7 +609,10 @@ test("exports the displayed version, shows findings as text, and ignores stale e
   expect(screen.queryByText("older export")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start from other text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
   await act(async () => pending[7]?.(response({ ...graph, warnings: [] })));
   await act(async () => pending[6]?.(response(result("obsolete graph export"))));
   expect(screen.queryByText("obsolete graph export")).toBeNull();
@@ -395,25 +635,98 @@ test("ship errors do not hide another step's status", async () => {
   };
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValueOnce({
+    vi.fn((url: string) => {
+      if (url === "/api/ship")
+        return Promise.resolve({
+          ok: false,
+          headers: new Headers(),
+          json: async () => ({ detail: "Export unavailable.", request_id: "ship-error" }),
+        });
+      return Promise.resolve({
         ok: true,
         headers: new Headers(),
-        json: async () => ({ ...graph, warnings: [] }),
-      })
-      .mockResolvedValueOnce({
-        ok: false,
-        headers: new Headers(),
-        json: async () => ({ detail: "Export unavailable.", request_id: "ship-error" }),
-      }),
+        json: async () =>
+          url === "/api/capture/terraform"
+            ? { ...graph, warnings: [] }
+            : url === "/api/morph/cloud"
+              ? { graph }
+              : [],
+      });
+    }),
   );
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
-  await screen.findByText("Capture complete.");
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  await screen.findByRole("navigation", { name: "System tools" });
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
+  await screen.findByText("Morph complete.");
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "Export unavailable. Request ID: ship-error",
+  expect((await screen.findByRole("alert")).textContent).toContain("Export unavailable.");
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByText("Request ID: ship-error")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  expect(screen.getByText("Morph complete.")).toBeTruthy();
+});
+
+test("Escape after opening a part from a Test or Compare result returns to the tool button", async () => {
+  const service = {
+    id: "service",
+    name: "Service",
+    kind: "service",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  const answers: Record<string, unknown> = {
+    "/api/capture/terraform": { nodes: [service], connections: [], warnings: [] },
+    "/api/stress/failure": {
+      affected: [{ node_id: "service", status: "failed", path: ["service"] }],
+      unknown: [],
+      affected_count: 1,
+      unaffected_count: 0,
+    },
+    "/api/morph/cloud": {
+      graph: { nodes: [{ ...service, kind: "azure_service" }], connections: [] },
+      report: { entries: [] },
+    },
+    "/api/compare": {
+      nodes: {
+        added: [],
+        removed: [],
+        changed: [{ id: "service", fields: { kind: { before: "service", after: "azure" } } }],
+      },
+      connections: { added: [], removed: [], changed: [] },
+      evidence_changes: [],
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({ ok: true, headers: new Headers(), json: async () => answers[url] ?? [] }),
+    ),
   );
-  expect(screen.getByText("Capture complete.")).toBeTruthy();
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  const tools = await screen.findByRole("navigation", { name: "System tools" });
+
+  const test = within(tools).getByRole("button", { name: "Test" });
+  test.focus();
+  fireEvent.click(test);
+  fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Service (service)" }));
+  expect(await screen.findByRole("heading", { level: 3, name: "Service" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(test);
+
+  fireEvent.click(within(tools).getByRole("button", { name: "Change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
+  await screen.findByRole("button", { name: "New version" });
+  const compare = within(tools).getByRole("button", { name: "Compare" });
+  compare.focus();
+  fireEvent.click(compare);
+  fireEvent.click(await screen.findByRole("button", { name: "Service (service)" }));
+  expect(await screen.findByRole("heading", { level: 3, name: "Service" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(compare);
 });

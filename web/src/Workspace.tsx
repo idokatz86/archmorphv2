@@ -1,0 +1,229 @@
+import {
+  ChevronDown,
+  Download,
+  FlaskConical,
+  GitCompare,
+  Save,
+  Search,
+  TriangleAlert,
+  WandSparkles,
+  X,
+} from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+export type Panel =
+  "change" | "test" | "compare" | "export" | "warnings" | "details" | "list" | "search" | null;
+
+export function Workspace({
+  children,
+  panel,
+  onPanel,
+  panelContent,
+  hasVariant,
+  version,
+  onVersion,
+  warningCount,
+  onNew,
+  onOtherText,
+  onOpen,
+  onSave,
+}: {
+  children: ReactNode;
+  panel: Panel;
+  onPanel: (panel: Panel) => void;
+  panelContent: ReactNode;
+  hasVariant: boolean;
+  version: "original" | "variant";
+  onVersion: (version: "original" | "variant") => void;
+  warningCount: number;
+  onNew: () => void;
+  onOtherText: () => void;
+  onOpen: () => void;
+  onSave: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const trigger = useRef<HTMLElement | null>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const previousPanel = useRef<Panel>(null);
+  const openerCaptured = useRef(false);
+  const panelRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (panel && previousPanel.current !== panel) {
+      const active = document.activeElement;
+      // A part opened from inside an open tool keeps the tool's button as the place to return to.
+      const fromOpenTool =
+        previousPanel.current !== null &&
+        (!(active instanceof HTMLElement) ||
+          active === document.body ||
+          !!panelRef.current?.contains(active) ||
+          !!active.closest(".graph-integrated-panel"));
+      if (
+        !openerCaptured.current &&
+        !fromOpenTool &&
+        active instanceof HTMLElement &&
+        active !== document.body
+      ) {
+        trigger.current = active;
+      }
+      openerCaptured.current = false;
+      if (!["details", "list", "search"].includes(panel)) panelRef.current?.focus();
+    } else if (previousPanel.current && !panel) {
+      trigger.current?.focus();
+      trigger.current = null;
+    }
+    previousPanel.current = panel;
+  }, [panel]);
+
+  function show(next: Panel) {
+    if (next) {
+      trigger.current = menuOpen ? menuTrigger.current : (document.activeElement as HTMLElement);
+      openerCaptured.current = true;
+    }
+    onPanel(next);
+    setMenuOpen(false);
+  }
+
+  function close() {
+    onPanel(null);
+    setMenuOpen(false);
+    (menuOpen ? menuTrigger.current : trigger.current)?.focus();
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && (panel || menuOpen)) {
+        event.preventDefault();
+        close();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  return (
+    <main
+      className={`workspace-shell${panel ? " has-panel" : ""}${hasVariant ? " has-versions" : ""}`}
+    >
+      <div className="workspace-graph">{children}</div>
+      <div className="workspace-menu">
+        <button
+          ref={menuTrigger}
+          className="menu-trigger"
+          type="button"
+          aria-label="Archmorph menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen(!menuOpen)}
+        >
+          <span className="brand-mark" aria-hidden="true" />
+          <strong>Archmorph</strong>
+          <ChevronDown size={18} aria-hidden="true" />
+        </button>
+        {menuOpen && (
+          <div className="menu-popover">
+            <button type="button" onClick={onNew}>
+              New
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpen();
+              }}
+            >
+              Open
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onSave();
+              }}
+            >
+              Save
+            </button>
+            <button type="button" onClick={onOtherText}>
+              Start from other text
+            </button>
+            <button type="button" onClick={() => show("search")}>
+              Search
+            </button>
+            <button type="button" onClick={() => show("list")}>
+              View as a list
+            </button>
+          </div>
+        )}
+      </div>
+      {hasVariant && (
+        <fieldset className="workspace-versions" aria-label="System version">
+          <button
+            type="button"
+            aria-pressed={version === "original"}
+            onClick={() => onVersion("original")}
+          >
+            Original
+          </button>
+          <button
+            type="button"
+            aria-pressed={version === "variant"}
+            onClick={() => onVersion("variant")}
+          >
+            New version
+          </button>
+        </fieldset>
+      )}
+      <div className="workspace-actions">
+        {warningCount > 0 && (
+          <button
+            className="warnings-action"
+            type="button"
+            aria-label={`${warningCount} ${warningCount === 1 ? "thing" : "things"} to check`}
+            onClick={() => show("warnings")}
+          >
+            <TriangleAlert size={18} aria-hidden="true" />
+            {warningCount}
+            <span> {warningCount === 1 ? "thing" : "things"} to check</span>
+          </button>
+        )}
+        <button className="save-action" type="button" onClick={onSave}>
+          <Save size={18} aria-hidden="true" /> Save
+        </button>
+        <button className="primary" type="button" onClick={() => show("export")}>
+          <Download size={18} aria-hidden="true" /> Export
+        </button>
+      </div>
+      <nav className="workspace-dock" aria-label="System tools">
+        <button type="button" aria-pressed={panel === "change"} onClick={() => show("change")}>
+          <WandSparkles size={19} aria-hidden="true" /> Change
+        </button>
+        <button type="button" aria-pressed={panel === "test"} onClick={() => show("test")}>
+          <FlaskConical size={19} aria-hidden="true" /> Test
+        </button>
+        <button type="button" aria-pressed={panel === "compare"} onClick={() => show("compare")}>
+          <GitCompare size={19} aria-hidden="true" /> Compare
+        </button>
+        <button
+          className="dock-search"
+          type="button"
+          aria-label="Search"
+          aria-pressed={panel === "search"}
+          onClick={() => show("search")}
+        >
+          <Search size={19} aria-hidden="true" />
+        </button>
+      </nav>
+      <aside
+        ref={panelRef}
+        tabIndex={-1}
+        className="workspace-panel"
+        aria-label={`${panel} panel`}
+        hidden={!panel || panel === "details" || panel === "list" || panel === "search"}
+      >
+        <button className="panel-close" type="button" aria-label="Close panel" onClick={close}>
+          <X size={20} aria-hidden="true" />
+        </button>
+        {panelContent}
+      </aside>
+    </main>
+  );
+}

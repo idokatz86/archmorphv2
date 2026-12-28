@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
-import exampleGraphJson from "../public/examples/three-tier.json?raw";
-import { type CaptureKind, CaptureStep } from "./CaptureStep";
+import { type CaptureKind, type CaptureMode, CaptureStep, detectKind } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
 import { type GraphData, GraphView, type NodeAnnotation } from "./GraphView";
@@ -13,35 +12,17 @@ import {
   ShipStep,
   type StressResult,
 } from "./StudioSteps";
-
-const exampleTerraform = `provider "aws" {
-  region = "us-east-1"
-}
-
-resource "aws_lb" "shop" {}
-resource "aws_ecs_service" "shop" {
-  load_balancer = aws_lb.shop.arn
-  database = aws_db_instance.shop.id
-  bucket = aws_s3_bucket.shop.id
-  queue = aws_sqs_queue.orders.id
-}
-resource "aws_db_instance" "shop" {}
-resource "aws_s3_bucket" "shop" {}
-resource "aws_sqs_queue" "orders" {}
-resource "aws_lambda_function" "fulfillment" {
-  queue = aws_sqs_queue.orders.id
-}
-`;
+import { type Panel, Workspace } from "./Workspace";
 
 type Capture = GraphData & { warnings: string[] };
 type Operation = "capture" | "morph" | "stress" | "ship";
 const emptyRequest: RequestState = { loading: false, message: "" };
 
-const exampleGraph: unknown = JSON.parse(exampleGraphJson);
-
 export function App() {
   const [terraform, setTerraform] = useState("");
   const [captureKind, setCaptureKind] = useState<CaptureKind>("terraform");
+  const [captureMode, setCaptureMode] = useState<CaptureMode>("auto");
+  const [draft, setDraft] = useState("");
   const [description, setDescription] = useState("");
   const [diagram, setDiagram] = useState<File | null>(null);
   const [original, setOriginal] = useState<GraphData | null>(null);
@@ -59,6 +40,8 @@ export function App() {
   const [ship, setShip] = useState<ShipResult | null>(null);
   const [graphRevision, setGraphRevision] = useState(0);
   const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
+  const [panel, setPanel] = useState<Panel>(null);
+  const designFiles = useRef<{ save: () => void; open: () => void }>(null);
   const [requests, setRequests] = useState<Record<Operation, RequestState>>({
     capture: emptyRequest,
     morph: emptyRequest,
@@ -68,6 +51,10 @@ export function App() {
   const sequence = useRef<Record<Operation, number>>({ capture: 0, morph: 0, stress: 0, ship: 0 });
   const controllers = useRef<Partial<Record<Operation, AbortController>>>({});
   const graph = version === "variant" && variant ? variant.graph : original;
+  const uncertain =
+    original?.nodes.filter(
+      (node) => node.evidence.status === "inferred" || node.kind === "unknown",
+    ) ?? [];
 
   function invalidate(...operations: Operation[]) {
     for (const operation of operations) {
@@ -133,10 +120,11 @@ export function App() {
     }
   }
 
-  function capture() {
-    let body: unknown | Promise<unknown> = { files: { "main.tf": terraform } };
-    if (captureKind === "description") body = { text: description };
-    if (captureKind === "diagram") {
+  function capture(example?: string) {
+    const kind = example === undefined ? captureKind : "terraform";
+    let body: unknown | Promise<unknown> = { files: { "main.tf": example ?? terraform } };
+    if (kind === "description") body = { text: description };
+    if (kind === "diagram") {
       if (!diagram) return;
       body = new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -146,24 +134,23 @@ export function App() {
         reader.readAsDataURL(diagram);
       });
     }
-    void post<Capture>(
-      "capture",
-      `/api/capture/${captureKind}`,
-      body,
-      "Capture complete.",
-      (data) => {
-        invalidate("morph", "stress", "ship");
-        setOriginal({ nodes: data.nodes, connections: data.connections });
-        setGraphRevision((revision) => revision + 1);
-        setSelection(null);
-        setWarnings(data.warnings);
-        setVariant(null);
-        setVersion("original");
-        setStress(null);
-        setFailureValue("");
-        if (!data.nodes.some((node) => node.zones?.length)) setFailureType("node");
-      },
-    );
+    void post<Capture>("capture", `/api/capture/${kind}`, body, "Capture complete.", (data) => {
+      invalidate("morph", "stress", "ship");
+      setOriginal({ nodes: data.nodes, connections: data.connections });
+      setPanel(null);
+      setGraphRevision((revision) => revision + 1);
+      setSelection(null);
+      setWarnings(
+        data.nodes.length
+          ? data.warnings
+          : [...data.warnings, "No parts found. Check your input and try again."],
+      );
+      setVariant(null);
+      setVersion("original");
+      setStress(null);
+      setFailureValue("");
+      if (!data.nodes.some((node) => node.zones?.length)) setFailureType("node");
+    });
   }
 
   function morph() {
@@ -232,6 +219,19 @@ export function App() {
     invalidate("capture", "morph", "stress", "ship");
     setTerraform(design.terraform);
     setCaptureKind(design.captureKind ?? "terraform");
+    const savedKind = design.captureKind ?? "terraform";
+    const savedDraft =
+      savedKind === "description"
+        ? (design.description ?? "")
+        : savedKind === "diagram"
+          ? ""
+          : design.terraform;
+    setDraft(savedDraft);
+    setCaptureMode(
+      savedKind !== "diagram" && detectKind(savedDraft, savedKind) !== savedKind
+        ? savedKind
+        : "auto",
+    );
     setDescription(design.description ?? "");
     setDiagram(null);
     setOriginal(design.original);
@@ -247,6 +247,7 @@ export function App() {
     setFailureType(design.failureType);
     setFailureValue(design.failureValue);
     setSelection(null);
+    setPanel(null);
     setGraphRevision((revision) => revision + 1);
   }
 
@@ -281,10 +282,14 @@ export function App() {
       annotations[part.node_id] = { verdict: "added", differences: [part.risk, part.control] };
     }
   }
-  for (const id of stress?.kind === "failure" ? stress.data.unknown : []) {
+  const failure =
+    (panel === "test" || panel === "details" || panel === "list") && stress?.kind === "failure"
+      ? stress.data
+      : null;
+  for (const id of failure?.unknown ?? []) {
     annotations[id] = { ...annotations[id], unknown: true };
   }
-  for (const effect of stress?.kind === "failure" ? stress.data.affected : []) {
+  for (const effect of failure?.affected ?? []) {
     annotations[effect.node_id] = {
       ...annotations[effect.node_id],
       status: effect.status,
@@ -312,57 +317,82 @@ export function App() {
     }
   }
 
-  return (
-    <main className="page-shell">
-      <header className="masthead">
-        <p className="wordmark">Archmorph</p>
-        <p className="release-status">In development</p>
-      </header>
-      <section className="hero" aria-labelledby="page-title">
-        <h1 id="page-title">Reshape any system. Test before you build.</h1>
-      </section>
+  function startOver(clearInput: boolean) {
+    if (original && !window.confirm("Start again? Unsaved work will be lost.")) return;
+    invalidate("capture", "morph", "stress", "ship");
+    setOriginal(null);
+    setVariant(null);
+    setStress(null);
+    setWarnings([]);
+    setSelection(null);
+    setPanel(null);
+    if (clearInput) {
+      setTerraform("");
+      setDescription("");
+      setDiagram(null);
+      setCaptureKind("terraform");
+      setCaptureMode("auto");
+      setDraft("");
+    }
+  }
 
-      <div className="workspace">
-        <section className="studio" aria-labelledby="studio-title">
-          <h2 id="studio-title">Studio</h2>
-          <div className="studio-steps">
-            <DesignFiles
-              design={{
-                formatVersion: 1,
-                terraform,
-                captureKind,
-                description,
-                original,
-                warnings,
-                variant,
-                variantDescription,
-                version,
-                cloud,
-                morphType,
-                question,
-                multiplier,
-                failureType,
-                failureValue,
-              }}
-              onOpen={openDesign}
-            />
+  return (
+    <>
+      <div className="design-file-controls">
+        <DesignFiles
+          ref={designFiles}
+          design={{
+            formatVersion: 1,
+            terraform,
+            captureKind,
+            description,
+            original,
+            warnings,
+            variant,
+            variantDescription,
+            version,
+            cloud,
+            morphType,
+            question,
+            multiplier,
+            failureType,
+            failureValue,
+          }}
+          onOpen={openDesign}
+        />
+      </div>
+      {!graph?.nodes.length ? (
+        <main className="start-screen">
+          <header className="start-header">
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true" /> <strong>Archmorph</strong>
+            </div>
+            <button type="button" onClick={() => designFiles.current?.open()}>
+              Open a design
+            </button>
+          </header>
+          <div className="start-content">
+            <h1>What does your system look like?</h1>
+            <p>Show it. Then move it, break it and improve it before you build.</p>
             <CaptureStep
+              key={graphRevision}
               kind={captureKind}
+              mode={captureMode}
+              onMode={setCaptureMode}
+              draft={draft}
+              onDraft={(value) => {
+                if (value !== draft) invalidate("capture");
+                setDraft(value);
+              }}
               onKind={(value) => {
                 if (value !== captureKind) invalidate("capture");
                 setCaptureKind(value);
               }}
-              terraform={terraform}
               onChange={(value) => {
                 if (value !== terraform) invalidate("capture");
                 setTerraform(value);
               }}
-              onExample={() => {
-                if (terraform !== exampleTerraform) invalidate("capture");
-                setTerraform(exampleTerraform);
-              }}
               onCapture={capture}
-              description={description}
               onDescription={(value) => {
                 if (value !== description) invalidate("capture");
                 setDescription(value);
@@ -383,131 +413,149 @@ export function App() {
               graph={original}
               request={requests.capture}
             />
-            <MorphStep
-              original={original}
-              morphType={morphType}
-              cloud={cloud}
-              onMorphType={(value) => {
-                if (value !== morphType) invalidate("morph");
-                setMorphType(value);
-              }}
-              onCloud={(value) => {
-                if (value !== cloud) invalidate("morph");
-                setCloud(value);
-              }}
-              onMorph={morph}
-              request={requests.morph}
-            />
-            <StressStep
-              graph={graph}
-              question={question}
-              onQuestion={(value) => {
-                if (value !== question) {
-                  invalidate("stress");
-                  setStress(null);
-                  setFailureType("node");
-                  setFailureValue("");
-                }
-                setQuestion(value);
-              }}
-              multiplier={multiplier}
-              onMultiplier={(value) => {
-                if (value !== multiplier) {
-                  invalidate("stress");
-                  setStress(null);
-                }
-                setMultiplier(value);
-              }}
-              failureType={failureType}
-              failureValue={failureValue}
-              onFailureType={(value) => {
-                if (value !== failureType) invalidate("stress");
-                setFailureType(value);
-                setFailureValue("");
-                setStress(null);
-              }}
-              onFailureValue={(value) => {
-                if (value !== failureValue) invalidate("stress");
-                setFailureValue(value);
-                setStress(null);
-              }}
-              onStress={() => runStress()}
-              onReceiver={(id) => {
-                setFailureValue(id);
-                runStress(id);
-              }}
-              onSelect={(id) =>
-                setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }))
-              }
-              stress={stress}
-              request={requests.stress}
-            />
-            <ShipStep graph={graph} result={ship} onShip={runShip} request={requests.ship} />
           </div>
-        </section>
-
-        <section className="example-section" aria-labelledby="example-title">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">{graph ? "Your graph" : "Try the graph explorer"}</p>
-              <h2 id="example-title">{graph ? "Architecture graph" : "Explore an example"}</h2>
-            </div>
-            {!graph && <p className="planned-note">Synthetic three-tier architecture</p>}
-          </div>
-          {variant && (
-            <fieldset className="version-picker">
-              <legend>Graph version</legend>
-              <label>
-                <input
-                  type="radio"
-                  name="version"
-                  checked={version === "original"}
-                  onChange={() => {
-                    setSelection(null);
-                    selectVersion("original");
+          <p className="start-note">
+            Pictures and descriptions are read by an AI model in Azure. Terraform is read without
+            AI. Archmorph stores nothing.
+          </p>
+        </main>
+      ) : (
+        <Workspace
+          panel={panel}
+          onPanel={setPanel}
+          hasVariant={!!variant}
+          version={version}
+          onVersion={(next) => {
+            setSelection(null);
+            selectVersion(next);
+          }}
+          warningCount={warnings.length + uncertain.length}
+          onNew={() => startOver(true)}
+          onOtherText={() => startOver(false)}
+          onOpen={() => designFiles.current?.open()}
+          onSave={() => designFiles.current?.save()}
+          panelContent={
+            <>
+              <div hidden={panel !== "change"}>
+                <MorphStep
+                  original={original}
+                  variantDescription={variant ? variantDescription : ""}
+                  morphType={morphType}
+                  cloud={cloud}
+                  onMorphType={(value) => {
+                    if (value !== morphType) invalidate("morph");
+                    setMorphType(value);
                   }}
-                />{" "}
-                Original
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="version"
-                  checked={version === "variant"}
-                  onChange={() => {
-                    setSelection(null);
-                    selectVersion("variant");
+                  onCloud={(value) => {
+                    if (value !== cloud) invalidate("morph");
+                    setCloud(value);
                   }}
-                />{" "}
-                New version
-              </label>
-            </fieldset>
-          )}
-          {variant && (
-            <p>
-              New version: {variantDescription}. Verdicts and differences describe this morph, even
-              when viewing the original.
-            </p>
-          )}
+                  onMorph={morph}
+                  request={requests.morph}
+                />
+              </div>
+              <div hidden={panel !== "test"}>
+                <StressStep
+                  graph={graph}
+                  question={question}
+                  onQuestion={(value) => {
+                    if (value !== question) {
+                      invalidate("stress");
+                      setStress(null);
+                      setFailureType("node");
+                      setFailureValue("");
+                    }
+                    setQuestion(value);
+                  }}
+                  multiplier={multiplier}
+                  onMultiplier={(value) => {
+                    if (value !== multiplier) {
+                      invalidate("stress");
+                      setStress(null);
+                    }
+                    setMultiplier(value);
+                  }}
+                  failureType={failureType}
+                  failureValue={failureValue}
+                  onFailureType={(value) => {
+                    if (value !== failureType) invalidate("stress");
+                    setFailureType(value);
+                    setFailureValue("");
+                    setStress(null);
+                  }}
+                  onFailureValue={(value) => {
+                    if (value !== failureValue) invalidate("stress");
+                    setFailureValue(value);
+                    setStress(null);
+                  }}
+                  onStress={() => runStress()}
+                  onReceiver={(id) => {
+                    setFailureValue(id);
+                    runStress(id);
+                  }}
+                  onSelect={(id) => {
+                    setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
+                    setPanel("details");
+                  }}
+                  stress={stress}
+                  request={requests.stress}
+                />
+              </div>
+              <div hidden={panel !== "export"}>
+                <ShipStep graph={graph} result={ship} onShip={runShip} request={requests.ship} />
+              </div>
+              {panel === "warnings" && (
+                <section className="studio-step">
+                  <h3>Things to check</h3>
+                  <ul>
+                    {warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                    {uncertain.map((node) => (
+                      <li key={node.id}>
+                        {node.name}: {node.evidence.status}
+                        {node.kind === "unknown" ? ", unknown kind" : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              <div hidden={panel !== "compare"}>
+                {panel !== "compare" ? null : original && variant ? (
+                  <CompareDesigns
+                    key={graphRevision}
+                    original={original}
+                    variant={variant.graph}
+                    onSelect={(id, next) => {
+                      selectVersion(next);
+                      setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
+                      setPanel("details");
+                    }}
+                  />
+                ) : (
+                  <section className="studio-step">
+                    <h3>Compare versions</h3>
+                    <p>Create a new version first to compare it with your original.</p>
+                  </section>
+                )}
+              </div>
+            </>
+          }
+        >
           <GraphView
             key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
-            graph={graph ?? exampleGraph}
-            annotations={graph ? annotations : undefined}
+            graph={graph}
+            annotations={annotations}
+            failureHighlight={panel === "test" && stress?.kind === "failure"}
             initialSelectedId={selection?.id}
+            panelMode={
+              panel === "details" || panel === "list" || panel === "search" ? panel : "none"
+            }
+            onNodeSelect={(node) => setPanel(node ? "details" : null)}
+            onPanelClose={() => setPanel(null)}
           />
-          {original && variant && (
-            <CompareDesigns
-              key={graphRevision}
-              original={original}
-              variant={variant.graph}
-              onSelect={(id, next) => {
-                selectVersion(next);
-                setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
-              }}
-            />
-          )}
-        </section>
-      </div>
-    </main>
+        </Workspace>
+      )}
+    </>
   );
 }

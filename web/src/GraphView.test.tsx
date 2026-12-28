@@ -1,18 +1,31 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { getNodesBounds, getViewportForBounds, type Node } from "@xyflow/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { type Edge, getNodesBounds, getViewportForBounds, type Node } from "@xyflow/react";
 import dagre from "dagre";
 import { type ComponentProps, createElement } from "react";
-import { expect, test, vi } from "vitest";
-import { GraphView } from "./GraphView";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { type GraphData, GraphView } from "./GraphView";
 
-const canvas = vi.hoisted(() => ({ nodes: [] as Node[], minZoom: 0 }));
+const canvas = vi.hoisted(() => ({
+  nodes: [] as Node[],
+  edges: [] as Edge[],
+  minZoom: 0,
+  maxZoom: 0,
+  fitView: false,
+  fitViewOptions: {} as { minZoom?: number; maxZoom?: number; padding?: unknown },
+  fitViewAction: vi.fn(),
+}));
 vi.mock("@xyflow/react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@xyflow/react")>();
   return {
     ...actual,
+    useReactFlow: () => ({ fitView: canvas.fitViewAction }),
     ReactFlow: (props: ComponentProps<typeof actual.ReactFlow>) => {
       canvas.nodes = props.nodes ?? [];
+      canvas.edges = props.edges ?? [];
       canvas.minZoom = props.minZoom ?? 0.5;
+      canvas.maxZoom = props.maxZoom ?? 0;
+      canvas.fitView = props.fitView ?? false;
+      canvas.fitViewOptions = props.fitViewOptions ?? {};
       return createElement(actual.ReactFlow, props);
     },
   };
@@ -27,10 +40,126 @@ vi.stubGlobal(
   },
 );
 
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        capabilities: [
+          {
+            name: "serverless_container",
+            services: {
+              aws: {
+                name: "Amazon ECS on AWS Fargate",
+                terraform_type: "aws_ecs_service",
+                other_types: [],
+              },
+            },
+          },
+          {
+            name: "postgresql_database",
+            services: {
+              aws: {
+                name: "Amazon RDS for PostgreSQL",
+                terraform_type: "aws_db_instance",
+                other_types: [],
+              },
+            },
+          },
+          {
+            name: "container_registry",
+            services: {
+              aws: {
+                name: "Amazon ECR",
+                terraform_type: "aws_ecr_repository",
+                other_types: [],
+              },
+            },
+          },
+        ],
+      }),
+    }),
+  );
+});
+
+afterEach(cleanup);
+
 test("explains when a graph has no components", () => {
   render(<GraphView graph={{ nodes: [], connections: [] }} />);
 
   expect(screen.getByText(/This graph is empty/)).toBeTruthy();
+});
+
+test("shows readable part names while retaining the exact name in details", () => {
+  const graph: GraphData = {
+    nodes: [
+      {
+        id: "queue",
+        name: "paid_orders",
+        kind: "aws_sqs_queue",
+        provider: "aws",
+        region: null,
+        evidence: { source: "main.tf", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  const { container } = render(<GraphView graph={graph} initialSelectedId="queue" />);
+  expect(container.querySelector(".graph-node-name")?.textContent).toBe("Paid orders");
+  expect(container.querySelector(".node-details")?.textContent).toContain("paid_orders");
+  expect(
+    container.querySelector('.react-flow__node[data-id="queue"]')?.getAttribute("aria-label"),
+  ).toMatch(/^paid_orders, /);
+});
+
+test("places dependents and dependencies in two columns on narrow screens", () => {
+  const previous = window.matchMedia;
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  const edge = (source: string, target: string) => ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    evidence: { source: "input", status: "observed" as const },
+  });
+  const graph: GraphData = {
+    nodes: ["front", "shop", "orders", "worker", "audit"].map((id) => ({
+      id,
+      name: id,
+      kind: "service",
+      provider: "aws",
+      region: null,
+      evidence: { source: "input", status: "observed" },
+    })),
+    connections: [
+      edge("shop", "front"),
+      edge("shop", "orders"),
+      edge("orders", "worker"),
+      edge("shop", "worker"),
+      edge("worker", "audit"),
+    ],
+  };
+  const { unmount } = render(<GraphView graph={graph} />);
+  const x = Object.fromEntries(canvas.nodes.map((node) => [node.id, node.position.x]));
+  expect(x).toEqual({ shop: 0, front: 232, orders: 232, worker: 0, audit: 232 });
+  const top = (id: string) => canvas.nodes.find((node) => node.id === id)?.position.y ?? 0;
+  expect(top("worker")).toBeGreaterThanOrEqual(Math.max(top("front"), top("orders")) + 80);
+  const route = Object.fromEntries(
+    canvas.edges.map((item) => [item.id, [item.sourceHandle, item.targetHandle, item.type]]),
+  );
+  expect(route).toEqual({
+    "shop-front": ["right-source", "left-target", "default"],
+    "shop-orders": ["right-source", "left-target", "default"],
+    "orders-worker": ["left-source", "right-target", "default"],
+    "shop-worker": ["left-source", "left-target", "smoothstep"],
+    "worker-audit": ["right-source", "left-target", "default"],
+  });
+  unmount();
+  vi.stubGlobal("matchMedia", previous);
 });
 
 test("explains when graph data does not match the graph format", () => {
@@ -98,7 +227,7 @@ test("shows degraded and unknown impact and the unambiguous failure path", () =>
   );
   expect(container.querySelector(".impact-degraded")?.textContent).toContain("△ Degraded");
   expect(container.querySelector(".impact-degraded")?.textContent).toContain("? Unknown location");
-  fireEvent.click(screen.getAllByRole("button", { name: "Service" })[1] as HTMLElement);
+  fireEvent.click(screen.getAllByRole("button", { name: /^Service/ })[1] as HTMLElement);
   expect(screen.getByText("Failure path: Service (first) → Service (second)")).toBeTruthy();
   expect(screen.getByText(/Location unknown:/)).toBeTruthy();
   unmount();
@@ -123,7 +252,7 @@ test("updates annotations without recomputing graph layout", () => {
   const count = layout.mock.calls.length;
   rerender(<GraphView graph={graph} annotations={{ service: { status: "failed" } }} />);
   expect(layout).toHaveBeenCalledTimes(count);
-  expect(container.querySelector(".impact-failed")?.textContent).toContain("Failed");
+  expect(container.querySelector(".impact-failed")?.textContent).toContain("Stops");
   unmount();
   layout.mockRestore();
 });
@@ -149,14 +278,14 @@ test("keeps a 200-component graph available to search and inspect", () => {
   render(<GraphView graph={graph} />);
 
   expect(screen.getByText("200 of 200 components")).toBeTruthy();
-  expect(screen.getByText("View the same graph as tables")).toBeTruthy();
+  expect(screen.getByText("View the same graph as a list")).toBeTruthy();
   const bounds = getNodesBounds(canvas.nodes);
-  const viewport = getViewportForBounds(bounds, 250, 420, canvas.minZoom, 2, 0.2);
+  const viewport = getViewportForBounds(bounds, 250, 420, 0.00001, 1, 0.2);
   expect(bounds.width * viewport.zoom).toBeLessThanOrEqual(250);
   expect(bounds.height * viewport.zoom).toBeLessThanOrEqual(420);
   const layoutCount = layout.mock.calls.length;
-  fireEvent.click(screen.getByText("View the same graph as tables"));
-  fireEvent.click(screen.getByRole("button", { name: "Service 199" }));
+  fireEvent.click(screen.getByText("View the same graph as a list"));
+  fireEvent.click(screen.getByRole("button", { name: /^Service 199/ }));
   expect(screen.getByRole("heading", { name: "Service 199" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close component details" }));
   expect(layout).toHaveBeenCalledTimes(layoutCount);
@@ -165,4 +294,203 @@ test("keeps a 200-component graph available to search and inspect", () => {
   });
   expect(layout).toHaveBeenCalledTimes(layoutCount + 1);
   layout.mockRestore();
+});
+
+test("uses catalog capabilities, 70 percent initial zoom, and directional unlabeled edges", async () => {
+  const graph = {
+    nodes: [
+      {
+        id: "app",
+        name: "Application",
+        kind: "aws_ecs_service",
+        provider: "aws",
+        region: "us-east-1",
+        evidence: { source: "main.tf", status: "observed" },
+      },
+      {
+        id: "db",
+        name: "Database",
+        kind: "aws_db_instance",
+        provider: "aws",
+        region: "us-east-1",
+        evidence: { source: "model", status: "inferred" },
+      },
+      {
+        id: "registry",
+        name: "Container images",
+        kind: "aws_ecr_repository",
+        provider: "aws",
+        region: "us-east-1",
+        evidence: { source: "main.tf", status: "observed" },
+      },
+    ],
+    connections: [
+      {
+        id: "observed",
+        source: "app",
+        target: "db",
+        evidence: { source: "main.tf", status: "observed" },
+      },
+      {
+        id: "inferred",
+        source: "db",
+        target: "app",
+        evidence: { source: "model", status: "inferred" },
+      },
+    ],
+  };
+  const { container } = render(<GraphView graph={graph} />);
+
+  await waitFor(() => expect(container.querySelector(".capability-runs")).toBeTruthy());
+  expect(canvas.minZoom).toBe(0.00001);
+  expect(canvas.maxZoom).toBe(1);
+  expect(canvas.fitView).toBe(true);
+  expect(canvas.fitViewOptions).toMatchObject({ minZoom: 0.7, maxZoom: 1, padding: 0.2 });
+  fireEvent.click(screen.getByRole("button", { name: "Zoom to fit" }));
+  expect(canvas.fitViewAction).toHaveBeenLastCalledWith({
+    padding: 0.2,
+    minZoom: 0.00001,
+    maxZoom: 1,
+  });
+  expect(canvas.nodes[0]?.height).toBe(80);
+  expect(container.querySelector(".graph-node-kind")?.textContent).toBe(
+    "Amazon ECS on AWS Fargate",
+  );
+  expect(container.querySelector('[data-id="registry"] .capability-other')).toBeTruthy();
+  expect(container.querySelector('[data-id="registry"] .graph-node-kind')?.textContent).toBe(
+    "Amazon ECR",
+  );
+  expect(container.querySelectorAll(".graph-node-meta")).toHaveLength(0);
+  expect(canvas.edges[0]?.markerEnd).toBeTruthy();
+  expect(canvas.edges[0]?.label).toBeUndefined();
+  expect(canvas.edges[0]?.style?.strokeDasharray).toBeUndefined();
+  expect(canvas.edges[1]?.label).toBeUndefined();
+  expect(canvas.edges[1]?.style?.strokeDasharray).toBe("5 4");
+  expect(canvas.edges[0]?.style?.stroke).toBe("var(--color-connection)");
+});
+
+test("provides controlled panel modes and reports node selection and panel close", () => {
+  const graph: GraphData = {
+    nodes: [
+      {
+        id: "app",
+        name: "Application",
+        kind: "aws_ecs_service",
+        provider: "aws",
+        region: null,
+        evidence: { source: "input", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  const onNodeSelect = vi.fn();
+  const onPanelClose = vi.fn();
+  const { rerender } = render(
+    <GraphView
+      graph={graph}
+      panelMode="list"
+      onNodeSelect={onNodeSelect}
+      onPanelClose={onPanelClose}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Application" }));
+  expect(onNodeSelect).toHaveBeenLastCalledWith(graph.nodes[0]);
+  rerender(
+    <GraphView
+      graph={graph}
+      panelMode="details"
+      onNodeSelect={onNodeSelect}
+      onPanelClose={onPanelClose}
+    />,
+  );
+  expect(screen.getByRole("complementary", { name: "Application" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close component details" }));
+  expect(onNodeSelect).toHaveBeenLastCalledWith(null);
+  expect(onPanelClose).toHaveBeenCalledOnce();
+
+  rerender(<GraphView graph={graph} panelMode="list" />);
+  expect(screen.getByRole("complementary", { name: "Components and connections" })).toBeTruthy();
+  expect(screen.getByRole("list", { name: "Components" })).toBeTruthy();
+  expect(screen.queryByLabelText("Search by name or kind")).toBeNull();
+  rerender(<GraphView graph={graph} panelMode="search" />);
+  expect(screen.getByRole("complementary", { name: "Search components" })).toBeTruthy();
+  expect(screen.getByLabelText("Search by name or kind")).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "Components" })).toBeNull();
+  rerender(<GraphView graph={graph} panelMode="details" />);
+  expect(screen.queryByLabelText("Search by name or kind")).toBeNull();
+  expect(screen.queryByRole("list", { name: "Components" })).toBeNull();
+});
+
+test("falls back to Other and communicates when the catalog is unavailable", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network unavailable")));
+  const graph = {
+    nodes: [
+      {
+        id: "app",
+        name: "Application",
+        kind: "aws_ecs_service",
+        provider: "aws",
+        region: null,
+        evidence: { source: "input", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  const { container } = render(<GraphView graph={graph} />);
+
+  expect(await screen.findByText(/Service categories are unavailable/)).toBeTruthy();
+  expect(container.querySelector(".capability-other")).toBeTruthy();
+  expect(container.querySelector(".graph-node-kind")?.textContent).toBe("aws_ecs_service");
+});
+
+test("arrow keys move the focus to the nearest part in that direction and Enter opens it", () => {
+  const part = (id: string) => ({
+    id,
+    name: id,
+    kind: "service",
+    provider: "aws" as const,
+    region: null,
+    evidence: { source: "input", status: "observed" as const },
+  });
+  const edge = (source: string, target: string) => ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    evidence: { source: "input", status: "observed" as const },
+  });
+  const graph: GraphData = {
+    nodes: ["front", "upper", "lower", "end"].map(part),
+    connections: [
+      edge("front", "upper"),
+      edge("front", "lower"),
+      edge("upper", "end"),
+      edge("lower", "end"),
+    ],
+  };
+  const { container } = render(<GraphView graph={graph} panelMode="details" />);
+  const element = (id: string) =>
+    container.querySelector(`.react-flow__node[data-id="${id}"]`) as HTMLElement;
+  const position = (id: string) => canvas.nodes.find((node) => node.id === id)?.position;
+  const [top, bottom] = ["upper", "lower"].sort(
+    (a, b) => (position(a)?.y ?? 0) - (position(b)?.y ?? 0),
+  ) as [string, string];
+
+  element("front").focus();
+  fireEvent.keyDown(element("front"), { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(element("front"));
+  fireEvent.keyDown(element("front"), { key: "ArrowRight" });
+  expect([element("upper"), element("lower")]).toContain(document.activeElement);
+  (document.activeElement as HTMLElement).blur();
+  element(top).focus();
+  fireEvent.keyDown(element(top), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(element(bottom));
+  fireEvent.keyDown(element(bottom), { key: "ArrowUp" });
+  expect(document.activeElement).toBe(element(top));
+  fireEvent.keyDown(element(top), { key: "ArrowRight" });
+  expect(document.activeElement).toBe(element("end"));
+  expect(element("end").getAttribute("aria-describedby")).toBeTruthy();
+
+  fireEvent.keyDown(element("end"), { key: "Enter" });
+  expect(screen.getByRole("heading", { level: 3, name: "end" })).toBeTruthy();
 });

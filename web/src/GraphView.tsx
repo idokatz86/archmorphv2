@@ -1,18 +1,41 @@
 import {
   Background,
+  type BuiltInEdge,
+  ControlButton,
   Controls,
-  type Edge,
+  getNodesBounds,
   Handle,
+  MarkerType,
   type Node,
   type NodeChangeset,
   type NodeProps,
   Position,
   ReactFlow,
   ReactFlowProvider,
+  type SmoothStepPathOptions,
   useReactFlow,
 } from "@xyflow/react";
 import dagre from "dagre";
-import { useMemo, useState } from "react";
+import {
+  Archive,
+  Ban,
+  Box,
+  CircleHelp,
+  Database,
+  GitFork,
+  Inbox,
+  type LucideIcon,
+  Maximize,
+  MessageSquare,
+  Network,
+  Plus,
+  Server,
+  Shield,
+  TriangleAlert,
+  X,
+  Zap,
+} from "lucide-react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import "./GraphView.css";
 import "@xyflow/react/dist/style.css";
 
@@ -58,23 +81,138 @@ export type NodeAnnotation = {
 
 type GraphNodeData = {
   label: string;
+  name: string;
   kind: string;
   provider: string;
   region: string;
   status: EvidenceStatus;
+  capability: CapabilityKind;
+  capabilityName?: string;
+  serviceName: string | null;
+  dimmed?: boolean;
   annotation?: NodeAnnotation;
 };
 
 type FlowNode = Node<GraphNodeData, "service">;
+type CapabilityKind = "runs" | "data" | "messages" | "connects" | "protects" | "other";
+export type GraphPanelMode = "details" | "list" | "search" | "none";
 
 const providers: Provider[] = ["aws", "azure", "gcp", "other"];
 const statuses: EvidenceStatus[] = ["observed", "inferred", "stated"];
 const nodeWidth = 224;
-const nodeHeight = 166;
+const nodeHeight = 80;
+const phoneNodeWidth = 192;
+const phoneColumnGap = 40;
+const phoneBlockGap = 56;
+
+const capabilityLabels: Record<CapabilityKind, string> = {
+  runs: "Runs things",
+  data: "Keeps data",
+  messages: "Passes messages",
+  connects: "Connects",
+  protects: "Protects",
+  other: "Other",
+};
+
+const capabilityGroups: Record<string, CapabilityKind> = {
+  virtual_machine: "runs",
+  serverless_container: "runs",
+  managed_kubernetes: "runs",
+  function: "runs",
+  object_storage: "data",
+  block_storage: "data",
+  file_storage: "data",
+  postgresql_database: "data",
+  key_value_database: "data",
+  in_memory_cache: "data",
+  log_store: "data",
+  data_warehouse: "data",
+  queue: "messages",
+  publish_subscribe_topic: "messages",
+  event_stream: "messages",
+  load_balancer: "connects",
+  cdn: "connects",
+  virtual_network: "connects",
+  subnet: "connects",
+  nat_gateway: "connects",
+  dns_zone: "connects",
+  api_gateway: "connects",
+  secret_store: "protects",
+  network_firewall: "protects",
+  workload_identity: "protects",
+  encryption_key: "protects",
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+type CatalogMatch = {
+  capability: CapabilityKind;
+  capabilityName: string;
+  serviceName?: string;
+};
+
+function capabilityMap(value: unknown): Map<string, CatalogMatch> {
+  const map = new Map<string, CatalogMatch>();
+  if (!isRecord(value) || !Array.isArray(value.capabilities)) return map;
+
+  for (const entry of value.capabilities) {
+    if (!isRecord(entry) || typeof entry.name !== "string") continue;
+    const category = capabilityGroups[entry.name] ?? "other";
+    map.set(entry.name, { capability: category, capabilityName: entry.name });
+    if (!isRecord(entry.services)) continue;
+    for (const service of Object.values(entry.services)) {
+      if (!isRecord(service)) continue;
+      const serviceName = typeof service.name === "string" ? service.name : undefined;
+      if (typeof service.terraform_type === "string") {
+        map.set(service.terraform_type, {
+          capability: category,
+          capabilityName: entry.name,
+          serviceName,
+        });
+      }
+      if (Array.isArray(service.other_types)) {
+        for (const kind of service.other_types) {
+          if (typeof kind === "string") {
+            map.set(kind, { capability: category, capabilityName: entry.name, serviceName });
+          }
+        }
+      }
+    }
+  }
+  return map;
+}
+
+const capabilityIcons: Record<CapabilityKind, LucideIcon> = {
+  runs: Server,
+  data: Database,
+  messages: MessageSquare,
+  connects: Network,
+  protects: Shield,
+  other: CircleHelp,
+};
+
+const specificIcons: Record<string, LucideIcon> = {
+  object_storage: Archive,
+  block_storage: Archive,
+  file_storage: Archive,
+  postgresql_database: Database,
+  key_value_database: Database,
+  queue: Inbox,
+  function: Zap,
+  serverless_container: Box,
+  load_balancer: GitFork,
+};
+
+const verdictBadges: Record<
+  string,
+  { label: string; tone: "warn" | "danger" | "accent"; icon: LucideIcon }
+> = {
+  "works with changes": { label: "Check", tone: "warn", icon: TriangleAlert },
+  unsupported: { label: "Unsupported", tone: "danger", icon: Ban },
+  added: { label: "Added", tone: "accent", icon: Plus },
+};
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: string[]) {
   return Object.keys(value).every((key) => keys.includes(key));
@@ -162,42 +300,120 @@ function readableProvider(provider: Provider) {
   return readable(provider);
 }
 
+function readableName(name: string) {
+  return name.replaceAll("_", " ").replace(/^./, (letter) => letter.toLocaleUpperCase());
+}
+
 function ServiceNode({ data }: NodeProps<FlowNode>) {
+  const Icon = specificIcons[data.capabilityName ?? ""] ?? capabilityIcons[data.capability];
+  const notes: string[] = [];
+  if (data.annotation?.status === "degraded") {
+    notes.push("△ Degraded");
+  }
+  if (data.annotation?.unknown) notes.push("? Unknown location");
+  if (!notes.length && data.annotation?.result) notes.push(`◆ ${readable(data.annotation.result)}`);
+  const note = notes.join(" · ");
+  const verdict = data.annotation?.verdict;
+  const VerdictIcon = verdict ? verdictBadges[verdict]?.icon : undefined;
   return (
     <div
-      className={`graph-node evidence-${data.status} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : data.annotation?.result ? "result" : "none")}`}
+      className={`graph-node capability-${data.capability} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : data.annotation?.result ? "result" : "none")}${data.dimmed ? " impact-dimmed" : ""}`}
     >
-      <Handle type="target" position={Position.Left} aria-label="Incoming dependency" />
-      <strong className="graph-node-name">{data.label}</strong>
-      <span>{data.kind}</span>
-      <span>
-        {data.provider} · {data.region}
-      </span>
-      <span className="evidence-label">{readable(data.status)}</span>
-      {data.annotation?.verdict && (
-        <span className="result-label">◆ {readable(data.annotation.verdict)}</span>
-      )}
-      {data.annotation?.status && (
-        <span className="result-label">
-          {data.annotation.status === "failed" ? "✕" : "△"} {readable(data.annotation.status)}
+      <Handle
+        id="left-target"
+        type="target"
+        position={Position.Left}
+        aria-label="Incoming dependency"
+      />
+      <Handle
+        id="right-target"
+        type="target"
+        position={Position.Right}
+        aria-label="Incoming dependency"
+      />
+      <div className="graph-node-main">
+        <span className="capability-tile">
+          <Icon size={20} aria-hidden="true" focusable="false" />
+        </span>
+        <span className="graph-node-copy">
+          <strong className="graph-node-name">{data.label}</strong>
+          <span className="graph-node-kind">{data.serviceName ?? data.kind}</span>
+        </span>
+      </div>
+      {note && (
+        <span className="result-label" title={note}>
+          {note}
         </span>
       )}
-      {data.annotation?.unknown && <span className="result-label">? Unknown location</span>}
-      {data.annotation?.result && (
-        <span className="result-label">◆ {readable(data.annotation.result)}</span>
+      {data.annotation?.status === "failed" ? (
+        <span className="failure-badge">× Stops</span>
+      ) : (
+        verdict &&
+        VerdictIcon && (
+          <span className={`verdict-badge verdict-${verdictBadges[verdict]?.tone}`}>
+            <VerdictIcon size={14} aria-hidden="true" focusable="false" />
+            {verdictBadges[verdict]?.label}
+          </span>
+        )
       )}
-      <Handle type="source" position={Position.Right} aria-label="Outgoing dependency" />
+      <Handle
+        id="left-source"
+        type="source"
+        position={Position.Left}
+        aria-label="Outgoing dependency"
+      />
+      <Handle
+        id="right-source"
+        type="source"
+        position={Position.Right}
+        aria-label="Outgoing dependency"
+      />
     </div>
   );
 }
 
 const nodeTypes = { service: ServiceNode };
 
-function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNode[] {
+// On phones, a line between the two columns stays in the gap. A line within one column runs
+// along that column's outer side, each in its own lane, so it never passes behind a card.
+function route(
+  vertical: boolean,
+  sourceX: number,
+  targetX: number,
+  lanes: { left: number; right: number },
+):
+  | { sourceHandle: string; targetHandle: string; type: "default" }
+  | {
+      sourceHandle: string;
+      targetHandle: string;
+      type: "smoothstep";
+      pathOptions: SmoothStepPathOptions;
+    } {
+  if (!vertical || sourceX < targetX) {
+    return { sourceHandle: "right-source", targetHandle: "left-target", type: "default" };
+  }
+  if (sourceX > targetX) {
+    return { sourceHandle: "left-source", targetHandle: "right-target", type: "default" };
+  }
+  const side = sourceX === 0 ? "left" : "right";
+  const lane = lanes[side]++;
+  return {
+    sourceHandle: `${side}-source`,
+    targetHandle: `${side}-target`,
+    type: "smoothstep",
+    pathOptions: { offset: 16 + lane * 10, borderRadius: 12 },
+  };
+}
+
+function layoutNodes(
+  nodes: GraphNode[],
+  connections: GraphConnection[],
+  vertical: boolean,
+): FlowNode[] {
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
-  layout.setGraph({ rankdir: "LR", nodesep: 36, ranksep: 76 });
+  layout.setGraph({ rankdir: "LR", nodesep: vertical ? 24 : 36, ranksep: 76 });
 
   for (const node of nodes) {
     layout.setNode(layoutIds.get(node.id) as string, { width: nodeWidth, height: nodeHeight });
@@ -210,39 +426,211 @@ function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNo
   }
   dagre.layout(layout);
 
-  return nodes.map((node) => {
-    const position = layout.node(layoutIds.get(node.id) as string);
+  // Phones fold the left-to-right ranks into two columns: even ranks on the left and odd ranks
+  // on the right, two ranks per block. Lines then cross the gap between the columns instead of
+  // passing behind cards.
+  const centers = nodes.map((node) => layout.node(layoutIds.get(node.id) as string));
+  const ranks = [...new Set(centers.map((center) => Math.round(center.x)))].sort((a, b) => a - b);
+  const rankOf = (index: number) => ranks.indexOf(Math.round(centers[index]?.x ?? 0));
+  const blockTops: number[] = [];
+  const blockBottoms: number[] = [];
+  centers.forEach((center, index) => {
+    const block = Math.floor(rankOf(index) / 2);
+    blockTops[block] = Math.min(blockTops[block] ?? Infinity, center.y - nodeHeight / 2);
+    blockBottoms[block] = Math.max(blockBottoms[block] ?? -Infinity, center.y + nodeHeight / 2);
+  });
+  const blockOffsets: number[] = [];
+  let nextTop = 0;
+  for (let block = 0; block < blockTops.length; block += 1) {
+    blockOffsets[block] = nextTop - (blockTops[block] ?? 0);
+    nextTop += (blockBottoms[block] ?? 0) - (blockTops[block] ?? 0) + phoneBlockGap;
+  }
+
+  return nodes.map((node, index) => {
+    const position = centers[index] ?? { x: 0, y: 0 };
+    const rank = rankOf(index);
     return {
       id: node.id,
       type: "service",
-      position: {
-        x: position.x - nodeWidth / 2,
-        y: position.y - nodeHeight / 2,
-      },
-      width: nodeWidth,
+      position: vertical
+        ? {
+            x: (rank % 2) * (phoneNodeWidth + phoneColumnGap),
+            y: position.y - nodeHeight / 2 + (blockOffsets[Math.floor(rank / 2)] ?? 0),
+          }
+        : { x: position.x - nodeWidth / 2, y: position.y - nodeHeight / 2 },
+      width: vertical ? phoneNodeWidth : nodeWidth,
       height: nodeHeight,
       data: {
-        label: node.name,
+        label: readableName(node.name),
+        name: node.name,
         kind: node.kind,
         provider: readableProvider(node.provider),
         region: node.region ?? "Region not specified",
         status: node.evidence.status,
+        capability: "other",
+        serviceName: null,
       },
+      ariaLabel: `${node.name}, ${readable(node.kind)}, ${capabilityLabels.other}${node.evidence.status === "observed" ? "" : `, ${readable(node.evidence.status)}`}`,
       className: `evidence-${node.evidence.status}`,
     };
   });
+}
+
+const ariaLabels = {
+  "node.a11yDescription.default":
+    "Press Enter or Space to open this part. Use the arrow keys to move to the nearest part in that direction.",
+};
+
+const arrowDirections: Record<string, { x: number; y: number }> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
+
+// The nearest part in a direction: ahead of the current part, preferring parts close to the line.
+function nearestNode(nodes: FlowNode[], from: FlowNode, direction: { x: number; y: number }) {
+  const center = (node: FlowNode) => ({
+    x: node.position.x + (node.width ?? nodeWidth) / 2,
+    y: node.position.y + nodeHeight / 2,
+  });
+  const start = center(from);
+  let best: FlowNode | undefined;
+  let bestScore = Infinity;
+  for (const node of nodes) {
+    if (node.id === from.id) continue;
+    const point = center(node);
+    const ahead = (point.x - start.x) * direction.x + (point.y - start.y) * direction.y;
+    const aside = Math.abs((point.x - start.x) * direction.y - (point.y - start.y) * direction.x);
+    if (ahead < 1) continue;
+    const score = ahead + aside * 2;
+    if (score < bestScore) {
+      best = node;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function topInset(element: HTMLElement) {
+  return Number.parseFloat(getComputedStyle(element).getPropertyValue("--graph-top-inset")) || 0;
 }
 
 function GraphCanvas({
   nodes,
   edges,
   onSelect,
+  vertical,
 }: {
   nodes: FlowNode[];
-  edges: Edge[];
+  edges: BuiltInEdge[];
   onSelect: (id: string | null) => void;
+  vertical: boolean;
 }) {
-  const { fitView } = useReactFlow();
+  const { fitView, getViewport, setViewport } = useReactFlow();
+  const canvasRef = useRef<HTMLElement>(null);
+  const previousSize = useRef<{ width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    const canvasElement = canvasRef.current;
+    if (!canvasElement) return;
+    let frame = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const size = { width: entry.contentRect.width, height: entry.contentRect.height };
+      const previous = previousSize.current;
+      previousSize.current = size;
+      if (
+        !previous ||
+        (Math.abs(previous.width - size.width) < 1 && Math.abs(previous.height - size.height) < 1)
+      ) {
+        return;
+      }
+
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const viewport = getViewport();
+        const selected = nodes.find((node) => node.selected);
+        if (!selected || !size.width || !size.height) return;
+        const left = selected.position.x * viewport.zoom + viewport.x;
+        const top = selected.position.y * viewport.zoom + viewport.y;
+        const right = left + (selected.width ?? nodeWidth) * viewport.zoom;
+        const bottom = top + nodeHeight * viewport.zoom;
+        const margin = 24;
+        const topMargin = Math.max(margin, topInset(canvasElement));
+        const dx =
+          left < margin
+            ? margin - left
+            : right > size.width - margin
+              ? size.width - margin - right
+              : 0;
+        const dy =
+          top < topMargin
+            ? topMargin - top
+            : bottom > size.height - margin
+              ? size.height - margin - bottom
+              : 0;
+        if (!dx && !dy) return;
+        const prefersReducedMotion =
+          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+        void setViewport(
+          {
+            x: viewport.x + dx,
+            y: viewport.y + dy,
+            zoom: viewport.zoom,
+          },
+          { duration: prefersReducedMotion ? 0 : 150 },
+        );
+      });
+    });
+    observer.observe(canvasElement);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [getViewport, nodes, setViewport]);
+
+  const highlighted = nodes
+    .filter((node) => node.data.annotation?.status || node.data.annotation?.result)
+    .map((node) => node.id)
+    .join("\n");
+  const shownHighlight = useRef("");
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (shownHighlight.current === highlighted) return;
+    shownHighlight.current = highlighted;
+    if (!vertical || !highlighted || !canvas) return;
+    const ids = new Set(highlighted.split("\n"));
+    const affected = nodes.filter((node) => ids.has(node.id));
+    const viewport = getViewport();
+    const top = Math.min(...affected.map((node) => node.position.y)) * viewport.zoom + viewport.y;
+    const bottom =
+      Math.max(...affected.map((node) => node.position.y + nodeHeight)) * viewport.zoom +
+      viewport.y;
+    const visibleTop = topInset(canvas) + 16;
+    if (top >= visibleTop && bottom <= canvas.clientHeight - 16) return;
+    const prefersReducedMotion =
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    void setViewport(
+      { ...viewport, y: viewport.y + visibleTop - top },
+      { duration: prefersReducedMotion ? 0 : 150 },
+    );
+  }, [getViewport, highlighted, nodes, setViewport, vertical]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const direction = arrowDirections[event.key];
+    if (!direction || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const current = (event.target as HTMLElement).closest(".react-flow__node");
+    const from = nodes.find((node) => node.id === current?.getAttribute("data-id"));
+    if (!from) return;
+    event.preventDefault();
+    const next = nearestNode(nodes, from, direction);
+    for (const element of canvasRef.current?.querySelectorAll<HTMLElement>(".react-flow__node") ??
+      []) {
+      if (next && element.getAttribute("data-id") === next.id) element.focus();
+    }
+  }
+
   function onNodesChange(changes: NodeChangeset<FlowNode>) {
     const selectionChanges = changes.getByType("select");
     const selected = selectionChanges.find((change) => change.selected);
@@ -260,30 +648,97 @@ function GraphCanvas({
 
   return (
     <div className="graph-canvas-wrap">
-      <button
-        className="fit-graph-button"
-        type="button"
-        onClick={() => void fitView({ padding: 0.2 })}
+      <section
+        ref={canvasRef}
+        className="graph-canvas"
+        aria-label="Architecture graph"
+        onKeyDown={onKeyDown}
       >
-        Zoom to fit
-      </button>
-      <section className="graph-canvas" aria-label="Architecture graph">
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
           nodesFocusable
+          ariaLabelConfig={ariaLabels}
           nodesDraggable={false}
           nodesConnectable={false}
           edgesFocusable={false}
           minZoom={0.00001}
-          fitView
+          maxZoom={1}
+          fitView={!vertical}
+          fitViewOptions={{ padding: 0.2, minZoom: 0.7, maxZoom: 1 }}
+          onInit={(instance) => {
+            const canvas = canvasRef.current;
+            const first = nodes.find((node) => node.selected) ?? nodes[0];
+            if (vertical) {
+              if (!canvas || !first) return;
+              const nodeBounds = getNodesBounds(nodes);
+              const lane = (side: string) => {
+                const count = edges.filter(
+                  (edge) => edge.sourceHandle === `${side}-source` && edge.type === "smoothstep",
+                ).length;
+                return count ? 24 + count * 10 : 0;
+              };
+              const bounds = {
+                x: nodeBounds.x - lane("left"),
+                y: nodeBounds.y,
+                width: nodeBounds.width + lane("left") + lane("right"),
+              };
+              const zoom = Math.min(1, Math.max(0.7, (canvas.clientWidth - 32) / bounds.width));
+              const top = first.selected ? first.position.y : bounds.y;
+              void instance.setViewport({
+                x: (canvas.clientWidth - bounds.width * zoom) / 2 - bounds.x * zoom,
+                y: topInset(canvas) + 16 - top * zoom,
+                zoom,
+              });
+              return;
+            }
+            void instance.fitView({ padding: 0.2, minZoom: 0.7, maxZoom: 1 }).then(() => {
+              if (!canvas || !first) return;
+              const viewport = instance.getViewport();
+              if (viewport.zoom > 0.701) return;
+              const x = 48;
+              const y = (canvas.clientHeight - nodeHeight * viewport.zoom) / 2;
+              void instance.setViewport({
+                x: x - first.position.x * viewport.zoom,
+                y: y - first.position.y * viewport.zoom,
+                zoom: viewport.zoom,
+              });
+            });
+          }}
           onNodesChange={onNodesChange}
           onNodeClick={(_event, node) => onSelect(node.id)}
           proOptions={{ hideAttribution: true }}
         >
           <Background />
-          <Controls showInteractive={false} />
+          <Controls
+            showInteractive={false}
+            showFitView={false}
+            orientation="horizontal"
+            fitViewOptions={{ padding: 0.2, minZoom: 0.00001, maxZoom: 1 }}
+          >
+            <ControlButton
+              aria-label="Zoom to fit"
+              title="Zoom to fit"
+              onClick={() =>
+                void fitView({
+                  padding:
+                    vertical && canvasRef.current
+                      ? {
+                          top: `${topInset(canvasRef.current) + 16}px`,
+                          right: "16px",
+                          bottom: "80px",
+                          left: "16px",
+                        }
+                      : 0.2,
+                  minZoom: 0.00001,
+                  maxZoom: 1,
+                })
+              }
+            >
+              <Maximize aria-hidden="true" />
+            </ControlButton>
+          </Controls>
         </ReactFlow>
       </section>
     </div>
@@ -296,13 +751,86 @@ export function GraphView({
   graph,
   annotations = noAnnotations,
   initialSelectedId = null,
+  panelMode,
+  onNodeSelect,
+  onPanelClose,
+  failureHighlight = false,
 }: {
   graph: unknown;
   annotations?: Record<string, NodeAnnotation>;
   initialSelectedId?: string | null;
+  panelMode?: GraphPanelMode;
+  onNodeSelect?: (node: GraphNode | null) => void;
+  onPanelClose?: () => void;
+  failureHighlight?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listHeadingRef = useRef<HTMLHeadingElement>(null);
+  const [vertical, setVertical] = useState(
+    () => window.matchMedia?.("(max-width: 700px)").matches ?? false,
+  );
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  const selectedIdRef = useRef<string | null>(initialSelectedId);
+  const [capabilities, setCapabilities] = useState<Map<string, CatalogMatch>>(() => new Map());
+  const [catalogState, setCatalogState] = useState<"loading" | "ready" | "error">("loading");
+
+  useEffect(() => {
+    if (panelMode === "search") searchRef.current?.focus();
+    if (panelMode === "list") listHeadingRef.current?.focus();
+  }, [panelMode]);
+
+  const detailsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const openedWithSelection = useRef(!!initialSelectedId && panelMode === "details");
+  useEffect(() => {
+    if (openedWithSelection.current) detailsHeadingRef.current?.focus();
+    openedWithSelection.current = false;
+  }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 700px)");
+    if (!media) return;
+    const update = () => setVertical(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/catalog")
+      .then((response) => {
+        if (!response.ok) throw new Error("Catalog request failed");
+        return response.json() as Promise<unknown>;
+      })
+      .then((payload: unknown) => {
+        if (!active) return;
+        const map = capabilityMap(payload);
+        setCapabilities(map);
+        setCatalogState(map.size ? "ready" : "error");
+      })
+      .catch(() => {
+        if (active) setCatalogState("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function selectNode(id: string | null) {
+    if (selectedIdRef.current === id) {
+      if (id) onNodeSelect?.(graphData.nodes.find((node) => node.id === id) ?? null);
+      return;
+    }
+    selectedIdRef.current = id;
+    setSelectedId(id);
+    onNodeSelect?.(id ? (graphData.nodes.find((node) => node.id === id) ?? null) : null);
+  }
+
+  function closePanel() {
+    selectNode(null);
+    onPanelClose?.();
+  }
+
   const valid = isGraph(graph);
   const graphData: GraphData = valid ? graph : { nodes: [], connections: [] };
 
@@ -341,32 +869,115 @@ export function GraphView({
   const nodeById = new Map(graphData.nodes.map((node) => [node.id, node]));
 
   const layout = useMemo(
-    () => layoutNodes(visibleGraphNodes, visibleConnections),
-    [visibleGraphNodes, visibleConnections],
+    () => layoutNodes(visibleGraphNodes, visibleConnections, vertical),
+    [visibleGraphNodes, visibleConnections, vertical],
   );
   const flowNodes = useMemo(
     () =>
-      layout.map((node) => ({
-        ...node,
-        selected: node.id === selectedId,
-        data: { ...node.data, annotation: annotations[node.id] },
-      })),
-    [layout, selectedId, annotations],
+      layout.map((node) => {
+        const catalogMatch = capabilities.get(node.data.kind);
+        const capability = catalogMatch?.capability ?? "other";
+        const subtitle = catalogMatch?.serviceName ?? node.data.kind;
+        const badge = verdictBadges[annotations[node.id]?.verdict ?? ""];
+        return {
+          ...node,
+          selected: node.id === selectedId,
+          data: {
+            ...node.data,
+            capability,
+            capabilityName: catalogMatch?.capabilityName,
+            serviceName: catalogMatch?.serviceName ?? null,
+            annotation: annotations[node.id],
+            dimmed: failureHighlight && !annotations[node.id]?.status,
+          },
+          ariaLabel: `${node.data.name}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}`,
+        };
+      }),
+    [layout, selectedId, annotations, capabilities, failureHighlight],
   );
-  const flowEdges = visibleConnections.map((connection) => ({
+  const columnOf = new Map(layout.map((node) => [node.id, node.position.x]));
+  const sideLanes = { left: 0, right: 0 };
+  const flowEdges: BuiltInEdge[] = visibleConnections.map((connection) => ({
     id: connection.id,
     source: connection.source,
     target: connection.target,
-    type: "smoothstep" as const,
-    label: readable(connection.evidence.status),
-    labelStyle: { fontSize: 11 },
-    labelBgStyle: { fill: "var(--color-surface)", fillOpacity: 0.95 },
-    style: {
-      stroke: "var(--color-accent)",
-      strokeDasharray: connection.evidence.status === "observed" ? undefined : "5 4",
+    ...route(
+      vertical,
+      columnOf.get(connection.source) ?? 0,
+      columnOf.get(connection.target) ?? 0,
+      sideLanes,
+    ),
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      color: "var(--color-connection)",
+      width: 20,
+      height: 20,
     },
-    ariaLabel: `${readable(connection.evidence.status)} connection`,
+    style: {
+      stroke: "var(--color-connection)",
+      strokeDasharray: connection.evidence.status === "inferred" ? "5 4" : undefined,
+    },
+    ariaLabel: `${readable(connection.evidence.status)} connection from ${nodeById.get(connection.source)?.name ?? connection.source} to ${nodeById.get(connection.target)?.name ?? connection.target}`,
   }));
+
+  const standalone = panelMode === undefined;
+  const showSearch = standalone || panelMode === "search";
+  const showDetails = standalone || panelMode === "details";
+  const showList = standalone || panelMode === "list";
+  const graphTables = (
+    <div className="graph-tables">
+      <h3 id="graph-list-components">Components</h3>
+      <ul className="graph-list" aria-labelledby="graph-list-components">
+        {visibleGraphNodes.map((node) => {
+          const annotation = annotations[node.id];
+          const status = [
+            annotation?.status === "failed" ? "Stops" : "",
+            annotation?.status === "degraded" ? "Degraded" : "",
+            annotation?.unknown ? "Unknown location" : "",
+            verdictBadges[annotation?.verdict ?? ""]?.label ?? "",
+            annotation?.result ? readable(annotation.result) : "",
+          ].filter(Boolean);
+          return (
+            <li key={node.id}>
+              <span className="graph-list-line">
+                <button
+                  type="button"
+                  className="table-select"
+                  aria-pressed={selectedId === node.id}
+                  onClick={() => selectNode(node.id)}
+                >
+                  {readableName(node.name)}
+                </button>{" "}
+                <span>{capabilities.get(node.kind)?.serviceName ?? node.kind}</span>
+              </span>
+              <small>
+                {[
+                  node.kind,
+                  readableProvider(node.provider),
+                  node.region ?? "Region not specified",
+                  ...status,
+                ].join(" · ")}
+              </small>
+            </li>
+          );
+        })}
+      </ul>
+      <h3 id="graph-list-connections">Connections</h3>
+      <ul className="graph-list" aria-labelledby="graph-list-connections">
+        {visibleConnections.map((connection) => (
+          <li key={connection.id}>
+            <span className="graph-list-line">
+              {readableName(nodeById.get(connection.source)?.name ?? connection.source)} needs{" "}
+              {readableName(nodeById.get(connection.target)?.name ?? connection.target)}
+            </span>
+            <small>
+              {readable(connection.evidence.status)} — {connection.evidence.source}
+            </small>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 
   if (!valid) {
     return (
@@ -390,39 +1001,94 @@ export function GraphView({
   }
 
   return (
-    <section className="graph-view" aria-label="Architecture graph explorer">
-      <div className="graph-toolbar">
-        <label htmlFor="graph-search">Search by name or kind</label>
-        <input
-          id="graph-search"
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="For example, database"
-        />
-        <p className="graph-count" aria-live="polite">
-          {visibleGraphNodes.length} of {graphData.nodes.length} components
+    <section
+      className={`graph-view${standalone ? "" : " graph-view-integrated"}`}
+      aria-label="Architecture graph explorer"
+    >
+      {showSearch && standalone && (
+        <div className="graph-toolbar">
+          <label htmlFor="graph-search">Search by name or kind</label>
+          <input
+            id="graph-search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="For example, database"
+          />
+          <p className="graph-count" aria-live="polite">
+            {visibleGraphNodes.length} of {graphData.nodes.length} components
+          </p>
+        </div>
+      )}
+      {panelMode === "search" && (
+        <aside className="graph-integrated-panel graph-search-panel" aria-label="Search components">
+          <div className="integrated-panel-heading">
+            <h2>Search components</h2>
+            <button
+              type="button"
+              className="panel-close"
+              aria-label="Close search panel"
+              onClick={closePanel}
+            >
+              <X size={20} aria-hidden="true" />
+            </button>
+          </div>
+          <label htmlFor="graph-search">Search by name or kind</label>
+          <input
+            ref={searchRef}
+            id="graph-search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="For example, database"
+          />
+          <p className="graph-count" aria-live="polite">
+            {visibleGraphNodes.length} of {graphData.nodes.length} components
+          </p>
+        </aside>
+      )}
+
+      {catalogState === "loading" && (
+        <p className="catalog-status" role="status">
+          Loading service categories…
         </p>
-      </div>
+      )}
+      {catalogState === "error" && (
+        <p className="catalog-status" role="status">
+          Service categories are unavailable. Unmatched components are shown as Other.
+        </p>
+      )}
 
       {visibleGraphNodes.length > 0 ? (
-        <ReactFlowProvider>
-          <GraphCanvas nodes={flowNodes} edges={flowEdges} onSelect={setSelectedId} />
+        <ReactFlowProvider key={vertical ? "narrow" : "wide"}>
+          <GraphCanvas
+            nodes={flowNodes}
+            edges={flowEdges}
+            onSelect={selectNode}
+            vertical={vertical}
+          />
         </ReactFlowProvider>
       ) : (
         <p className="graph-message">No components match “{query}”. Try another name or kind.</p>
       )}
 
-      {selectedNode ? (
-        <aside className="node-details" aria-live="polite" aria-labelledby="selected-node-title">
+      {showDetails && selectedNode ? (
+        <aside
+          className={`node-details${standalone ? "" : " graph-integrated-panel"}`}
+          aria-live="polite"
+          aria-labelledby="selected-node-title"
+        >
           <div className="details-heading">
-            <h3 id="selected-node-title">{selectedNode.name}</h3>
+            <h3 id="selected-node-title" ref={detailsHeadingRef} tabIndex={-1}>
+              {selectedNode.name}
+            </h3>
             <button
+              className="panel-close"
               type="button"
-              onClick={() => setSelectedId(null)}
+              onClick={closePanel}
               aria-label="Close component details"
             >
-              Close
+              <X size={20} aria-hidden="true" />
             </button>
           </div>
           <p>
@@ -499,89 +1165,56 @@ export function GraphView({
             </div>
           </div>
         </aside>
-      ) : (
+      ) : showDetails && !selectedNode && standalone ? (
         <p className="selection-hint">Select a component to see its evidence and dependencies.</p>
+      ) : null}
+      {showDetails && !selectedNode && !standalone && (
+        <aside
+          className="graph-integrated-panel details-empty-panel"
+          aria-label="Component details"
+        >
+          <div className="integrated-panel-heading">
+            <h2>Component details</h2>
+            <button
+              type="button"
+              className="panel-close"
+              aria-label="Close component details"
+              onClick={closePanel}
+            >
+              <X size={20} aria-hidden="true" />
+            </button>
+          </div>
+          <p className="selection-hint">Select a component to see its evidence and dependencies.</p>
+        </aside>
       )}
 
-      <details className="graph-table-details">
-        <summary>View the same graph as tables</summary>
-        <div className="graph-tables">
-          <table>
-            <caption>Components</caption>
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Kind</th>
-                <th scope="col">Provider</th>
-                <th scope="col">Region</th>
-                <th scope="col">Evidence</th>
-                {Object.keys(annotations).length > 0 && <th scope="col">Results</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {visibleGraphNodes.map((node) => (
-                <tr key={node.id}>
-                  <th scope="row">
-                    <button
-                      type="button"
-                      className="table-select"
-                      aria-pressed={selectedId === node.id}
-                      onClick={() => setSelectedId(node.id)}
-                    >
-                      {node.name}
-                    </button>
-                  </th>
-                  <td>{node.kind}</td>
-                  <td>{readableProvider(node.provider)}</td>
-                  <td>{node.region ?? "Region not specified"}</td>
-                  <td>
-                    {readable(node.evidence.status)} — {node.evidence.source}
-                  </td>
-                  {Object.keys(annotations).length > 0 && (
-                    <td>
-                      {annotations[node.id]?.verdict && (
-                        <div>Verdict: {readable(annotations[node.id]?.verdict ?? "")}</div>
-                      )}
-                      {annotations[node.id]?.differences?.map((difference) => (
-                        <div key={difference}>{difference}</div>
-                      ))}
-                      {annotations[node.id]?.status && (
-                        <div>Impact: {readable(annotations[node.id]?.status ?? "")}</div>
-                      )}
-                      {annotations[node.id]?.unknown && <div>Unknown location</div>}
-                      {annotations[node.id]?.result && (
-                        <div>Result: {readable(annotations[node.id]?.result ?? "")}</div>
-                      )}
-                      {annotations[node.id]?.note && <div>Note: {annotations[node.id]?.note}</div>}
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <table>
-            <caption>Connections</caption>
-            <thead>
-              <tr>
-                <th scope="col">From</th>
-                <th scope="col">To</th>
-                <th scope="col">Evidence</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleConnections.map((connection) => (
-                <tr key={connection.id}>
-                  <td>{nodeById.get(connection.source)?.name}</td>
-                  <td>{nodeById.get(connection.target)?.name}</td>
-                  <td>
-                    {readable(connection.evidence.status)} — {connection.evidence.source}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
+      {showList && standalone && (
+        <details className="graph-table-details">
+          <summary>View the same graph as a list</summary>
+          {graphTables}
+        </details>
+      )}
+      {panelMode === "list" && (
+        <aside
+          className="graph-integrated-panel graph-list-panel"
+          aria-label="Components and connections"
+        >
+          <div className="integrated-panel-heading">
+            <h2 ref={listHeadingRef} tabIndex={-1}>
+              Components and connections
+            </h2>
+            <button
+              type="button"
+              className="panel-close"
+              aria-label="Close list panel"
+              onClick={closePanel}
+            >
+              <X size={20} aria-hidden="true" />
+            </button>
+          </div>
+          {graphTables}
+        </aside>
+      )}
     </section>
   );
 }

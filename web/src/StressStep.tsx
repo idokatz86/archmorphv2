@@ -68,8 +68,7 @@ export function StressStep({
     : [];
   return (
     <section className="studio-step stress-step" aria-labelledby="stress-title">
-      <p className="eyebrow">03</p>
-      <h3 id="stress-title">Stress</h3>
+      <h3 id="stress-title">Test your system</h3>
       {!graph?.nodes.length && <p>Capture a graph with components first.</p>}
       <label htmlFor="question">Question</label>
       <select
@@ -144,6 +143,7 @@ export function StressStep({
         </>
       )}
       <button
+        className="primary-action"
         type="button"
         disabled={
           !graph?.nodes.length ||
