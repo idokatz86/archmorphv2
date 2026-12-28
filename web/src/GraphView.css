@@ -154,7 +154,7 @@
   top: -10px;
   right: 8px;
   padding: 2px 8px;
-  color: #fff;
+  color: var(--color-on-accent);
   background: var(--color-danger);
   border-radius: 12px;
   font-size: 0.75rem;
@@ -176,6 +176,12 @@
 @media (prefers-color-scheme: dark) {
   .graph-node.impact-result {
     border-color: #c9b5ff;
+  }
+  .graph-node.impact-failed {
+    background: #3a1f1c;
+  }
+  .graph-node.impact-degraded {
+    border-color: var(--color-warning);
   }
 }
 
