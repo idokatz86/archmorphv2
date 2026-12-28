@@ -9,6 +9,10 @@ from archmorph.graph import Evidence, Graph
 router = APIRouter(prefix="/api/morph", tags=["morph"])
 
 Verdict = Literal["unchanged", "equivalent", "works_with_changes", "unsupported"]
+_EARLIER_CDN_ASSUMPTION = (
+    "An earlier match assumes Cloud CDN is enabled on a supported Google Cloud load balancer "
+    "backend; verify enable_cdn before using that match."
+)
 
 
 class MorphRequest(BaseModel):
@@ -84,9 +88,17 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
                 f"Node {node.id} ({node.name}; {original_kind}); "
                 f"catalog capability {capability.name}"
             )
-            if capability.name == "postgresql_database" or (
-                capability.name == "cdn" and "gcp" in (source_cloud, target_cloud)
-            ):
+            cdn_caveat = capability.name == "cdn" and "gcp" in (source_cloud, target_cloud)
+            if capability.name == "cdn" and not cdn_caveat and node.evidence.status == "inferred":
+                if node.evidence.source.startswith(
+                    (
+                        "First difference: This match assumes Cloud CDN is enabled ",
+                        f"First difference: {_EARLIER_CDN_ASSUMPTION}",
+                    )
+                ):
+                    differences.insert(0, _EARLIER_CDN_ASSUMPTION)
+                    cdn_caveat = True
+            if capability.name == "postgresql_database" or cdn_caveat:
                 source = f"First difference: {differences[0]} {source}"
             node.evidence = Evidence(source=source, status="inferred")
             location_required = True

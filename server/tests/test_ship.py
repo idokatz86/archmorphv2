@@ -148,6 +148,33 @@ def test_exports_caveats_from_current_and_legacy_morph_evidence(
     assert ship_graph(moved.graph).files["decision.md"].count(expected) == 1
 
 
+@pytest.mark.parametrize(("first", "second"), [("aws", "azure"), ("azure", "aws")])
+def test_exports_cdn_caveat_after_consecutive_moves(first: Cloud, second: Cloud) -> None:
+    graph = Graph.model_validate(
+        {
+            "nodes": [
+                node("backend", "Backend", "google_compute_backend_service", "gcp"),
+                node("native", "Native CDN", "aws_cloudfront_distribution", "aws"),
+            ]
+        }
+    )
+    moved = morph_cloud(morph_cloud(graph, first).graph, second)
+    backend, native = moved.report.entries
+    assert "earlier match assumes Cloud CDN is enabled" in backend.differences[0]
+    assert not any("Cloud CDN" in difference for difference in native.differences)
+    assert len(backend.differences) == 2
+
+    moved = morph_cloud(moved.graph, first)
+    assert moved.report.entries[0].differences[0] == backend.differences[0]
+    decision = ship_graph(Graph.model_validate_json(moved.graph.model_dump_json()))
+    assert (
+        decision.files["decision.md"].count(
+            f"First difference: {ship_module._markdown(backend.differences[0])}"
+        )
+        == 1
+    )
+
+
 def test_unsupported_nodes_and_only_used_providers() -> None:
     graph = Graph.model_validate(
         {

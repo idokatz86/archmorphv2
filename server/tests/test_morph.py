@@ -169,28 +169,34 @@ def test_google_backend_cdn_match_is_conditional(target: Cloud) -> None:
     assert "assumes Cloud CDN is enabled" in entry.differences[0]
 
 
-def test_terraform_backend_with_cdn_disabled_is_not_moved_as_a_cdn() -> None:
+@pytest.mark.parametrize("target", ["aws", "azure"])
+def test_terraform_backend_with_cdn_disabled_is_not_moved_as_a_cdn(target: Cloud) -> None:
     graph = capture_terraform(
         {
             "main.tf": """
 resource "google_compute_backend_service" "disabled" { enable_cdn = false }
 resource "google_compute_backend_service" "enabled" { enable_cdn = true }
 resource "google_compute_backend_service" "unknown" { enable_cdn = var.cache }
+resource "google_compute_backend_service" "omitted" {}
+resource "google_compute_backend_service" "null" { enable_cdn = null }
 """
         }
     )
-    result = morph_cloud(graph, "azure")
-    disabled, enabled, unknown = result.report.entries
+    result = morph_cloud(graph, target)
+    disabled, enabled, unknown, omitted, null = result.report.entries
 
-    assert disabled.verdict == "unsupported"
-    assert disabled.new_kind == "google_compute_backend_service"
-    assert not disabled.location_required
-    assert "Cloud CDN is disabled" in disabled.differences[0]
-    assert result.graph.nodes[0] == graph.nodes[0]
+    for index, entry in ((0, disabled), (3, omitted), (4, null)):
+        assert entry.verdict == "unsupported"
+        assert entry.new_kind == "google_compute_backend_service"
+        assert not entry.location_required
+        assert "Cloud CDN is disabled" in entry.differences[0]
+        assert result.graph.nodes[index] == graph.nodes[index]
     assert graph.nodes[0].evidence.source.startswith("main.tf:2")
     for entry in (enabled, unknown):
         assert entry.verdict == "works_with_changes"
-        assert entry.new_kind == "azurerm_cdn_frontdoor_profile"
+        assert entry.new_kind == (
+            "azurerm_cdn_frontdoor_profile" if target == "azure" else "aws_cloudfront_distribution"
+        )
 
 
 def test_nat_match_accounts_for_regional_aws_gateways() -> None:
