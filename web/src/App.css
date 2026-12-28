@@ -975,14 +975,14 @@ p {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  .workspace-panel {
+    transition: max-height 180ms ease-out;
+  }
   .workspace-panel:not([hidden]),
   .workspace-graph .node-details,
   .workspace-graph .graph-toolbar,
   .workspace-graph .graph-table-details {
     animation: panel-in 180ms ease-out;
-  }
-  .workspace-panel {
-    transition: max-height 180ms ease-out;
   }
   .switch-track {
     transition: background-color 150ms ease-out;

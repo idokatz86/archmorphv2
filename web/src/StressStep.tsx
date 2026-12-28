@@ -345,9 +345,7 @@ export function StressStep({
       </p>
       <RequestMessage request={request} />
       {/* The answer's sentence is announced once, before the list is read. */}
-      <div role="status">
-        {summary && <h3 className="answer-sentence">{summary.sentence}</h3>}
-      </div>
+      <div role="status">{summary && <h3 className="answer-sentence">{summary.sentence}</h3>}</div>
       {summary && (
         <AnswerView
           summary={summary}
