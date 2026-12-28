@@ -13,6 +13,63 @@ vi.stubGlobal(
 
 afterEach(cleanup);
 
+test("keeps an empty capture editable", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({ nodes: [], connections: [], warnings: ["No parts found."] }),
+    }),
+  );
+  render(<App />);
+  const input = screen.getByRole("textbox", { name: "Terraform" }) as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: 'provider "aws" {}' } });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  expect(await screen.findByText("No parts found.")).toBeTruthy();
+  expect(input.value).toBe('provider "aws" {}');
+  expect(screen.queryByRole("navigation", { name: "System tools" })).toBeNull();
+});
+
+test("shows uncertain parts in the workspace checklist and restores menu focus", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        headers: new Headers(),
+        json: async () =>
+          url === "/api/capture/terraform"
+            ? {
+                nodes: [
+                  {
+                    id: "uncertain",
+                    name: "Unknown part",
+                    kind: "unknown",
+                    provider: "other",
+                    region: null,
+                    evidence: { source: "input", status: "inferred" },
+                  },
+                ],
+                connections: [],
+                warnings: [],
+              }
+            : [],
+      }),
+    ),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  fireEvent.click(await screen.findByRole("button", { name: "1 thing to check" }));
+  expect(screen.getByText("Unknown part: inferred, unknown kind")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  const menu = screen.getByRole("button", { name: "Archmorph menu" });
+  fireEvent.click(menu);
+  fireEvent.click(screen.getByRole("button", { name: "View as a list" }));
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(menu);
+});
+
 test("cancelling a description ignores an answer even if the request completes late", async () => {
   let resolve: (response: unknown) => void = () => {};
   vi.stubGlobal(

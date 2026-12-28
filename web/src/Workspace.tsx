@@ -42,19 +42,23 @@ export function Workspace({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const trigger = useRef<HTMLElement | null>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const previousPanel = useRef<Panel>(null);
 
   useEffect(() => {
     if (!previousPanel.current && panel) {
-      trigger.current = document.activeElement as HTMLElement;
+      if (!trigger.current?.isConnected) trigger.current = document.activeElement as HTMLElement;
     } else if (previousPanel.current && !panel) {
       trigger.current?.focus();
+      trigger.current = null;
     }
     previousPanel.current = panel;
   }, [panel]);
 
   function show(next: Panel) {
-    if (next) trigger.current = document.activeElement as HTMLElement;
+    if (next) {
+      trigger.current = menuOpen ? menuTrigger.current : (document.activeElement as HTMLElement);
+    }
     onPanel(next);
     setMenuOpen(false);
   }
@@ -62,7 +66,7 @@ export function Workspace({
   function close() {
     onPanel(null);
     setMenuOpen(false);
-    trigger.current?.focus();
+    (menuOpen ? menuTrigger.current : trigger.current)?.focus();
   }
 
   useEffect(() => {
@@ -81,8 +85,10 @@ export function Workspace({
       <div className="workspace-graph">{children}</div>
       <div className="workspace-menu">
         <button
+          ref={menuTrigger}
           className="menu-trigger"
           type="button"
+          aria-label="Archmorph menu"
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen(!menuOpen)}
         >

@@ -347,7 +347,7 @@ function GraphCanvas({
   edges: Edge[];
   onSelect: (id: string | null) => void;
 }) {
-  const { fitView, getNodesBounds, getViewport, setViewport } = useReactFlow();
+  const { fitView, getViewport, setViewport } = useReactFlow();
   const canvasRef = useRef<HTMLElement>(null);
   const previousSize = useRef<{ width: number; height: number } | null>(null);
 
@@ -369,15 +369,33 @@ function GraphCanvas({
 
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const bounds = getNodesBounds(nodes);
         const viewport = getViewport();
-        if (!bounds.width || !bounds.height || !size.width || !size.height) return;
+        const selected = nodes.find((node) => node.selected);
+        if (!selected || !size.width || !size.height) return;
+        const left = selected.position.x * viewport.zoom + viewport.x;
+        const top = selected.position.y * viewport.zoom + viewport.y;
+        const right = left + nodeWidth * viewport.zoom;
+        const bottom = top + nodeHeight * viewport.zoom;
+        const margin = 24;
+        const dx =
+          left < margin
+            ? margin - left
+            : right > size.width - margin
+              ? size.width - margin - right
+              : 0;
+        const dy =
+          top < margin
+            ? margin - top
+            : bottom > size.height - margin
+              ? size.height - margin - bottom
+              : 0;
+        if (!dx && !dy) return;
         const prefersReducedMotion =
           window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
         void setViewport(
           {
-            x: size.width / 2 - (bounds.x + bounds.width / 2) * viewport.zoom,
-            y: size.height / 2 - (bounds.y + bounds.height / 2) * viewport.zoom,
+            x: viewport.x + dx,
+            y: viewport.y + dy,
             zoom: viewport.zoom,
           },
           { duration: prefersReducedMotion ? 0 : 150 },
@@ -389,7 +407,7 @@ function GraphCanvas({
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [getNodesBounds, getViewport, nodes, setViewport]);
+  }, [getViewport, nodes, setViewport]);
 
   function onNodesChange(changes: NodeChangeset<FlowNode>) {
     const selectionChanges = changes.getByType("select");
@@ -488,7 +506,10 @@ export function GraphView({
   }, []);
 
   function selectNode(id: string | null) {
-    if (selectedIdRef.current === id) return;
+    if (selectedIdRef.current === id) {
+      if (id) onNodeSelect?.(graphData.nodes.find((node) => node.id === id) ?? null);
+      return;
+    }
     selectedIdRef.current = id;
     setSelectedId(id);
     onNodeSelect?.(id ? (graphData.nodes.find((node) => node.id === id) ?? null) : null);

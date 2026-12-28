@@ -107,6 +107,8 @@ export function CaptureStep({
 }) {
   const [preview, setPreview] = useState("");
   const [fileError, setFileError] = useState("");
+  const [draft, setDraft] = useState(kind === "description" ? description : terraform);
+  const [showChoices, setShowChoices] = useState(false);
   const [mode, setMode] = useState<"auto" | CaptureKind>(
     kind === "terraform" && !terraform.trim() && !description.trim() ? "auto" : kind,
   );
@@ -130,7 +132,7 @@ export function CaptureStep({
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  const inputValue = kind === "description" ? description : terraform;
+  const inputValue = draft;
   const detectedKind = detectKind(inputValue, kind);
   const resolvedKind = mode === "auto" ? detectedKind : mode;
 
@@ -142,14 +144,18 @@ export function CaptureStep({
   }
 
   function updateText(value: string) {
-    // Keep the single editor's contents when auto-detection changes the active kind.
-    onChange(value);
-    onDescription(value);
-    if (mode === "auto") setKind(detectKind(value, kind));
+    setDraft(value);
+    const next = mode === "auto" ? detectKind(value, kind) : mode;
+    if (next === "terraform") onChange(value);
+    if (next === "description" && value.length <= 20_000) onDescription(value);
+    if (mode === "auto") setKind(next);
   }
 
   function captureExample(value: string) {
-    updateText(value);
+    setDraft(value);
+    setMode("terraform");
+    setKind("terraform");
+    onChange(value);
     onCapture(value);
   }
 
@@ -186,11 +192,10 @@ export function CaptureStep({
 
   function selectMode(value: "auto" | CaptureKind) {
     setMode(value);
-    if (value === "auto") {
-      setKind(detectKind(inputValue, kind));
-    } else {
-      setKind(value);
-    }
+    const next = value === "auto" ? detectKind(inputValue, kind) : value;
+    if (next === "terraform") onChange(inputValue);
+    if (next === "description" && inputValue.length <= 20_000) onDescription(inputValue);
+    setKind(next);
   }
 
   const uncertain =
@@ -200,7 +205,7 @@ export function CaptureStep({
     resolvedKind === "diagram"
       ? Boolean(file)
       : resolvedKind === "description"
-        ? Boolean(inputValue.trim())
+        ? Boolean(inputValue.trim()) && inputValue.length <= 20_000
         : Boolean(inputValue.trim());
 
   return (
@@ -235,33 +240,44 @@ export function CaptureStep({
           rows={2}
           value={inputValue}
           onChange={(event) => updateText(event.target.value)}
-          aria-describedby="capture-detection capture-input-help"
-          placeholder="Describe your system or paste Terraform…"
+          aria-describedby={inputValue.trim() || file ? "capture-detection" : undefined}
+          placeholder="Paste Terraform, describe it in your own words, or drop a picture here"
         />
-        <div className="capture-meta">
-          <p className="capture-detection" id="capture-detection" aria-live="polite">
-            {mode === "auto"
-              ? !inputValue.trim()
-                ? "Type detected automatically"
-                : resolvedKind === "terraform"
-                  ? "Detected: Terraform"
-                  : "Detected: Description"
-              : `Using ${resolvedKind === "terraform" ? "Terraform" : resolvedKind} (override)`}
-          </p>
-          <div className="capture-override">
-            <label htmlFor="capture-kind">Start from</label>
-            <select
-              id="capture-kind"
-              value={mode}
-              onChange={(event) => selectMode(event.target.value as "auto" | CaptureKind)}
-            >
-              <option value="auto">Automatic</option>
-              <option value="terraform">Terraform</option>
-              <option value="description">Description</option>
-              <option value="diagram">Picture</option>
-            </select>
+        {(inputValue.trim() || file) && (
+          <div className="capture-meta">
+            <p className="capture-detection" id="capture-detection" aria-live="polite">
+              Reading this as{" "}
+              {resolvedKind === "terraform"
+                ? "Terraform"
+                : resolvedKind === "diagram"
+                  ? "a picture"
+                  : "a description"}
+              . Remove secrets first.{" "}
+              <button
+                type="button"
+                className="capture-change"
+                onClick={() => setShowChoices(!showChoices)}
+              >
+                Change
+              </button>
+            </p>
+            {showChoices && (
+              <div className="capture-override">
+                <label htmlFor="capture-kind">Start from</label>
+                <select
+                  id="capture-kind"
+                  value={mode}
+                  onChange={(event) => selectMode(event.target.value as "auto" | CaptureKind)}
+                >
+                  <option value="auto">Automatic</option>
+                  <option value="terraform">Terraform</option>
+                  <option value="description">Description</option>
+                  <option value="diagram">Picture</option>
+                </select>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         <div className="capture-toolbar">
           <input
@@ -275,9 +291,8 @@ export function CaptureStep({
             }}
           />
           <label className="capture-picture" htmlFor="diagram">
-            {file ? "Change picture" : "Add picture"}
+            {file ? "Change picture" : "Add a picture"}
           </label>
-          <span className="capture-drop-hint">Choose, drop, or paste</span>
           {file && (
             <>
               <span className="capture-file-name">{file.name}</span>
@@ -320,25 +335,23 @@ export function CaptureStep({
             {fileError}
           </p>
         )}
-        <p className="capture-help" id="capture-input-help">
-          {resolvedKind === "description"
-            ? "Descriptions are read by an AI model."
-            : "Terraform is read without AI."}{" "}
-          Remove secrets before submitting. Pictures are not saved with a design.
-        </p>
+        {resolvedKind === "description" && inputValue.length > 20_000 && (
+          <p className="capture-error" role="alert">
+            Descriptions must be 20,000 characters or fewer.
+          </p>
+        )}
       </fieldset>
 
       <div className="capture-examples">
-        <span>Or start with an example</span>
         <div className="button-row">
           <button type="button" onClick={() => captureExample(webShopTerraform)}>
-            Web shop · AWS
+            Web shop on AWS
           </button>
           <button type="button" onClick={() => captureExample(eventPipelineTerraform)}>
-            Event pipeline · GCP
+            Event pipeline on Google Cloud
           </button>
           <button type="button" onClick={() => captureExample(claimsTerraform)}>
-            Claims system · Azure
+            Claims system on Azure
           </button>
         </div>
       </div>

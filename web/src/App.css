@@ -212,6 +212,7 @@ p {
 .workspace-graph .catalog-status {
   position: absolute;
   z-index: 2;
+  top: auto;
   left: 20px;
   bottom: 76px;
   padding: 8px;

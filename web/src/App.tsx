@@ -49,6 +49,10 @@ export function App() {
   const sequence = useRef<Record<Operation, number>>({ capture: 0, morph: 0, stress: 0, ship: 0 });
   const controllers = useRef<Partial<Record<Operation, AbortController>>>({});
   const graph = version === "variant" && variant ? variant.graph : original;
+  const uncertain =
+    original?.nodes.filter(
+      (node) => node.evidence.status === "inferred" || node.kind === "unknown",
+    ) ?? [];
 
   function invalidate(...operations: Operation[]) {
     for (const operation of operations) {
@@ -332,7 +336,7 @@ export function App() {
           onOpen={openDesign}
         />
       </div>
-      {!graph ? (
+      {!graph?.nodes.length ? (
         <main className="start-screen">
           <header className="start-header">
             <div className="brand">
@@ -394,7 +398,7 @@ export function App() {
             setSelection(null);
             selectVersion(next);
           }}
-          warningCount={warnings.length}
+          warningCount={warnings.length + uncertain.length}
           onNew={() => startOver(true)}
           onOtherText={() => startOver(false)}
           onOpen={() => designFiles.current?.open()}
@@ -474,6 +478,12 @@ export function App() {
                   <ul>
                     {warnings.map((warning) => (
                       <li key={warning}>{warning}</li>
+                    ))}
+                    {uncertain.map((node) => (
+                      <li key={node.id}>
+                        {node.name}: {node.evidence.status}
+                        {node.kind === "unknown" ? ", unknown kind" : ""}
+                      </li>
                     ))}
                   </ul>
                 </section>
