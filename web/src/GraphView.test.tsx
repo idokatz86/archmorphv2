@@ -13,6 +13,7 @@ const canvas = vi.hoisted(() => ({
   fitView: false,
   fitViewOptions: {} as { minZoom?: number; maxZoom?: number; padding?: unknown },
   fitViewAction: vi.fn(),
+  startZoom: undefined as number | undefined,
 }));
 vi.mock("@xyflow/react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@xyflow/react")>();
@@ -26,7 +27,12 @@ vi.mock("@xyflow/react", async (importOriginal) => {
       canvas.maxZoom = props.maxZoom ?? 0;
       canvas.fitView = props.fitView ?? false;
       canvas.fitViewOptions = props.fitViewOptions ?? {};
-      return createElement(actual.ReactFlow, props);
+      return createElement(
+        actual.ReactFlow,
+        canvas.startZoom === undefined
+          ? props
+          : { ...props, fitView: false, defaultViewport: { x: 0, y: 0, zoom: canvas.startZoom } },
+      );
     },
   };
 });
@@ -574,4 +580,71 @@ test("the list and the part panel show the product's own icon beside its name", 
   expect(container.querySelector("p.part-product")?.textContent).toContain(
     "Amazon ECS on AWS Fargate",
   );
+});
+
+function part(id: string, name: string) {
+  return {
+    id,
+    name,
+    kind: "aws_ecs_service",
+    provider: "aws" as const,
+    region: "us-east-1",
+    evidence: { source: "main.tf", status: "observed" as const },
+  };
+}
+
+test.each([
+  [1, ""],
+  [0.5, "zoom-far"],
+  [0.2, "zoom-very-far"],
+])("at zoom %s the canvas fades part details: %s", (zoom, expected) => {
+  canvas.startZoom = zoom;
+  try {
+    const { container } = render(
+      <GraphView graph={{ nodes: [part("app", "Application")], connections: [] }} />,
+    );
+    const wrap = container.querySelector(".graph-canvas-wrap");
+    expect(wrap?.classList.contains("zoom-far")).toBe(expected !== "");
+    expect(wrap?.classList.contains("zoom-very-far")).toBe(expected === "zoom-very-far");
+  } finally {
+    canvas.startZoom = undefined;
+  }
+});
+
+test("a long or Hebrew name keeps its direction and full text", () => {
+  const longName = `Payments ${"service ".repeat(20)}`.trim();
+  render(
+    <GraphView
+      graph={{ nodes: [part("he", "שירות תשלומים"), part("long", longName)], connections: [] }}
+    />,
+  );
+  expect(
+    document.querySelector('.graph-node-name[title="שירות תשלומים"]')?.getAttribute("dir"),
+  ).toBe("auto");
+  expect(document.querySelector(`.graph-node-name[title="${longName}"]`)?.textContent).toBe(
+    longName,
+  );
+});
+
+test("a part connected to itself renders its connection", () => {
+  render(
+    <GraphView
+      graph={{
+        nodes: [part("worker", "Worker")],
+        connections: [
+          {
+            id: "loop",
+            source: "worker",
+            target: "worker",
+            evidence: { source: "main.tf", status: "observed" },
+          },
+        ],
+      }}
+      panelMode="details"
+      initialSelectedId="worker"
+    />,
+  );
+  expect(canvas.nodes).toHaveLength(1);
+  expect(canvas.edges.map((edge) => [edge.source, edge.target])).toEqual([["worker", "worker"]]);
+  expect(screen.getByRole("complementary", { name: "Worker" }).textContent).toContain("Worker");
 });

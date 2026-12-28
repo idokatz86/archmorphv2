@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import {
   type Answer,
   type CompromiseData,
@@ -12,20 +12,27 @@ import {
 import { type CaptureKind, type CaptureMode, CaptureStep, detectKind } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
-import {
-  type Catalog,
-  type GraphData,
-  GraphView,
-  type HighlightPath,
-  type NodeAnnotation,
-} from "./GraphView";
+import type { Catalog, GraphData, HighlightPath, NodeAnnotation } from "./graph";
 import { type Question, StressStep, type TestStage, validMultiplier } from "./StressStep";
 import { type Cloud, MorphStep, type RequestState, type ShipResult, ShipStep } from "./StudioSteps";
 import { type Panel, Workspace } from "./Workspace";
 
+const GraphView = lazy(() => import("./GraphView").then((m) => ({ default: m.GraphView })));
+
 type Capture = GraphData & { warnings: string[] };
 type Operation = "capture" | "morph" | "stress" | "ship";
 const emptyRequest: RequestState = { loading: false, message: "" };
+
+// Every error says what happened and what to do next.
+function failureMessage(status: number, detail: string) {
+  if (status === 401 || status === 403)
+    return `${detail} Ask the person who runs Archmorph for access, or sign in with another account.`;
+  if (status === 503 && /not set up/i.test(detail))
+    return `${detail} Paste Terraform instead, which is read without AI, or ask the person who runs Archmorph to add a model.`;
+  if ((status === 429 || status >= 500) && !/try again/i.test(detail))
+    return `${detail} Wait a moment, then try again.`;
+  return detail;
+}
 
 export function App() {
   const [terraform, setTerraform] = useState("");
@@ -114,7 +121,10 @@ export function App() {
         updateRequest({
           loading: false,
           error: true,
-          message: typeof data.detail === "string" ? data.detail : "The request failed.",
+          message: failureMessage(
+            response.status,
+            typeof data.detail === "string" ? data.detail : "The request failed.",
+          ),
           requestId,
         });
         return;
@@ -126,7 +136,7 @@ export function App() {
         updateRequest({
           loading: false,
           error: true,
-          message: "Could not reach the server. Try again.",
+          message: "Could not reach the server. Check your connection, then try again.",
         });
       }
     }
@@ -534,23 +544,33 @@ export function App() {
             </>
           }
         >
-          <GraphView
-            key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
-            graph={graph}
-            annotations={annotations}
-            paths={summary ? paths : undefined}
-            focusPath={focusPath}
-            onPick={
-              panel === "test" && testStage === "pick" && graph ? (id) => runStress(id) : undefined
+          <Suspense
+            fallback={
+              <p className="graph-loading" role="status">
+                Loading your system…
+              </p>
             }
-            initialSelectedId={selection?.id}
-            panelMode={
-              panel === "details" || panel === "list" || panel === "search" ? panel : "none"
-            }
-            onNodeSelect={(node) => setPanel(node ? "details" : null)}
-            onPanelClose={() => setPanel(null)}
-            onCatalog={setCatalog}
-          />
+          >
+            <GraphView
+              key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
+              graph={graph}
+              annotations={annotations}
+              paths={summary ? paths : undefined}
+              focusPath={focusPath}
+              onPick={
+                panel === "test" && testStage === "pick" && graph
+                  ? (id) => runStress(id)
+                  : undefined
+              }
+              initialSelectedId={selection?.id}
+              panelMode={
+                panel === "details" || panel === "list" || panel === "search" ? panel : "none"
+              }
+              onNodeSelect={(node) => setPanel(node ? "details" : null)}
+              onPanelClose={() => setPanel(null)}
+              onCatalog={setCatalog}
+            />
+          </Suspense>
         </Workspace>
       )}
     </>

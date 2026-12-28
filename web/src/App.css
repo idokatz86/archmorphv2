@@ -16,25 +16,44 @@
   --color-good: #186c43;
   --color-connection: #857c6b;
   --color-on-accent: #fff;
+  --color-dots: #e2dccf;
 }
 
-/* Light for everyone. The dark roles wait for the choice in design step 3. */
+/* Light for everyone, also on a dark device. Dark is a choice in the menu. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-page: #12161f;
-  --color-surface: #1b2130;
-  --color-text: #eef1f7;
-  --color-muted: #b4bccb;
+  --color-page: #1b1a17;
+  --color-surface: #26241f;
+  --color-text: #f2eee6;
+  --color-muted: #b8b1a3;
   --color-accent: #8fb0ff;
-  --color-outline: #6e7891;
-  --color-rule: #313a4d;
-  --color-badge: #24304d;
+  --color-outline: #7d7566;
+  --color-rule: #3b372f;
+  --color-badge: #263150;
   --color-badge-text: #b9ccff;
   --color-danger: #ff8a7a;
   --color-warning: #f0b35a;
   --color-good: #6fd39d;
-  --color-connection: #8f97a8;
-  --color-on-accent: #0f1420;
+  --color-connection: #a39a88;
+  --color-on-accent: #1b1a17;
+  --color-dots: #3b372f;
+}
+
+/* React Flow follows the same roles, so it follows data-theme too. */
+:root .react-flow {
+  --xy-background-color-default: var(--color-page);
+  --xy-background-pattern-dots-color-default: var(--color-dots);
+  --xy-edge-stroke-default: var(--color-connection);
+  --xy-node-color-default: var(--color-text);
+  --xy-node-background-color-default: var(--color-surface);
+  --xy-node-border-default: 1px solid var(--color-rule);
+  --xy-controls-button-background-color-default: var(--color-surface);
+  --xy-controls-button-background-color-hover-default: var(--color-badge);
+  --xy-controls-button-color-default: var(--color-text);
+  --xy-controls-button-color-hover-default: var(--color-text);
+  --xy-controls-button-border-color-default: var(--color-rule);
+  --xy-attribution-background-color-default: var(--color-surface);
+  --xy-minimap-background-color-default: var(--color-surface);
 }
 
 * {
@@ -832,5 +851,148 @@ p {
   .workspace-dock button {
     gap: 6px;
     padding-inline: 8px;
+  }
+}
+
+:root[data-theme="dark"] {
+  .capability-runs .capability-tile {
+    color: #ffb877;
+    background: #3d2a17;
+  }
+  .capability-data .capability-tile {
+    color: #8cc8f5;
+    background: #16314a;
+  }
+  .capability-messages .capability-tile {
+    color: #c9b5ff;
+    background: #2c2547;
+  }
+  .capability-connects .capability-tile {
+    color: #7fd8bf;
+    background: #163a31;
+  }
+  .capability-protects .capability-tile {
+    color: #ff9fb1;
+    background: #44202a;
+  }
+  .capability-other .capability-tile {
+    color: #c9c3b6;
+    background: #33312b;
+  }
+  .brand-mark::before {
+    background: #f0a23a;
+  }
+}
+
+.menu-popover .theme-switch {
+  justify-content: space-between;
+  gap: 16px;
+  border-top: 1px solid var(--color-rule);
+  border-radius: 0 0 12px 12px;
+}
+.switch-track {
+  display: inline-flex;
+  width: 40px;
+  height: 24px;
+  flex: none;
+  padding: 2px;
+  background: var(--color-page);
+  border: 1px solid var(--color-outline);
+  border-radius: 99px;
+}
+.switch-thumb {
+  width: 18px;
+  height: 18px;
+  background: var(--color-muted);
+  border-radius: 50%;
+}
+.theme-switch[aria-checked="true"] .switch-track {
+  justify-content: flex-end;
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.theme-switch[aria-checked="true"] .switch-thumb {
+  background: var(--color-on-accent);
+}
+
+.sheet-handle {
+  display: none;
+}
+
+.graph-loading {
+  display: grid;
+  height: 100%;
+  margin: 0;
+  place-items: center;
+  color: var(--color-muted);
+}
+
+@media (max-width: 700px) {
+  .workspace-panel {
+    padding-top: 0;
+  }
+  .workspace-panel .panel-close {
+    top: 0;
+  }
+  .sheet-handle {
+    position: sticky;
+    z-index: 2;
+    top: 0;
+    display: grid;
+    width: calc(100% - 52px);
+    min-height: 44px;
+    place-items: center;
+    padding: 0;
+    background: var(--color-surface);
+    border: 0;
+    touch-action: none;
+  }
+  .sheet-handle span {
+    width: 44px;
+    height: 5px;
+    background: var(--color-outline);
+    border-radius: 99px;
+  }
+  .workspace-panel.sheet-lowered {
+    max-height: 104px;
+    overflow: hidden;
+  }
+  .workspace-shell.has-panel.sheet-lowered .workspace-graph {
+    bottom: 104px;
+  }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(48px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-panel:not([hidden]),
+  .workspace-graph .node-details,
+  .workspace-graph .graph-toolbar,
+  .workspace-graph .graph-table-details {
+    animation: panel-in 180ms ease-out;
+  }
+  .workspace-panel {
+    transition: max-height 180ms ease-out;
+  }
+  .switch-track {
+    transition: background-color 150ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 700px) {
+  .workspace-panel:not([hidden]),
+  .workspace-graph .node-details,
+  .workspace-graph .graph-toolbar,
+  .workspace-graph .graph-table-details {
+    animation-name: sheet-in;
   }
 }

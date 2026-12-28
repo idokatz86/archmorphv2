@@ -6,7 +6,7 @@ import {
   type GraphData,
   type GraphNode,
   PartProduct,
-} from "./GraphView";
+} from "./graph";
 
 type FieldChange = { before: unknown; after: unknown };
 type Change = { id: string; fields: Record<string, FieldChange> };
@@ -152,7 +152,7 @@ export function CompareDesigns({
     } catch {
       if (current === sequence.current) {
         setError(true);
-        setMessage("Could not reach the server. Try again.");
+        setMessage("Could not reach the server. Check your connection, then try again.");
       }
     }
   }

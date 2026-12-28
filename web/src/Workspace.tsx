@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { applyTheme, savedTheme, type Theme } from "./theme";
 
 export type Panel =
   "change" | "test" | "compare" | "export" | "warnings" | "details" | "list" | "search" | null;
@@ -42,6 +43,11 @@ export function Workspace({
   onSave: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [theme, setTheme] = useState<Theme>(savedTheme);
+  const [sheetLowered, setSheetLowered] = useState(false);
+  const [sheetDrag, setSheetDrag] = useState(0);
+  const dragStart = useRef<number | null>(null);
+  const dragged = useRef(false);
   const trigger = useRef<HTMLElement | null>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const previousPanel = useRef<Panel>(null);
@@ -74,7 +80,22 @@ export function Workspace({
       trigger.current = null;
     }
     previousPanel.current = panel;
+    setSheetLowered(false);
   }, [panel]);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    setTheme(next);
+  }
+
+  function endSheetDrag() {
+    if (dragStart.current === null) return;
+    dragStart.current = null;
+    if (sheetDrag > 48) setSheetLowered(true);
+    else if (sheetDrag < -48) setSheetLowered(false);
+    setSheetDrag(0);
+  }
 
   function show(next: Panel) {
     if (next) {
@@ -104,7 +125,7 @@ export function Workspace({
 
   return (
     <main
-      className={`workspace-shell${panel ? " has-panel" : ""}${hasVariant ? " has-versions" : ""}`}
+      className={`workspace-shell${panel ? " has-panel" : ""}${hasVariant ? " has-versions" : ""}${sheetLowered ? " sheet-lowered" : ""}`}
     >
       <div className="workspace-graph">{children}</div>
       <div className="workspace-menu">
@@ -151,6 +172,18 @@ export function Workspace({
             </button>
             <button type="button" onClick={() => show("list")}>
               View as a list
+            </button>
+            <button
+              className="theme-switch"
+              type="button"
+              role="switch"
+              aria-checked={theme === "dark"}
+              onClick={toggleTheme}
+            >
+              Dark mode
+              <span className="switch-track" aria-hidden="true">
+                <span className="switch-thumb" />
+              </span>
             </button>
           </div>
         )}
@@ -216,12 +249,38 @@ export function Workspace({
       <aside
         ref={panelRef}
         tabIndex={-1}
-        className="workspace-panel"
+        className={`workspace-panel${sheetLowered ? " sheet-lowered" : ""}`}
+        style={sheetDrag ? { transform: `translateY(${Math.max(0, sheetDrag)}px)` } : undefined}
         aria-label={`${panel} panel`}
         hidden={!panel || panel === "details" || panel === "list" || panel === "search"}
       >
         <button className="panel-close" type="button" aria-label="Close panel" onClick={close}>
           <X size={20} aria-hidden="true" />
+        </button>
+        <button
+          className="sheet-handle"
+          type="button"
+          aria-expanded={!sheetLowered}
+          aria-label={sheetLowered ? "Raise the panel" : "Lower the panel"}
+          onPointerDown={(event) => {
+            dragStart.current = event.clientY;
+            dragged.current = false;
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            if (dragStart.current === null) return;
+            const distance = event.clientY - dragStart.current;
+            if (Math.abs(distance) > 6) dragged.current = true;
+            setSheetDrag(distance);
+          }}
+          onPointerUp={endSheetDrag}
+          onPointerCancel={endSheetDrag}
+          onClick={() => {
+            if (!dragged.current) setSheetLowered(!sheetLowered);
+            dragged.current = false;
+          }}
+        >
+          <span aria-hidden="true" />
         </button>
         {panelContent}
       </aside>

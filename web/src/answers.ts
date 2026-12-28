@@ -11,7 +11,7 @@ import {
   ShieldAlert,
   TriangleAlert,
 } from "lucide-react";
-import type { GraphData } from "./GraphView";
+import type { GraphData } from "./graph";
 
 export type Question = "failure" | "compromise" | "traffic";
 export type FailureType = "node" | "zone" | "region";

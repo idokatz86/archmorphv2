@@ -11,7 +11,7 @@ import {
   tagInfo,
   toneIcons,
 } from "./answers";
-import { type Catalog, type GraphData, type GraphNode, PartProduct } from "./GraphView";
+import { type Catalog, type GraphData, type GraphNode, PartProduct } from "./graph";
 import { RequestMessage, type RequestState } from "./StudioSteps";
 
 export type { Answer, Question } from "./answers";
