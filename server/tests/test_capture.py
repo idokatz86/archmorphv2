@@ -108,6 +108,7 @@ resource "aws_a" "x" {
         "main.tf:4: data block was not expanded",
         "main.tf:6: count was not expanded",
         "main.tf:7: for_each was not expanded",
+        "main.tf:9: local.aws_a is not defined",
     ]
 
 
@@ -761,3 +762,198 @@ def test_heredoc_check_agrees_with_parser(monkeypatch: pytest.MonkeyPatch, text:
     result = capture_terraform_with_warnings({"main.tf": text})
     monkeypatch.setattr(capture, "_check_heredocs", lambda *args: None)
     assert capture_terraform_with_warnings({"main.tf": text}) == result
+
+
+def _links(files: dict[str, str]) -> tuple[dict[tuple[str, str], dict[str, str]], list[str]]:
+    graph, warnings = capture_terraform_with_warnings(files)
+    edges = {(edge.source, edge.target): edge.evidence.model_dump() for edge in graph.connections}
+    return edges, warnings
+
+
+def test_link_through_local(client: TestClient) -> None:
+    text = """locals { db = aws_db_instance.main.address }
+resource "aws_db_instance" "main" {}
+resource "aws_ecs_service" "app" { environment = local.db }
+"""
+    result = client.post("/api/capture/terraform", json={"files": {"main.tf": text}}).json()
+    assert result["connections"] == [
+        {
+            "id": "aws_ecs_service.app -> aws_db_instance.main",
+            "source": "aws_ecs_service.app",
+            "target": "aws_db_instance.main",
+            "evidence": {"source": "main.tf:3 via local.db at main.tf:1", "status": "observed"},
+        }
+    ]
+    assert result["warnings"] == []
+
+
+def test_links_through_chained_locals_in_expressions_and_files() -> None:
+    files = {
+        "app/locals.tf": """locals {
+  url = "https://${local.host}/"
+}
+locals {
+  host = upper(one(local.hosts))
+  hosts = [lookup({ a = aws_x.db.address }, "a")]
+  doc = <<EOT
+${local.url}
+EOT
+}
+""",
+        "app/main.tf": """resource "aws_x" "db" {}
+resource "aws_x" "app" {
+  a = local.url
+  b = format("%s", local.doc)
+}
+""",
+    }
+    edges, warnings = _links(files)
+    assert edges == {
+        ("aws_x.app", "aws_x.db"): {
+            "source": "app/main.tf:3 via local.url at app/locals.tf:2",
+            "status": "observed",
+        }
+    }
+    assert warnings == []
+
+
+def test_locals_of_one_folder_are_not_visible_in_another() -> None:
+    files = {
+        "one/main.tf": 'locals { db = aws_x.db.id }\nresource "aws_x" "db" {}\n',
+        "two/main.tf": 'resource "aws_x" "app" { a = local.db }\n',
+        "main.tf": 'resource "aws_x" "root" { a = local.db }\n',
+    }
+    edges, warnings = _links(files)
+    assert edges == {}
+    assert warnings == [
+        "main.tf:1: local.db is not defined",
+        "two/main.tf:1: local.db is not defined",
+    ]
+
+
+def test_local_map_key_is_followed_only_when_it_can_be_told() -> None:
+    text = """locals {
+  settings = { db = aws_x.db.id, "cache" = aws_x.cache.id, 1 = aws_x.one.id }
+  dynamic = { (var.name) = aws_x.db.id, other = aws_x.cache.id }
+  list = [aws_x.db.id, aws_x.cache.id]
+}
+resource "aws_x" "db" {}
+resource "aws_x" "cache" {}
+resource "aws_x" "one" {}
+resource "aws_x" "by_name" { a = local.settings.db }
+resource "aws_x" "by_index" { a = local.settings["cache"] }
+resource "aws_x" "by_number" { a = local.settings["1"] }
+resource "aws_x" "by_variable" { a = local.settings[var.key] }
+resource "aws_x" "from_dynamic" { a = local.dynamic.other }
+resource "aws_x" "from_list" { a = local.list[0] }
+resource "aws_x" "missing_key" { a = local.settings.nope }
+resource "aws_x" "whole" { a = local.list }
+"""
+    edges, warnings = _links({"main.tf": text})
+    assert {key: value["status"] for key, value in edges.items()} == {
+        ("aws_x.by_name", "aws_x.db"): "observed",
+        ("aws_x.by_index", "aws_x.cache"): "observed",
+        ("aws_x.by_number", "aws_x.one"): "observed",
+        ("aws_x.by_variable", "aws_x.db"): "inferred",
+        ("aws_x.by_variable", "aws_x.cache"): "inferred",
+        ("aws_x.by_variable", "aws_x.one"): "inferred",
+        ("aws_x.from_dynamic", "aws_x.db"): "inferred",
+        ("aws_x.from_dynamic", "aws_x.cache"): "inferred",
+        ("aws_x.from_list", "aws_x.db"): "inferred",
+        ("aws_x.from_list", "aws_x.cache"): "inferred",
+        ("aws_x.whole", "aws_x.db"): "observed",
+        ("aws_x.whole", "aws_x.cache"): "observed",
+    }
+    assert warnings == ["main.tf:15: local.settings has no key nope"]
+
+
+def test_circular_missing_and_resourceless_locals_warn_without_failing() -> None:
+    text = """locals {
+  a = local.b
+  b = [local.a, aws_x.db.id]
+  self = local.self
+  broken = local.nothing
+  tags = { team = "core", region = var.region }
+}
+resource "aws_x" "db" {}
+resource "aws_x" "app" {
+  a = local.a
+  b = local.missing
+  c = local.tags
+  d = local.broken
+}
+"""
+    edges, warnings = _links({"main.tf": text})
+    assert edges == {}
+    assert warnings == [
+        "main.tf:2: local.a is circular",
+        "main.tf:4: local.self is circular",
+        "main.tf:5: local.nothing is not defined",
+        "main.tf:11: local.missing is not defined",
+    ]
+
+
+def test_direct_link_wins_over_link_through_local() -> None:
+    text = """locals { db = aws_x.db.id }
+resource "aws_x" "db" {}
+resource "aws_x" "app" {
+  a = local.db
+  b = aws_x.db.arn
+}
+"""
+    edges, warnings = _links({"main.tf": text})
+    assert edges == {("aws_x.app", "aws_x.db"): {"source": "main.tf:5", "status": "observed"}}
+    assert warnings == []
+
+
+def test_observed_link_through_local_wins_over_inferred() -> None:
+    text = """locals { s = { db = aws_x.db.id } }
+resource "aws_x" "db" {}
+resource "aws_x" "app" {
+  a = local.s[var.key]
+  b = local.s.db
+}
+"""
+    edges, _ = _links({"main.tf": text})
+    assert edges == {
+        ("aws_x.app", "aws_x.db"): {
+            "source": "main.tf:5 via local.s at main.tf:1",
+            "status": "observed",
+        }
+    }
+
+
+def test_duplicate_local_is_refused() -> None:
+    with pytest.raises(CaptureError, match=r"b\.tf:1: Duplicate local db"):
+        capture_terraform({"a.tf": "locals { db = 1 }\n", "b.tf": "locals { db = 2 }\n"})
+
+
+def test_long_chain_of_locals_is_fast() -> None:
+    count = 2_000
+    lines = [f"  l{index} = local.l{index + 1}\n" for index in range(count - 1)]
+    text = (
+        "locals {\n"
+        + "".join(lines)
+        + f"  l{count - 1} = aws_x.db.id\n}}\n"
+        + 'resource "aws_x" "db" {}\nresource "aws_x" "app" { a = local.l0 }\n'
+    )
+    start = time.perf_counter()
+    edges, warnings = _links({"main.tf": text})
+    assert time.perf_counter() - start < 5
+    assert edges == {
+        ("aws_x.app", "aws_x.db"): {
+            "source": f"main.tf:{count + 4} via local.l0 at main.tf:2",
+            "status": "observed",
+        }
+    }
+    assert warnings == []
+
+
+def test_too_many_links_through_locals_are_refused() -> None:
+    count = 400
+    resources = "".join(
+        f'resource "aws_x" "r{index}" {{ a = local.all }}\n' for index in range(count)
+    )
+    text = resources + "locals { all = [" + ", ".join(f"aws_x.r{i}" for i in range(count)) + "] }\n"
+    with pytest.raises(CaptureError, match="Too many links through locals"):
+        capture_terraform({"main.tf": text})
