@@ -678,6 +678,33 @@ def test_unclosed_heredoc_inside_template_expression(client: TestClient) -> None
     assert _timed_post(client, text, 2) == (422, f"main.tf:4: Heredoc {'A' * 40} is never closed")
 
 
+def test_unclosed_heredoc_on_a_later_line_of_a_template_expression(client: TestClient) -> None:
+    text = 'resource "a" "b" {\n x = <<EOF\nline\n${\n\n <<' + "A" * 200_000 + "\n}\nEOF\n}\n"
+    assert _timed_post(client, text, 2) == (422, f"main.tf:6: Heredoc {'A' * 40} is never closed")
+
+
+@pytest.mark.parametrize("opener", ["<<", "<<-"])
+def test_blank_lines_after_an_empty_heredoc(client: TestClient, opener: str) -> None:
+    head = f'resource "a" "b" {{\n x = {opener}EOF\nEOF\n}}\n'
+    text = head + "\n" * 990_000 + "# tail\n"
+    assert _timed_post(client, text, 2) == (422, "main.tf:2: Heredoc has too many blank lines")
+    assert _timed_post(client, head + "\n" * 300 + "# tail\n", 5)[0] == 200
+
+
+def test_many_different_empty_heredocs(client: TestClient) -> None:
+    text = (
+        'resource "a" "b" {\n' + "".join(f" v{i} = <<M{i}\nM{i}\n" for i in range(35_000)) + "}\n"
+    )
+    assert len(text) <= 1_000_000
+    status, detail = _timed_post(client, text, 2)
+    assert status == 422
+    assert detail.startswith("main.tf:")
+    assert detail.endswith(": Too many empty heredocs")
+    few = "".join(f" v{i} = <<M{i}\nM{i}\n" for i in range(20))
+    rest = "".join(f" x{i} = 1\n" for i in range(20_000))
+    assert _timed_post(client, 'resource "a" "b" {\n' + few + rest + "}\n", 5)[0] == 200
+
+
 def test_unclosed_heredoc_with_windows_line_endings(client: TestClient) -> None:
     text = 'resource "a" "b" {\r\n x = 1\r\n y = <<' + "A" * 200_000 + "\r\nline\r\n}\r\n"
     assert _timed_post(client, text, 2) == (422, f"main.tf:3: Heredoc {'A' * 40} is never closed")
@@ -701,6 +728,9 @@ VALID_HEREDOC_FILES = [
     'resource "aws_b" "target" {}\r\n',
     'resource "aws_a" "x" {\n  a = <<-EOT\n' + "    line\n" * 20_000 + "  EOT\n}\n",
     'resource "aws_a" "x" {\n  a = <<EOF\n${"${<<INNER\nx\n  INNER\n}"}\nEOF\n}\n',
+    'resource "aws_a" "x" {\n  a = <<EOF\nEOF\n  b = <<NEVER\n  c = <<EOF\nx\nEOF\n}\n',
+    'resource "aws_a" "x" {\n  a = <<-EOF\n  EOF\n  b = "${aws_b.target.id}"\n}\n'
+    'resource "aws_b" "target" {}\n' + "\n" * 300 + "# tail\n",
     *(
         path.read_text()
         for path in sorted((Path(__file__).parents[2] / "evals" / "cases").glob("*/*.tf"))

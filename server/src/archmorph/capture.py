@@ -51,6 +51,7 @@ _CODE_TOKEN = re.compile(r'#|//|/\*|"|\{|\}|<<-?([a-zA-Z][a-zA-Z0-9._-]+)')
 _STRING_TOKEN = re.compile(r'\\[\s\S]|"|\$\$\{|\$\{')
 _BLANK_RUN = re.compile(r"\n[^\S\n]*\n\s*")
 _BLANK_RUN_BUDGET = 10_000_000
+_EMPTY_SCAN_BUDGET = 10_000_000
 
 
 def _check_heredocs(text: str, filename: str, first_line: int = 1) -> None:
@@ -62,6 +63,7 @@ def _check_heredocs(text: str, filename: str, first_line: int = 1) -> None:
     interpolations: list[int] = []
     in_string = False
     cost = 0
+    scanned = 0
     while True:
         if in_string:
             match = _STRING_TOKEN.search(text, position)
@@ -106,10 +108,24 @@ def _check_heredocs(text: str, filename: str, first_line: int = 1) -> None:
             marker = match.group(1)
             line += text.count("\n", line_position, match.start())
             line_position = match.start()
-            closing = re.compile(r"\n[^\S\n]*" + re.escape(marker) + r"\n").search(text, position)
+            closing_line = re.compile(r"\n[^\S\n]*" + re.escape(marker) + r"\n")
+            closing = closing_line.search(text, position)
             if closing is None:
                 raise CaptureError(f"{filename}:{line}: Heredoc {marker[:40]} is never closed")
-            for run in _BLANK_RUN.finditer(text, position, closing.start()):
+            scan_end = closing.start()
+            if scan_end == position:
+                # The pattern's optional newline first takes the closing line's own newline,
+                # so the parser looks for a later closing line before it settles for this one.
+                later = closing_line.search(text, position + 1)
+                if later is None:
+                    scan_end = len(text)
+                    scanned += scan_end - position
+                    if scanned > _EMPTY_SCAN_BUDGET:
+                        raise CaptureError(f"{filename}:{line}: Too many empty heredocs")
+                else:
+                    closing = later
+                    scan_end = later.start()
+            for run in _BLANK_RUN.finditer(text, position, scan_end):
                 if run.end() != closing.start():
                     cost += run.group().count("\n") * len(run.group())
             if cost > _BLANK_RUN_BUDGET:
@@ -398,7 +414,7 @@ def _template_expression(
     line_offset = line + expression[:leading].count("\n") - 1
     expression = expression.strip()
     source = f"value = [for {expression}: 0]\n" if for_directive else f"value = {expression}\n"
-    _check_heredocs(source, filename, line)
+    _check_heredocs(source, filename, line_offset + 1)
     try:
         parsed = parses(source)
     except UnexpectedInput as exc:
