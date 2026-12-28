@@ -1,5 +1,6 @@
 import {
   Background,
+  ControlButton,
   Controls,
   type Edge,
   Handle,
@@ -21,6 +22,7 @@ import {
   GitFork,
   Inbox,
   type LucideIcon,
+  Maximize,
   MessageSquare,
   Network,
   Server,
@@ -449,13 +451,6 @@ function GraphCanvas({
 
   return (
     <div className="graph-canvas-wrap">
-      <button
-        className="fit-graph-button"
-        type="button"
-        onClick={() => void fitView({ padding: 0.2, minZoom: 0.00001, maxZoom: 1 })}
-      >
-        Zoom to fit
-      </button>
       <section ref={canvasRef} className="graph-canvas" aria-label="Architecture graph">
         <ReactFlow
           nodes={nodes}
@@ -476,8 +471,18 @@ function GraphCanvas({
           <Background />
           <Controls
             showInteractive={false}
+            showFitView={false}
+            orientation="horizontal"
             fitViewOptions={{ padding: 0.2, minZoom: 0.00001, maxZoom: 1 }}
-          />
+          >
+            <ControlButton
+              aria-label="Zoom to fit"
+              title="Zoom to fit"
+              onClick={() => void fitView({ padding: 0.2, minZoom: 0.00001, maxZoom: 1 })}
+            >
+              <Maximize aria-hidden="true" />
+            </ControlButton>
+          </Controls>
         </ReactFlow>
       </section>
     </div>
