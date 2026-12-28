@@ -1,0 +1,1 @@
+We have a portal that talks to a database, and the database is copied to a reporting tool every night. I do not know which cloud services they use.

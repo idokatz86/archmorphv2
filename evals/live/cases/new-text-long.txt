@@ -1,0 +1,1 @@
+Members use the Booking app, which runs on Google Kubernetes Engine. Booking keeps sessions in Memorystore for Redis and writes every change to a Pub/Sub topic called changes. A Cloud Run service named Notifier listens to changes and sends mail through SendGrid. Backups are something we still need to think about.
