@@ -1,4 +1,4 @@
-// Archmorph as one container. Azure checks the Microsoft sign-in before any request reaches the app.
+// Archmorph as one container. Azure asks for a GitHub sign-in, and the app lets in only the listed accounts.
 // Deploy after model.bicep. README.md has the command. The deploy workflow then replaces the placeholder image.
 
 param location string = resourceGroup().location
@@ -9,10 +9,13 @@ param appLocation string = 'northeurope'
 @description('Name of the account created by model.bicep.')
 param modelAccount string
 
-@description('Client ID of the Entra app registration used for sign-in.')
+@description('Client ID of the GitHub App used for sign-in.')
 param signInClientId string
 
-@description('Object IDs of the people who may open the app. An empty list would let in the whole tenant.')
+@secure()
+param signInClientSecret string
+
+@description('Numeric GitHub IDs of the people who may open the app. Any GitHub account can sign in, so the app checks this list.')
 @minLength(1)
 param allowedUserIds array
 
@@ -92,6 +95,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
   properties: {
     environmentId: environment.id
     configuration: {
+      secrets: [{ name: 'github-sign-in', value: signInClientSecret }]
       registries: [{ server: registry.properties.loginServer, identity: appIdentity.id }]
       ingress: {
         external: true
@@ -110,6 +114,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
             { name: 'AZURE_CLIENT_ID', value: appIdentity.properties.clientId }
             { name: 'MCP_ALLOWED_HOSTS', value: host }
             { name: 'A2A_PUBLIC_URL', value: 'https://${host}' }
+            { name: 'ARCHMORPH_ALLOWED_USER_IDS', value: join(allowedUserIds, ',') }
           ]
         }
       ]
@@ -119,7 +124,6 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
   dependsOn: [pull]
 }
 
-// No client secret: the sign-in page returns an ID token directly.
 resource signIn 'Microsoft.App/containerApps/authConfigs@2025-01-01' = {
   parent: app
   name: 'current'
@@ -127,21 +131,12 @@ resource signIn 'Microsoft.App/containerApps/authConfigs@2025-01-01' = {
     platform: { enabled: true }
     globalValidation: {
       unauthenticatedClientAction: 'RedirectToLoginPage'
-      redirectToProvider: 'azureactivedirectory'
+      redirectToProvider: 'github'
     }
     identityProviders: {
-      azureActiveDirectory: {
+      gitHub: {
         enabled: true
-        registration: {
-          clientId: signInClientId
-          openIdIssuer: '${az.environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
-        }
-        validation: {
-          allowedAudiences: [signInClientId]
-          defaultAuthorizationPolicy: {
-            allowedPrincipals: { identities: allowedUserIds }
-          }
-        }
+        registration: { clientId: signInClientId, clientSecretSettingName: 'github-sign-in' }
       }
     }
   }
