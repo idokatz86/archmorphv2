@@ -66,7 +66,12 @@ export function MorphStep({
         <option value="azure">Azure</option>
         <option value="gcp">GCP</option>
       </select>
-      <button type="button" disabled={!original?.nodes.length} onClick={onMorph}>
+      <button
+        className="primary-action"
+        type="button"
+        disabled={!original?.nodes.length}
+        onClick={onMorph}
+      >
         Create new version
       </button>
       <RequestMessage request={request} />

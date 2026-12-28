@@ -143,6 +143,7 @@ export function StressStep({
         </>
       )}
       <button
+        className="primary-action"
         type="button"
         disabled={
           !graph?.nodes.length ||

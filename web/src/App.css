@@ -385,6 +385,11 @@ p {
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+.studio-step button.primary-action {
+  color: #fff;
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
 .button-row {
   display: flex;
   flex-wrap: wrap;
