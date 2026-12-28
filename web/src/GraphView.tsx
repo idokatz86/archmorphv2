@@ -372,13 +372,15 @@ function GraphCanvas({
         const bounds = getNodesBounds(nodes);
         const viewport = getViewport();
         if (!bounds.width || !bounds.height || !size.width || !size.height) return;
+        const prefersReducedMotion =
+          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
         void setViewport(
           {
             x: size.width / 2 - (bounds.x + bounds.width / 2) * viewport.zoom,
             y: size.height / 2 - (bounds.y + bounds.height / 2) * viewport.zoom,
             zoom: viewport.zoom,
           },
-          { duration: 150 },
+          { duration: prefersReducedMotion ? 0 : 150 },
         );
       });
     });
