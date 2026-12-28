@@ -73,11 +73,13 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             node.provider = target_cloud
             node.region = None
             node.zones = []
-            node.evidence = Evidence(
-                source=f"Node {node.id} ({node.name}; {original_kind}); "
-                f"catalog capability {capability.name}",
-                status="inferred",
+            source = (
+                f"Node {node.id} ({node.name}; {original_kind}); "
+                f"catalog capability {capability.name}"
             )
+            if capability.name == "postgresql_database":
+                source = f"First difference: {differences[0]} {source}"
+            node.evidence = Evidence(source=source, status="inferred")
             location_required = True
 
         entries.append(

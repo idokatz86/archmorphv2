@@ -9,6 +9,7 @@ import archmorph.ship as ship_module
 from archmorph.app import create_app
 from archmorph.catalog import Cloud, catalog
 from archmorph.graph import Graph
+from archmorph.morph import morph_cloud
 from archmorph.ship import ship_graph
 
 
@@ -89,6 +90,35 @@ def test_exports_every_other_type(cloud: Cloud, kind: str) -> None:
     assert list(providers) == [ship_module.PROVIDERS[cloud][0]]
     assert "reconcile provider" in result.files["decision.md"]
     assert "## Unsupported nodes\n\n- None." in result.files["decision.md"]
+
+
+@pytest.mark.parametrize(
+    ("target", "databases"),
+    [
+        ("azure", [("aws", "aws_db_instance"), ("gcp", "google_sql_database_instance")]),
+        ("gcp", [("aws", "aws_rds_cluster"), ("azure", "azurerm_postgresql_flexible_server")]),
+        ("aws", [("gcp", "google_sql_database_instance")]),
+    ],
+)
+def test_exports_each_moved_database_engine_assumption(
+    target: Cloud, databases: list[tuple[Cloud, str]]
+) -> None:
+    graph = Graph.model_validate(
+        {
+            "nodes": [
+                node(f"db-{i}", "Database", kind, provider)
+                for i, (provider, kind) in enumerate(databases)
+            ]
+        }
+    )
+    moved = morph_cloud(graph, target)
+    # Ship receives the graph alone, not the morph report.
+    exported = ship_graph(Graph.model_validate_json(moved.graph.model_dump_json()))
+    decision = exported.files["decision.md"]
+    for entry in moved.report.entries:
+        assert "assumes PostgreSQL" in entry.differences[0]
+        line = next(line for line in decision.splitlines() if f"ID: {entry.node_id};" in line)
+        assert f"First difference: {ship_module._markdown(entry.differences[0])}" in line
 
 
 def test_unsupported_nodes_and_only_used_providers() -> None:
