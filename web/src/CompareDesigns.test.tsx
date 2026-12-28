@@ -36,13 +36,13 @@ const response = (data: unknown, ok = true) => ({
   json: async () => data,
 });
 
-test("compares only on request, displays values, and selects the new version", async () => {
+test("compares when opened, displays values, and selects the new version", async () => {
   const fetchMock = vi.fn().mockResolvedValue(response(result));
   const select = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   render(<CompareDesigns original={graph} variant={graph} onSelect={select} />);
-  expect(fetchMock).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "What changed" }));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button", { name: "What changed" })).toBeNull();
   expect(await screen.findByText(/kind: "old" → "new"/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Service (a)" }));
   expect(select).toHaveBeenCalledWith("a", "variant");
@@ -57,7 +57,6 @@ test("displays server errors and request IDs and can retry", async () => {
       .mockResolvedValueOnce(response(result)),
   );
   render(<CompareDesigns original={graph} variant={graph} onSelect={() => {}} />);
-  fireEvent.click(screen.getByRole("button", { name: "What changed" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Bad graph");
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
   expect(screen.getByText("Request ID: req-123")).toBeTruthy();
@@ -71,10 +70,10 @@ test("ignores an older response after closing and reopening", async () => {
     "fetch",
     vi.fn(() => new Promise((resolve) => pending.push(resolve))),
   );
-  render(<CompareDesigns original={graph} variant={graph} onSelect={() => {}} />);
-  fireEvent.click(screen.getByRole("button", { name: "What changed" }));
-  fireEvent.click(screen.getByRole("button", { name: "Close comparison" }));
-  fireEvent.click(screen.getByRole("button", { name: "What changed" }));
+  const { rerender } = render(
+    <CompareDesigns key="first" original={graph} variant={graph} onSelect={() => {}} />,
+  );
+  rerender(<CompareDesigns key="second" original={graph} variant={graph} onSelect={() => {}} />);
   await act(async () => pending[1]?.(response(result)));
   await waitFor(() => expect(screen.getByText(/kind: "old" → "new"/)).toBeTruthy());
   await act(async () => pending[0]?.(response({ detail: "Old error" }, false)));

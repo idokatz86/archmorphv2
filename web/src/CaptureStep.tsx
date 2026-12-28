@@ -1,4 +1,4 @@
-import { ArrowRight, ImagePlus } from "lucide-react";
+import { ArrowRight, CircleAlert, ImagePlus } from "lucide-react";
 import { type ClipboardEvent, useEffect, useState } from "react";
 import type { GraphData } from "./GraphView";
 import { RequestMessage, type RequestState } from "./StudioSteps";
@@ -339,6 +339,23 @@ export function CaptureStep({
         )}
       </fieldset>
 
+      {request.error ? (
+        <div className="capture-error capture-request-error" role="alert">
+          <CircleAlert size={18} aria-hidden="true" />
+          <div>
+            {request.message.replace(/\bmain\.tf:(\d+):?/g, "Line $1:")}
+            {request.requestId && (
+              <details>
+                <summary>Details</summary>
+                Request ID: {request.requestId}
+              </details>
+            )}
+          </div>
+        </div>
+      ) : (
+        <RequestMessage request={request} />
+      )}
+
       <div className="capture-examples">
         <div className="button-row">
           <button type="button" onClick={() => captureExample(webShopTerraform)}>
@@ -353,7 +370,6 @@ export function CaptureStep({
         </div>
       </div>
 
-      <RequestMessage request={request} />
       {uncertain.length > 0 && (
         <div className="warnings">
           <h4>Check inferred or unknown components</h4>

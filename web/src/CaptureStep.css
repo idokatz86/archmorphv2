@@ -227,7 +227,22 @@
   padding-inline: 12px;
 }
 
-.capture-step .request-message details summary {
+.capture-request-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.capture-request-error svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.capture-step .request-message details summary,
+.capture-step .capture-request-error details summary {
   width: fit-content;
   min-height: 32px;
   padding: 4px;

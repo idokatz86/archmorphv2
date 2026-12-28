@@ -207,10 +207,10 @@ test("workspace tools replace the open panel and Escape closes it", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
   await screen.findByRole("navigation", { name: "System tools" });
   fireEvent.click(await screen.findByRole("button", { name: /^Change$/ }));
-  expect(screen.getByRole("complementary", { name: "change panel" })).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "change panel" }));
   fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
   expect(screen.queryByRole("complementary", { name: "change panel" })).toBeNull();
-  expect(screen.getByRole("complementary", { name: "test panel" })).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "test panel" }));
   const part = screen.getByTestId("rf__node-service");
   part.focus();
   fireEvent.click(part);

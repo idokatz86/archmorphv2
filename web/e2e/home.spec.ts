@@ -281,6 +281,15 @@ test("reads descriptions and diagrams, handles 503 and cancellation, and saves w
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+  await page.reload();
+  await page.getByLabel("Open design").setInputFiles({
+    name: "design.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...saved, terraform: 'resource "aws_s3_bucket" "x" {}' })),
+  });
+  await expect(page.getByText("Design opened.")).toBeVisible();
+  await openMenuItem(page, "Start from other text");
+  await expect(page.getByRole("textbox", { name: "Terraform" })).toHaveValue("");
 });
 
 test("the homepage starts with an architecture input", async ({ page }) => {
@@ -308,8 +317,8 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   await createNewVersion(page);
   expect(comparisons).toBe(0);
   await tools(page).getByRole("button", { name: "Compare" }).click();
-  await page.getByRole("button", { name: "What changed" }).click();
   await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "What changed" })).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "What changed" }).getByText(/aws_ecs_service.*azurerm/),
   ).toBeVisible();
@@ -378,12 +387,10 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   await tools(page).getByRole("button", { name: "Change" }).click();
   await expect(page.getByText("New version: Cloud morph · AZURE")).toBeVisible();
   await tools(page).getByRole("button", { name: "Compare" }).click();
-  await expect(page.getByRole("heading", { name: "Changed components" })).toHaveCount(0);
-  await page.getByRole("button", { name: "What changed" }).click();
   await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
   await createNewVersion(page);
   await tools(page).getByRole("button", { name: "Compare" }).click();
-  await expect(page.getByRole("heading", { name: "Changed components" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
   page.once("dialog", (dialog) => dialog.accept());
   await openMenuItem(page, "Start from other text");
   await expect(page.getByRole("textbox", { name: "Terraform" })).toHaveValue(saved.terraform);
@@ -497,8 +504,12 @@ resource "aws_cloudwatch_metric_alarm" "alarm" {}
   await expect(page.getByText("New version: Cloud morph · AZURE")).toBeVisible();
   await page.getByLabel("Cloud", { exact: true }).selectOption("gcp");
   await expect(page.getByText("New version: Cloud morph · AZURE")).toBeVisible();
-  await expect(node(page, "aws_iam_role.application")).toContainText("Works With Changes");
-  await expect(node(page, "aws_cloudwatch_metric_alarm.alarm")).toContainText("Unsupported");
+  await expect(node(page, "aws_iam_role.application").locator(".verdict-badge")).toHaveText(
+    "Check",
+  );
+  await expect(
+    node(page, "aws_cloudwatch_metric_alarm.alarm").locator(".verdict-badge"),
+  ).toHaveText("Unsupported");
   const kindOf = async (id: string) => {
     await node(page, id).click();
     return page.locator(".node-details");
@@ -523,9 +534,10 @@ resource "aws_cloudwatch_metric_alarm" "alarm" {}
   );
   await openMenuItem(page, "View as a list");
   const component = page
-    .getByRole("table", { name: "Components" })
-    .getByRole("button", { name: "application" })
-    .first();
+    .getByRole("list", { name: "Components" })
+    .getByRole("listitem")
+    .filter({ hasText: "azurerm_linux_function_app" })
+    .getByRole("button", { name: "Application" });
   await component.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByText(/Failure path:/)).toBeVisible();
@@ -548,7 +560,20 @@ test("invalid Terraform keeps the input and can be retried", async ({ page }) =>
   const input = page.getByRole("textbox", { name: "Terraform" });
   await input.fill('resource "aws_instance" "broken" {');
   await page.getByRole("button", { name: "Show my system" }).click();
-  await expect(page.getByRole("alert").first()).toBeVisible();
+  const alert = page.locator(".capture-request-error");
+  await expect(alert).toHaveAttribute("role", "alert");
+  await expect(alert).toContainText("Line 1:");
+  await expect(alert).not.toContainText("main.tf");
+  await expect(alert).toHaveCSS("color", "rgb(185, 45, 26)");
+  await expect(alert.locator("svg")).toBeVisible();
+  const box = await input.boundingBox();
+  const message = await alert.boundingBox();
+  const examples = await page.getByRole("button", { name: "Web shop on AWS" }).boundingBox();
+  expect(box && message && examples).toBeTruthy();
+  if (box && message && examples) {
+    expect(message.y).toBeGreaterThan(box.y + box.height);
+    expect(message.y + message.height).toBeLessThan(examples.y);
+  }
   await page.getByText("Details", { exact: true }).click();
   await expect(page.getByText(/Request ID:/)).toBeVisible();
   await expect(input).toHaveValue('resource "aws_instance" "broken" {');
@@ -627,8 +652,7 @@ test("the Studio workflow fits 320px in dark mode", async ({ page }, testInfo) =
   await page.emulateMedia({ colorScheme: "dark" });
   await showWebShop(page);
   await createNewVersion(page);
-  await tools(page).getByRole("button", { name: "Compare" }).click();
-  await page.getByRole("button", { name: "What changed" }).focus();
+  await tools(page).getByRole("button", { name: "Compare" }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
   await tools(page).getByRole("button", { name: "Test" }).click();
@@ -702,8 +726,8 @@ test("the web shop graph supports mouse selection, search, and its list", async 
   await page.getByLabel("Search by name or kind").fill("");
 
   await openMenuItem(page, "View as a list");
-  await expect(page.getByRole("table", { name: "Components" })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Connections" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Components" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Connections" })).toBeVisible();
 });
 
 test("the graph list can select a component using the keyboard", async ({ page }, testInfo) => {
@@ -713,7 +737,7 @@ test("the graph list can select a component using the keyboard", async ({ page }
   await page.getByRole("button", { name: "View as a list" }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Components and connections" })).toBeFocused();
-  const component = page.getByRole("button", { name: "orders", exact: true });
+  const component = page.getByRole("button", { name: "Orders", exact: true });
   await component.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 3, name: "orders" })).toBeVisible();
@@ -814,4 +838,76 @@ test("a phone opens the web shop with its first parts below the menu", async ({
     }
   }).toPass();
   await page.screenshot({ path: testInfo.outputPath("phone-test.png") });
+});
+
+test("the event pipeline moved to Azure keeps cards, list and comparison readable", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Event pipeline on Google Cloud" }).click();
+  await expect(tools(page)).toBeVisible();
+  await createNewVersion(page);
+  await expect(page.getByText("New version: Cloud morph · AZURE")).toBeVisible();
+
+  const cards = page.locator(".react-flow__node .graph-node");
+  await expect(cards.first()).toBeVisible();
+  await expect(page.locator(".verdict-badge").filter({ hasText: "Check" }).first()).toBeVisible();
+  await expect(page.getByText("Works With Changes")).toHaveCount(0);
+  for (const card of await cards.all()) {
+    const size = await card.boundingBox();
+    expect(Math.round(size?.width ?? 0)).toBe(224);
+    expect(Math.round(size?.height ?? 0)).toBe(80);
+  }
+  const checked = page.locator(".react-flow__node").filter({ hasText: "Check" }).first();
+  await checked.click();
+  await expect(page.locator(".node-details")).toContainText("Works With Changes");
+
+  let failures = 1;
+  await page.route("**/api/compare", async (route) => {
+    if (failures-- > 0) {
+      await route.fulfill({ status: 500, json: { detail: "Comparison failed." } });
+    } else {
+      await route.continue();
+    }
+  });
+  await tools(page).getByRole("button", { name: "Compare" }).click();
+  const comparison = page.getByRole("region", { name: "What changed" });
+  await expect(comparison.getByRole("alert")).toContainText("Comparison failed.");
+  await comparison.getByRole("button", { name: "Try comparison again" }).click();
+  await expect(comparison.getByRole("heading", { name: "Changed components" })).toBeVisible();
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  await openMenuItem(page, "View as a list");
+  const components = page.getByRole("list", { name: "Components" });
+  await expect(components).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Connections" }).getByText("Processor needs Events"),
+  ).toBeVisible();
+  for (const row of await page.locator(".graph-list li").all()) {
+    const size = await row.boundingBox();
+    expect(size?.height ?? 0).toBeLessThan(120);
+  }
+  const panel = page.getByRole("complementary", { name: "Components and connections" });
+  expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: testInfo.outputPath("event-pipeline-list-320.png") });
+});
+
+test("an oversized description is left out of a saved design", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "Terraform" }).fill(`A web shop ${"x".repeat(20_000)}`);
+  await expect(page.getByText(/20,000 characters or fewer/)).toBeVisible();
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
+  await expect(tools(page)).toBeVisible();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const data = await readFile((await (await downloadPromise).path()) as string);
+  expect(JSON.parse(data.toString()).description ?? "").toHaveLength(0);
+  await page.reload();
+  await page
+    .getByLabel("Open design")
+    .setInputFiles({ name: "design.json", mimeType: "application/json", buffer: data });
+  await expect(page.getByText("Design opened.")).toBeVisible();
 });

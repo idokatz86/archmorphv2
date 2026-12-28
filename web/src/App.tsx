@@ -220,7 +220,12 @@ export function App() {
     setTerraform(design.terraform);
     setCaptureKind(design.captureKind ?? "terraform");
     const savedKind = design.captureKind ?? "terraform";
-    const savedDraft = savedKind === "description" ? (design.description ?? "") : design.terraform;
+    const savedDraft =
+      savedKind === "description"
+        ? (design.description ?? "")
+        : savedKind === "diagram"
+          ? ""
+          : design.terraform;
     setDraft(savedDraft);
     setCaptureMode(
       savedKind !== "diagram" && detectKind(savedDraft, savedKind) !== savedKind
@@ -340,7 +345,7 @@ export function App() {
             formatVersion: 1,
             terraform,
             captureKind,
-            description,
+            description: description.length <= 20_000 ? description : "",
             original,
             warnings,
             variant,
@@ -516,7 +521,7 @@ export function App() {
                 </section>
               )}
               <div hidden={panel !== "compare"}>
-                {original && variant ? (
+                {panel !== "compare" ? null : original && variant ? (
                   <CompareDesigns
                     key={graphRevision}
                     original={original}

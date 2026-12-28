@@ -45,18 +45,18 @@ export function CompareDesigns({
   variant: GraphData;
   onSelect: (id: string, version: "original" | "variant") => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [requestId, setRequestId] = useState("");
   const sequence = useRef(0);
-  useEffect(
-    () => () => {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: compare once each time the panel opens
+  useEffect(() => {
+    void compare();
+    return () => {
       sequence.current += 1;
-    },
-    [],
-  );
+    };
+  }, []);
 
   async function compare() {
     const current = ++sequence.current;
@@ -92,24 +92,7 @@ export function CompareDesigns({
   return (
     <section className="comparison" aria-labelledby="compare-title">
       <h3 id="compare-title">What changed</h3>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => {
-          if (open) {
-            sequence.current += 1;
-            setOpen(false);
-            setResult(null);
-            setMessage("");
-          } else {
-            setOpen(true);
-            void compare();
-          }
-        }}
-      >
-        {open ? "Close comparison" : "What changed"}
-      </button>
-      {open && message && (
+      {message && (
         <div role={error ? "alert" : "status"}>
           {message}
           {error && requestId && (
@@ -119,12 +102,12 @@ export function CompareDesigns({
           )}
         </div>
       )}
-      {open && error && (
+      {error && (
         <button type="button" onClick={() => void compare()}>
           Try comparison again
         </button>
       )}
-      {open && result && (
+      {result && (
         <div className="comparison-results">
           <h4>Added components</h4>
           {result.nodes.added.length ? (

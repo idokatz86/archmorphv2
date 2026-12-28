@@ -46,6 +46,7 @@ export function Workspace({
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const previousPanel = useRef<Panel>(null);
   const openerCaptured = useRef(false);
+  const panelRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (panel && previousPanel.current !== panel) {
@@ -54,6 +55,7 @@ export function Workspace({
         trigger.current = active;
       }
       openerCaptured.current = false;
+      if (!["details", "list", "search"].includes(panel)) panelRef.current?.focus();
     } else if (previousPanel.current && !panel) {
       trigger.current?.focus();
       trigger.current = null;
@@ -199,6 +201,8 @@ export function Workspace({
         </button>
       </nav>
       <aside
+        ref={panelRef}
+        tabIndex={-1}
         className="workspace-panel"
         aria-label={`${panel} panel`}
         hidden={!panel || panel === "details" || panel === "list" || panel === "search"}

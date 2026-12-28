@@ -275,13 +275,13 @@ test("keeps a 200-component graph available to search and inspect", () => {
   render(<GraphView graph={graph} />);
 
   expect(screen.getByText("200 of 200 components")).toBeTruthy();
-  expect(screen.getByText("View the same graph as tables")).toBeTruthy();
+  expect(screen.getByText("View the same graph as a list")).toBeTruthy();
   const bounds = getNodesBounds(canvas.nodes);
   const viewport = getViewportForBounds(bounds, 250, 420, 0.00001, 1, 0.2);
   expect(bounds.width * viewport.zoom).toBeLessThanOrEqual(250);
   expect(bounds.height * viewport.zoom).toBeLessThanOrEqual(420);
   const layoutCount = layout.mock.calls.length;
-  fireEvent.click(screen.getByText("View the same graph as tables"));
+  fireEvent.click(screen.getByText("View the same graph as a list"));
   fireEvent.click(screen.getByRole("button", { name: /^Service 199/ }));
   expect(screen.getByRole("heading", { name: "Service 199" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close component details" }));
@@ -408,15 +408,15 @@ test("provides controlled panel modes and reports node selection and panel close
 
   rerender(<GraphView graph={graph} panelMode="list" />);
   expect(screen.getByRole("complementary", { name: "Components and connections" })).toBeTruthy();
-  expect(screen.getByRole("table", { name: "Components" })).toBeTruthy();
+  expect(screen.getByRole("list", { name: "Components" })).toBeTruthy();
   expect(screen.queryByLabelText("Search by name or kind")).toBeNull();
   rerender(<GraphView graph={graph} panelMode="search" />);
   expect(screen.getByRole("complementary", { name: "Search components" })).toBeTruthy();
   expect(screen.getByLabelText("Search by name or kind")).toBeTruthy();
-  expect(screen.queryByRole("table", { name: "Components" })).toBeNull();
+  expect(screen.queryByRole("list", { name: "Components" })).toBeNull();
   rerender(<GraphView graph={graph} panelMode="none" />);
   expect(screen.queryByLabelText("Search by name or kind")).toBeNull();
-  expect(screen.queryByRole("table", { name: "Components" })).toBeNull();
+  expect(screen.queryByRole("list", { name: "Components" })).toBeNull();
 });
 
 test("falls back to Other and communicates when the catalog is unavailable", async () => {
