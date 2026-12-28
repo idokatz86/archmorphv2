@@ -84,6 +84,7 @@ type GraphNodeData = {
   capabilityName?: string;
   serviceName: string | null;
   dimmed?: boolean;
+  vertical?: boolean;
   annotation?: NodeAnnotation;
 };
 
@@ -302,7 +303,11 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
     <div
       className={`graph-node capability-${data.capability} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : data.annotation?.result ? "result" : "none")}${data.dimmed ? " impact-dimmed" : ""}`}
     >
-      <Handle type="target" position={Position.Left} aria-label="Incoming dependency" />
+      <Handle
+        type="target"
+        position={data.vertical ? Position.Top : Position.Left}
+        aria-label="Incoming dependency"
+      />
       <div className="graph-node-main">
         <span className="capability-tile">
           <Icon size={20} aria-hidden="true" focusable="false" />
@@ -318,18 +323,26 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
         </span>
       )}
       {data.annotation?.status === "failed" && <span className="failure-badge">× Stops</span>}
-      <Handle type="source" position={Position.Right} aria-label="Outgoing dependency" />
+      <Handle
+        type="source"
+        position={data.vertical ? Position.Bottom : Position.Right}
+        aria-label="Outgoing dependency"
+      />
     </div>
   );
 }
 
 const nodeTypes = { service: ServiceNode };
 
-function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNode[] {
+function layoutNodes(
+  nodes: GraphNode[],
+  connections: GraphConnection[],
+  vertical: boolean,
+): FlowNode[] {
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
-  layout.setGraph({ rankdir: "LR", nodesep: 36, ranksep: 76 });
+  layout.setGraph({ rankdir: vertical ? "TB" : "LR", nodesep: 36, ranksep: 76 });
 
   for (const node of nodes) {
     layout.setNode(layoutIds.get(node.id) as string, { width: nodeWidth, height: nodeHeight });
@@ -342,14 +355,21 @@ function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNo
   }
   dagre.layout(layout);
 
+  const order = vertical
+    ? [...nodes].sort((a, b) => {
+        const first = layout.node(layoutIds.get(a.id) as string);
+        const second = layout.node(layoutIds.get(b.id) as string);
+        return first.y - second.y || first.x - second.x;
+      })
+    : nodes;
   return nodes.map((node) => {
     const position = layout.node(layoutIds.get(node.id) as string);
     return {
       id: node.id,
       type: "service",
       position: {
-        x: position.x - nodeWidth / 2,
-        y: position.y - nodeHeight / 2,
+        x: vertical ? 0 : position.x - nodeWidth / 2,
+        y: vertical ? order.indexOf(node) * (nodeHeight + 48) : position.y - nodeHeight / 2,
       },
       width: nodeWidth,
       height: nodeHeight,
@@ -360,6 +380,7 @@ function layoutNodes(nodes: GraphNode[], connections: GraphConnection[]): FlowNo
         region: node.region ?? "Region not specified",
         status: node.evidence.status,
         capability: "other",
+        vertical,
         serviceName: null,
       },
       ariaLabel: `${node.name}, ${readable(node.kind)}, ${capabilityLabels.other}${node.evidence.status === "observed" ? "" : `, ${readable(node.evidence.status)}`}`,
@@ -372,10 +393,12 @@ function GraphCanvas({
   nodes,
   edges,
   onSelect,
+  vertical,
 }: {
   nodes: FlowNode[];
   edges: Edge[];
   onSelect: (id: string | null) => void;
+  vertical: boolean;
 }) {
   const { fitView, getViewport, setViewport } = useReactFlow();
   const canvasRef = useRef<HTMLElement>(null);
@@ -469,6 +492,22 @@ function GraphCanvas({
           maxZoom={1}
           fitView
           fitViewOptions={{ padding: 0.2, minZoom: 0.7, maxZoom: 1 }}
+          onInit={(instance) => {
+            void instance.fitView({ padding: 0.2, minZoom: 0.7, maxZoom: 1 }).then(() => {
+              const canvas = canvasRef.current;
+              const first = nodes.find((node) => node.selected) ?? nodes[0];
+              if (!canvas || !first) return;
+              const viewport = instance.getViewport();
+              if (!vertical && viewport.zoom > 0.701) return;
+              const x = vertical ? (canvas.clientWidth - nodeWidth * viewport.zoom) / 2 : 48;
+              const y = vertical ? 150 : (canvas.clientHeight - nodeHeight * viewport.zoom) / 2;
+              void instance.setViewport({
+                x: x - first.position.x * viewport.zoom,
+                y: y - first.position.y * viewport.zoom,
+                zoom: viewport.zoom,
+              });
+            });
+          }}
           onNodesChange={onNodesChange}
           onNodeClick={(_event, node) => onSelect(node.id)}
           proOptions={{ hideAttribution: true }}
@@ -514,10 +553,21 @@ export function GraphView({
   failureHighlight?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [vertical, setVertical] = useState(
+    () => window.matchMedia?.("(max-width: 700px)").matches ?? false,
+  );
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const selectedIdRef = useRef<string | null>(initialSelectedId);
   const [capabilities, setCapabilities] = useState<Map<string, CatalogMatch>>(() => new Map());
   const [catalogState, setCatalogState] = useState<"loading" | "ready" | "error">("loading");
+
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 700px)");
+    if (!media) return;
+    const update = () => setVertical(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -593,8 +643,8 @@ export function GraphView({
   const nodeById = new Map(graphData.nodes.map((node) => [node.id, node]));
 
   const layout = useMemo(
-    () => layoutNodes(visibleGraphNodes, visibleConnections),
-    [visibleGraphNodes, visibleConnections],
+    () => layoutNodes(visibleGraphNodes, visibleConnections, vertical),
+    [visibleGraphNodes, visibleConnections, vertical],
   );
   const flowNodes = useMemo(
     () =>
@@ -800,7 +850,12 @@ export function GraphView({
 
       {visibleGraphNodes.length > 0 ? (
         <ReactFlowProvider>
-          <GraphCanvas nodes={flowNodes} edges={flowEdges} onSelect={selectNode} />
+          <GraphCanvas
+            nodes={flowNodes}
+            edges={flowEdges}
+            onSelect={selectNode}
+            vertical={vertical}
+          />
         </ReactFlowProvider>
       ) : (
         <p className="graph-message">No components match “{query}”. Try another name or kind.</p>
