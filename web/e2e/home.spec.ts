@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 test("saves, validates and restores stress questions and inputs", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Web shop · AWS" }).click();
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
   await page.getByRole("button", { name: "Test", exact: true }).click();
   await page.getByLabel("Fail a").selectOption("region");
   await page.getByLabel("Region name").fill("us-east-1");
@@ -128,7 +128,7 @@ test("wraps long stress results and receiver buttons on narrow screens", async (
 
 test("asks both new stress questions against the server", async ({ page }, testInfo) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Web shop · AWS" }).click();
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
   await page.getByRole("button", { name: "Test", exact: true }).click();
   await page.getByLabel("Question").selectOption("compromise");
   await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
@@ -269,7 +269,7 @@ test("the homepage starts with an architecture input", async ({ page }) => {
     page.getByRole("heading", { level: 1, name: "What does your system look like?" }),
   ).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Terraform" })).toBeVisible();
-  await expect(page.getByText(/Remove secrets before submitting/)).toBeVisible();
+  await expect(page.getByText(/Reading this as/)).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "System tools" })).toHaveCount(0);
   await expect(page.locator("main")).toHaveCount(1);
   expect(errors).toEqual([]);
@@ -499,11 +499,10 @@ test("invalid Terraform keeps the input and can be retried", async ({ page }) =>
   await input.fill('resource "aws_instance" "broken" {');
   await page.getByRole("button", { name: "Show my system" }).click();
   await expect(page.getByRole("alert").first()).toBeVisible();
-  await page.getByText("Request details").click();
   await page.getByText("Details", { exact: true }).click();
   await expect(page.getByText(/Request ID:/)).toBeVisible();
   await expect(input).toHaveValue('resource "aws_instance" "broken" {');
-  await page.getByRole("button", { name: "Web shop · AWS" }).click();
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
   await expect(page.getByRole("navigation", { name: "System tools" })).toBeVisible();
 });
 
