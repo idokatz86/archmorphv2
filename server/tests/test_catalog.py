@@ -85,7 +85,7 @@ def test_plan_dependent_scaling_is_configured(terraform_type: str) -> None:
         ("azurerm_container_app", "automatic", "HTTP ingress"),
         ("aws_efs_file_system", "configured", "Elastic throughput"),
         ("azurerm_nat_gateway", "automatic", "SNAT port"),
-        ("aws_db_instance", "fixed", "Aurora Serverless v2 instances scale compute automatically"),
+        ("aws_rds_cluster", "unknown", "scale compute automatically within the cluster"),
         ("google_compute_backend_service", "unknown", "does not identify origin scaling"),
     ],
 )

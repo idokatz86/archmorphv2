@@ -102,13 +102,9 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
             scaling = capability.services[cloud].scaling
             mode: ScalingMode = scaling.mode
             note = scaling.note
-            if nodes[current].kind == "aws_rds_cluster":
-                mode = "unknown"
-                note = (
-                    "Check cluster instance classes. Aurora Serverless v2 instances scale "
-                    "automatically within configured ACU bounds; provisioned instance sizes "
-                    "are fixed."
-                )
+            if nodes[current].kind == "aws_db_instance":
+                mode = "fixed"
+                note = "Provisioned RDS compute is fixed by instance class."
         else:
             mode = "unknown"
             note = "Service type is not in the catalog."
@@ -145,9 +141,9 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
         multiplier=multiplier,
         assumption=(
             "The multiplier is passed on unchanged as a worst case because the graph does not "
-            "know about caching, batching or queues. Scaling notes describe the catalog's main "
-            "Terraform type; other types may differ. Possible receivers may also receive the "
-            "load; run the test again starting at one of them. The graph cannot distinguish "
+            "know about caching, batching or queues. Scaling notes use the catalog and known "
+            "resource types; check the actual configuration. Possible receivers may also receive "
+            "the load; run the test again starting at one of them. The graph cannot distinguish "
             "producers from consumers."
         ),
         affected=affected,

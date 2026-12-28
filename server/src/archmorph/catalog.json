@@ -117,7 +117,7 @@
       "name": "postgresql_database",
       "services": {
         "aws": {"name": "Amazon RDS for PostgreSQL",         "terraform_type": "aws_db_instance",
-        "scaling": {"mode": "fixed", "note": "Provisioned RDS compute is sized by instance class; storage autoscaling is optional. Aurora Serverless v2 instances scale compute automatically within the cluster's configured minimum and maximum ACUs."}, "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html", "other_types": ["aws_rds_cluster"]},
+        "scaling": {"mode": "unknown", "note": "Check instance classes: provisioned RDS compute is fixed by instance class. Aurora Serverless v2 instances scale compute automatically within the cluster's configured ACU bounds."}, "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html", "other_types": ["aws_rds_cluster"]},
         "azure": {"name": "Azure Database for PostgreSQL Flexible Server",         "terraform_type": "azurerm_postgresql_flexible_server",
         "scaling": {"mode": "fixed", "note": "Check compute tier; storage autogrow is optional."}, "documentation": "https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/overview"},
         "gcp": {"name": "Cloud SQL for PostgreSQL",         "terraform_type": "google_sql_database_instance",
