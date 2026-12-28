@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
 from archmorph.graph import Connection, Evidence, Graph, Node
+from archmorph.morph import morph_cloud
 from archmorph.traffic import analyze_traffic
 
 EVIDENCE = Evidence(source="test", status="observed")
@@ -116,6 +117,29 @@ def test_load_balancer_lists_direct_service_receiver() -> None:
         {"node_id": "service", "depends_on": "balancer"}
     ]
     assert "run the test again starting at one of them" in result.assumption
+
+
+def test_morphed_application_gateway_lists_direct_service_receiver() -> None:
+    balancer = node("balancer", "aws_lb")
+    balancer.evidence = Evidence(
+        source="main.tf:1; Terraform load_balancer_type=application", status="observed"
+    )
+    graph = Graph(
+        nodes=[balancer, node("service", "aws_ecs_service")],
+        connections=[edge("service", "balancer")],
+    )
+    moved = morph_cloud(graph, "azure").graph
+
+    assert moved.nodes[0].kind == "azurerm_application_gateway"
+    result = analyze_traffic(moved, "balancer", 2)
+
+    assert [effect.node_id for effect in result.affected] == ["balancer"]
+    effect = result.affected[0]
+    assert effect.scaling_mode == "unknown"
+    assert "Application Gateway" in effect.note
+    assert [receiver.model_dump() for receiver in effect.possible_receivers] == [
+        {"node_id": "service", "depends_on": "balancer"}
+    ]
 
 
 def test_queue_lists_producer_and_consumer_without_following_them() -> None:

@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from archmorph.catalog import resolve_terraform_type
+from archmorph.catalog import AZURE_APPLICATION_GATEWAY, resolve_terraform_type
 from archmorph.graph import Graph
 
 router = APIRouter(prefix="/api/stress", tags=["stress"])
@@ -96,18 +96,25 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
             path.append(ancestor)
             ancestor = parents[ancestor]
         path.reverse()
-        match = resolve_terraform_type(nodes[current].kind)
+        kind = nodes[current].kind
+        match = resolve_terraform_type(kind)
+        application_gateway = kind == AZURE_APPLICATION_GATEWAY
         if match:
             capability, cloud = match
             scaling = capability.services[cloud].scaling
             mode: ScalingMode = scaling.mode
             note = scaling.note
-            if nodes[current].kind == "aws_db_instance":
+            if kind == "aws_db_instance":
                 mode = "fixed"
                 note = "Provisioned RDS compute is fixed by instance class."
         else:
             mode = "unknown"
-            note = "Service type is not in the catalog."
+            note = (
+                "Azure Application Gateway is an HTTP load balancer. Check the SKU and "
+                "whether autoscaling or manual capacity is configured."
+                if application_gateway
+                else "Service type is not in the catalog."
+            )
         parent = parents[current]
         possible_receivers = (
             [
@@ -115,7 +122,7 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
                 for source in dependents.get(current, [])
                 if source not in parents
             ]
-            if match and match[0].name in POSSIBLE_RECEIVER_CAPABILITIES
+            if application_gateway or (match and match[0].name in POSSIBLE_RECEIVER_CAPABILITIES)
             else []
         )
         crosses_buffer[current] = (parent is not None and crosses_buffer[parent]) or (
