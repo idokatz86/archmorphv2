@@ -155,6 +155,7 @@ class FakeGitHub:
         self.waiting: list[Any] = []
         self.head, self.base = GOOD.head, "main"
         self.refuse_rerun = False
+        self.refuse_merge = ""
         self.newest = "badc0de123"
 
     def __call__(self, path: str, *args: str) -> Any:
@@ -176,6 +177,8 @@ class FakeGitHub:
         self.writes.append((path, *args))
         if self.refuse_rerun and path.endswith("/rerun"):
             raise RuntimeError("refused")
+        if self.refuse_merge and path.endswith("/pulls/7/merge"):
+            raise RuntimeError(self.refuse_merge)
         return None
 
 
@@ -255,6 +258,23 @@ def test_repeated_failures_ask_for_a_person() -> None:
     writes = conduct(FakeGitHub("success"), stuck)
     assert "issues/7/labels" in writes
     assert "/merge" not in writes
+
+
+def test_a_merge_refused_by_a_rule_asks_for_a_person_and_does_not_block_others() -> None:
+    github = FakeGitHub("success")
+    github.refuse_merge = "gh: Repository rule violations found\n\nCodeQL has detected 1 alert\n"
+    writes = conduct(github, GOOD, replace(GOOD, number=8))
+    assert "issues/7/labels" in writes
+    assert "GitHub refused the merge: CodeQL has detected 1 alert" in writes
+    assert "pulls/8/merge" in writes
+
+
+def test_another_merge_error_is_tried_again_later() -> None:
+    github = FakeGitHub("success")
+    github.refuse_merge = "HTTP 502"
+    with pytest.raises(RuntimeError, match="502"):
+        conduct(github, GOOD)
+    assert not any("labels" in " ".join(call) for call in github.writes)
 
 
 def test_failures_are_counted_from_the_last_time_a_person_resumed() -> None:

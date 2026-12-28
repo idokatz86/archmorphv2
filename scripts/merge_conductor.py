@@ -312,14 +312,14 @@ class Conductor:
                 f"repos/{self.repo}/issues/{issue['number']}", "-X", "PATCH", "-f", "state=closed"
             )
 
-    def ask_for_human(self, pr: PullRequest) -> None:
+    def ask_for_human(self, pr: PullRequest, reason: str) -> None:
         issue = f"repos/{self.repo}/issues/{pr.number}"
         self.write(f"{issue}/labels", "-f", f"labels[]={HUMAN_LABEL}")
         self.write(
             f"{issue}/comments",
             "-f",
-            f"body=CI has failed {pr.failed_runs} times on this pull request, so automatic "
-            f"merging has stopped. Remove the `{HUMAN_LABEL}` label to resume. @{self.owner}",
+            f"body={reason} Automatic merging has stopped for this pull request. "
+            f"Remove the `{HUMAN_LABEL}` label to resume. @{self.owner}",
         )
 
     def release_waiting_ci(self, pr: PullRequest) -> None:
@@ -389,9 +389,18 @@ class Conductor:
                 and HUMAN_LABEL not in pr.labels
                 and reasons
             ):
-                self.ask_for_human(pr)
+                self.ask_for_human(pr, f"CI has failed {pr.failed_runs} times.")
             if not reasons:
-                self.merge(pr)
+                try:
+                    self.merge(pr)
+                except RuntimeError as error:
+                    # For example an open code scanning alert, which the checks do not show.
+                    if "rule violations" not in str(error):
+                        raise
+                    print(f"::warning::{error}")
+                    detail = str(error).split("rule violations found", 1)[-1]
+                    self.ask_for_human(pr, f"GitHub refused the merge: {' '.join(detail.split())}")
+                    continue
                 return True  # Let main's CI finish before the next merge.
         return any(
             HUMAN_LABEL not in pr.labels and (pr.by_agent or pr.author == f"{self.app}[bot]")
