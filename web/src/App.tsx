@@ -354,6 +354,7 @@ export function App() {
             <h1>What does your system look like?</h1>
             <p>Show it. Then move it, break it and improve it before you build.</p>
             <CaptureStep
+              key={graphRevision}
               kind={captureKind}
               onKind={(value) => {
                 if (value !== captureKind) invalidate("capture");

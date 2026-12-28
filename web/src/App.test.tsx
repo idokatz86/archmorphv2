@@ -234,7 +234,11 @@ test("only changes to an operation's inputs invalidate its pending response", as
   const pending: ((response: unknown) => void)[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+    vi.fn((url: string) =>
+      url === "/api/catalog"
+        ? Promise.resolve({ ok: true, json: async () => [] })
+        : new Promise((resolve) => pending.push(resolve)),
+    ),
   );
   const graph = {
     nodes: [
@@ -255,34 +259,40 @@ test("only changes to an operation's inputs invalidate its pending response", as
     json: async () => data,
   });
   render(<App />);
-  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "first" } });
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
-  fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), {
-    target: { value: "gcp" },
+  fireEvent.change(screen.getByLabelText("Terraform"), {
+    target: { value: 'resource "aws_instance" "first" {}' },
   });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
   expect(
-    within(screen.getByRole("region", { name: "Capture" })).getByRole("status").textContent,
+    within(screen.getByRole("region", { name: "Start your architecture" })).getByRole("status")
+      .textContent,
   ).toContain("Working");
   await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
-  expect(screen.getByText("Capture complete.")).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
-  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "second" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), { target: { value: "gcp" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
   fireEvent.change(screen.getByLabelText("Fail a"), { target: { value: "region" } });
   await act(async () => pending[1]?.(response({ graph })));
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
   expect(screen.getByText("Morph complete.")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
-  fireEvent.change(screen.getByLabelText("Terraform"), { target: { value: "third" } });
-  await act(async () => pending[2]?.(response({ ...graph, warnings: ["stale"] })));
-  expect(screen.queryByText("stale")).toBeNull();
-
-  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), {
     target: { value: "aws" },
   });
-  await act(async () => pending[3]?.(response({ graph, added: [{ node_id: "stale" }] })));
-  expect(screen.queryByText(/New version: Cloud morph · AWS/)).toBeNull();
+  await act(async () => pending[2]?.(response({ graph, added: [{ node_id: "stale" }] })));
+  expect(screen.queryByText("Morph complete.")).toBeNull();
+
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start from other text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  fireEvent.change(screen.getByLabelText("Terraform"), {
+    target: { value: 'resource "aws_instance" "third" {}' },
+  });
+  await act(async () => pending[3]?.(response({ ...graph, warnings: ["stale"] })));
+  expect(screen.queryByText("stale")).toBeNull();
 });
 
 test("zone failures are enabled only for the displayed graph with zones", async () => {
@@ -348,7 +358,11 @@ test("overlapping operations apply independently until their graph input changes
   const pending: ((response: unknown) => void)[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+    vi.fn((url: string) =>
+      url === "/api/catalog"
+        ? Promise.resolve({ ok: true, json: async () => [] })
+        : new Promise((resolve) => pending.push(resolve)),
+    ),
   );
   const graph = {
     nodes: [
@@ -370,27 +384,29 @@ test("overlapping operations apply independently until their graph input changes
   });
   const result = { affected: [], unknown: [], affected_count: 0, unaffected_count: 1 };
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
   await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
 
+  fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   await act(async () => pending[1]?.(response(result)));
+  expect(
+    within(screen.getByRole("region", { name: "Change your system" })).getByRole("status")
+      .textContent,
+  ).toContain("Working");
+  fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
   expect(screen.getByText(/0 affected; 1 unaffected/)).toBeTruthy();
   expect(
-    within(screen.getByRole("region", { name: "Capture" })).getByRole("status").textContent,
-  ).toContain("Working");
-  expect(
-    within(screen.getByRole("region", { name: "Stress" })).getByRole("status").textContent,
+    within(screen.getByRole("region", { name: "Test your system" })).getByRole("status")
+      .textContent,
   ).toContain("Stress test complete.");
 
-  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
   fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
-  await act(async () => pending[2]?.(response({ ...graph, warnings: [] })));
+  await act(async () => pending[2]?.(response({ graph })));
   expect(screen.queryByText(/0 affected; 1 unaffected/)).toBeNull();
-  await act(async () => pending[3]?.(response({ graph })));
-  await act(async () => pending[4]?.(response(result)));
-  expect(screen.queryByRole("group", { name: "Graph version" })).toBeNull();
+  await act(async () => pending[3]?.(response(result)));
   expect(screen.queryByText(/0 affected; 1 unaffected/)).toBeNull();
 });
 
@@ -398,7 +414,11 @@ test("exports the displayed version, shows findings as text, and ignores stale e
   const pending: ((response: unknown) => void)[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => new Promise((resolve) => pending.push(resolve))),
+    vi.fn((url: string) =>
+      url === "/api/catalog"
+        ? Promise.resolve({ ok: true, json: async () => [] })
+        : new Promise((resolve) => pending.push(resolve)),
+    ),
   );
   const graph = {
     nodes: [
@@ -431,22 +451,25 @@ test("exports the displayed version, shows findings as text, and ignores stale e
     },
   });
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
   await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
-  fireEvent.click(screen.getByRole("button", { name: "Morph graph" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   await act(async () => pending[1]?.(response({ graph: variant })));
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
-  expect(JSON.parse(vi.mocked(fetch).mock.calls[2]?.[1]?.body as string)).toEqual({
+  const shipCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/ship");
+  expect(JSON.parse(shipCalls()[0]?.[1]?.body as string)).toEqual({
     graph: variant,
   });
 
-  fireEvent.click(screen.getByLabelText("Original", { exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: /^Original$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
-  expect(JSON.parse(vi.mocked(fetch).mock.calls[3]?.[1]?.body as string)).toEqual({ graph });
+  expect(JSON.parse(shipCalls()[1]?.[1]?.body as string)).toEqual({ graph });
   await act(async () =>
     pending[3]?.(response(result("# TODO: configure providers\n<img src=x onerror=alert(1)>"))),
   );
-  const ship = screen.getByRole("region", { name: "Ship" });
+  const ship = screen.getByRole("region", { name: "Export" });
   const findings = ship.querySelector(".ship-result > pre");
   expect(findings?.textContent).toContain("TODO: configure settings");
   expect(findings?.textContent).toContain("- unknown");
@@ -458,10 +481,11 @@ test("exports the displayed version, shows findings as text, and ignores stale e
     expect(copy).toHaveBeenCalledWith("# TODO: configure providers\n<img src=x onerror=alert(1)>"),
   );
   expect(await within(ship).findByText("Copied main.tf.")).toBeTruthy();
-  expect(within(ship).getByText("Export complete. Request ID: req-ship")).toBeTruthy();
+  expect(within(ship).getByText("Export complete.")).toBeTruthy();
+  expect(within(ship).queryByText("Request ID: req-ship")).toBeNull();
   await act(async () => pending[2]?.(response(result("stale export"))));
   expect(screen.queryByText("stale export")).toBeNull();
-  fireEvent.click(screen.getByLabelText("New version"));
+  fireEvent.click(screen.getByRole("button", { name: "New version" }));
   expect(screen.queryByText(/<img src=x onerror=alert\(1\)>/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
@@ -471,7 +495,10 @@ test("exports the displayed version, shows findings as text, and ignores stale e
   expect(screen.queryByText("older export")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start from other text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
   await act(async () => pending[7]?.(response({ ...graph, warnings: [] })));
   await act(async () => pending[6]?.(response(result("obsolete graph export"))));
   expect(screen.queryByText("obsolete graph export")).toBeNull();
@@ -494,25 +521,36 @@ test("ship errors do not hide another step's status", async () => {
   };
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValueOnce({
+    vi.fn((url: string) => {
+      if (url === "/api/ship")
+        return Promise.resolve({
+          ok: false,
+          headers: new Headers(),
+          json: async () => ({ detail: "Export unavailable.", request_id: "ship-error" }),
+        });
+      return Promise.resolve({
         ok: true,
         headers: new Headers(),
-        json: async () => ({ ...graph, warnings: [] }),
-      })
-      .mockResolvedValueOnce({
-        ok: false,
-        headers: new Headers(),
-        json: async () => ({ detail: "Export unavailable.", request_id: "ship-error" }),
-      }),
+        json: async () =>
+          url === "/api/capture/terraform"
+            ? { ...graph, warnings: [] }
+            : url === "/api/morph/cloud"
+              ? { graph }
+              : [],
+      });
+    }),
   );
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Capture Terraform" }));
-  await screen.findByText("Capture complete.");
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  await screen.findByRole("navigation", { name: "System tools" });
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
+  await screen.findByText("Morph complete.");
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "Export unavailable. Request ID: ship-error",
-  );
-  expect(screen.getByText("Capture complete.")).toBeTruthy();
+  expect((await screen.findByRole("alert")).textContent).toContain("Export unavailable.");
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByText("Request ID: ship-error")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
+  expect(screen.getByText("Morph complete.")).toBeTruthy();
 });
