@@ -168,6 +168,15 @@ def test_google_backend_cdn_match_is_conditional(target: Cloud) -> None:
     assert "assumes Cloud CDN is enabled" in entry.differences[0]
 
 
+def test_nat_match_accounts_for_regional_aws_gateways() -> None:
+    graph = Graph(nodes=[node("egress", "aws_nat_gateway", "aws")])
+
+    entry = morph_cloud(graph, "gcp").report.entries[0]
+
+    assert "zonal and regional NAT gateways" in entry.differences[0]
+    assert "does not support private NAT" in entry.differences[0]
+
+
 def test_post_cloud_morph_and_validation() -> None:
     client = TestClient(create_app())
     graph = Graph(nodes=[node("vm", "aws_instance", "aws")]).model_dump(mode="json")

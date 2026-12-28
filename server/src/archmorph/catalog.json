@@ -12,9 +12,9 @@
         "scaling": {"mode": "fixed", "note": "Check machine type; scaling out requires additional instances."}, "documentation": "https://cloud.google.com/compute/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Instance images, machine sizes and attached identity configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Machine types, images and instance identity configuration differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["VM sizes, images and managed identity configuration differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Select an Azure image and size that match the EC2 operating system and CPU architecture; the default Azure Terraform target is Linux, not Windows. Replace EC2 instance profiles with Azure managed identity assignments."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Select a compatible Compute Engine image and machine type; replace EC2 instance profiles with attached service accounts and check IAM roles and access scopes."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Match OS and CPU architecture across image and machine families. Azure managed identities and Compute Engine service accounts use different role assignments; the default Azure Terraform target is Linux, not Windows."]}
       ]
     },
     {
@@ -28,9 +28,9 @@
         "scaling": {"mode": "automatic", "note": "Check maximum instances and request concurrency."}, "documentation": "https://cloud.google.com/run/docs/overview/what-is-cloud-run", "other_types": ["google_cloud_run_service"]}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["ECS task definitions and service scaling must be adapted to Container Apps revisions and scaling rules."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["ECS task definitions and scaling must be adapted to Cloud Run revisions and request concurrency."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Ingress, scaling rules and request concurrency configuration differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["An ECS service can run on EC2 or Fargate; verify the capacity configuration. Translate task definitions and scaling policies to Container Apps revisions and scaling rules; verify non-HTTP triggers and minimum replicas."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["An ECS service can run on EC2 or Fargate; verify the capacity configuration. A Cloud Run service's ingress container must listen on its assigned port; check whether the workload needs request-driven service, job or worker semantics."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Container Apps supports event-driven scaling rules as well as HTTP scaling. Verify how each non-HTTP trigger will reach Cloud Run and reconfigure concurrency, ingress and minimum instances."]}
       ]
     },
     {
@@ -44,9 +44,9 @@
         "scaling": {"mode": "configured", "note": "Check workload and node pool autoscaling configuration."}, "documentation": "https://cloud.google.com/kubernetes-engine/docs/concepts/kubernetes-engine-overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Ingress controllers, storage classes and workload identity integration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Load balancer integration, storage classes and workload identity differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Cluster networking, storage classes and workload identity integration differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Kubernetes manifests can be a starting point, but translate AWS load-balancer annotations and EBS storage classes, migrate volume data, and replace EKS Pod Identity or IRSA with Microsoft Entra Workload ID."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Replace AWS-specific load-balancer and storage configuration; migrate persistent volume data and replace EKS Pod Identity or IRSA with Workload Identity Federation for GKE."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Check pod and service IP allocation, translating AKS network settings to the selected GKE mode. Rework cloud-specific storage classes and Microsoft Entra Workload ID bindings for GKE."]}
       ]
     },
     {
@@ -60,9 +60,9 @@
         "scaling": {"mode": "automatic", "note": "Check maximum instances and concurrency."}, "documentation": "https://cloud.google.com/functions/docs/concepts/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Function handlers, trigger bindings and execution limits differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Handler signatures, event formats and concurrency settings differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Trigger bindings, event formats and execution limits differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Translate Lambda event sources to Azure Functions triggers and bindings; Azure groups functions in a function app. Compare the invocation limit for the Lambda compute type with the chosen Azure hosting plan and trigger limits."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Translate Lambda handlers and event-source payloads to HTTP handlers or CloudEvents for Cloud Run functions. Recheck per-instance concurrency, execution timeouts and retry behavior by trigger."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure Functions bindings are not portable to Cloud Run functions; rewire event sources to HTTP or supported Eventarc triggers and recheck timeouts and retries."]}
       ]
     },
     {
@@ -76,9 +76,9 @@
         "scaling": {"mode": "automatic", "note": "Check request rate and ramp-up guidance."}, "documentation": "https://cloud.google.com/storage/docs/introduction"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["S3 APIs and bucket policies must be replaced with Blob APIs and Azure authorization."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["S3 APIs, bucket policies and event integrations differ from Cloud Storage."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Blob containers and access APIs differ from Cloud Storage buckets and APIs."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Replace S3 APIs and bucket policies with Blob APIs and Azure authorization. A Blob container inherits the storage account's redundancy; recheck replication and failover before moving data."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud Storage's XML API is interoperable with some S3 tools, not every S3 feature. Rework IAM, event integration and bucket location or replication settings."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure Blob containers inherit storage-account location and redundancy; Cloud Storage location is chosen on the bucket. Rework access APIs, authorization and replication."]}
       ]
     },
     {
@@ -92,9 +92,9 @@
         "scaling": {"mode": "fixed", "note": "Check disk size and provisioned performance."}, "documentation": "https://cloud.google.com/compute/docs/disks/hyperdisks"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Disk performance tiers, attachment limits and snapshot management differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Volume types, provisioned performance and disk attachment constraints differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Disk SKUs, performance provisioning and snapshot workflows differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["EBS volumes attach within one Availability Zone; supported Azure disk SKUs offer zone-redundant storage. Recheck zone placement, shared attachment support and provisioned performance."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["EBS volumes are zonal. The default Google disk resource is also zonal and can represent more than Hyperdisk; choose a disk type and check machine compatibility, IOPS and throughput before migrating."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["The default Google disk resource is zonal; do not assume it preserves Azure zone-redundant disk behavior. Select disk type, replication and performance based on VM support and the failover requirements."]}
       ]
     },
     {
@@ -108,8 +108,8 @@
         "scaling": {"mode": "fixed", "note": "Check instance tier and provisioned capacity."}, "documentation": "https://cloud.google.com/filestore/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["EFS uses NFS; Azure Files protocol, authentication and tier selection must be configured for the workload."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Capacity provisioning, performance tiers and network mount configuration differ."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["EFS uses NFS; select an Azure Files NFS share rather than SMB if clients require NFS. Recheck authentication, private network access and tier support."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Both offer NFS, but EFS mounts via mount targets and Filestore exposes file shares from a provisioned instance. Check protocol versions, network reachability and tier-specific capacity and availability."]},
         {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure Files supports SMB and NFS shares; Filestore uses NFS, so SMB workloads need changes."]}
       ]
     },
@@ -124,9 +124,9 @@
         "scaling": {"mode": "fixed", "note": "Check machine tier; automatic storage increase is optional."}, "documentation": "https://cloud.google.com/sql/docs/postgres/introduction"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance and aws_rds_cluster can represent multiple database engines.", "Supported PostgreSQL extensions, authentication and high availability configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance, aws_rds_cluster and google_sql_database_instance can represent multiple database engines.", "Supported extensions, administrative privileges and failover configuration differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because google_sql_database_instance can represent multiple database engines.", "Supported extensions, networking and backup configuration differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance and aws_rds_cluster can represent multiple database engines. MySQL and other engines are not like-for-like matches.", "Check target PostgreSQL extension support, authentication and high availability; Aurora readers and failover must be reconfigured."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance, aws_rds_cluster and google_sql_database_instance can represent multiple database engines. MySQL and other engines are not like-for-like matches.", "Check PostgreSQL extension support and administrative privileges; Aurora reader topology and Cloud SQL regional high availability are not interchangeable."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because google_sql_database_instance can represent multiple database engines. MySQL and other engines are not like-for-like matches.", "Check the target extension allowlist, private connectivity options, and backup retention and point-in-time restore settings."]}
       ]
     },
     {
@@ -140,9 +140,9 @@
         "scaling": {"mode": "automatic", "note": "Check write rates, hotspots and ramp-up guidance."}, "documentation": "https://cloud.google.com/firestore/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Partition keys, query APIs, consistency options and throughput pricing differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["DynamoDB tables and access patterns must be redesigned for Firestore documents and queries."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Document models, query APIs, indexing and consistency choices differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Rework DynamoDB primary keys and access patterns for Cosmos DB partition keys and the NoSQL query API. Cosmos DB transactional batches are scoped to one logical partition; review transaction boundaries and consistency."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Rework DynamoDB table keys and indexes for Firestore documents, collections and indexes. Do not assume DynamoDB read-consistency choices or transaction limits carry over."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Cosmos DB offers configurable consistency levels; Firestore reads are strongly consistent by default. Rework partition-key and query patterns for Firestore collections, document references and indexes."]}
       ]
     },
     {
@@ -157,8 +157,8 @@
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["ElastiCache supports Valkey and Redis OSS, while Azure Managed Redis uses Redis Enterprise; Valkey workloads require an engine change and compatibility validation."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Engine versions, cluster topology and network access differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Supported Redis features, clustering and authentication options differ."]}
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["ElastiCache replication groups can run Valkey or Redis OSS; the default Google target is a Memorystore for Redis instance, not Memorystore for Valkey or Redis Cluster. Verify engine, sharding and network access."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure Managed Redis uses Redis Enterprise; the default Google target is a Memorystore for Redis instance, not Redis Cluster. Validate Redis commands and modules, endpoint and clustering behavior, and authentication before moving."]}
       ]
     },
     {
@@ -172,9 +172,9 @@
         "scaling": {"mode": "configured", "note": "Check queue dispatch rate and concurrency limits."}, "documentation": "https://cloud.google.com/tasks/docs/dual-overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Ordering, deduplication, delivery locks and message retention differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["SQS consumers poll messages; Cloud Tasks dispatches tasks to configured handlers."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Service Bus receivers pull messages, while Cloud Tasks dispatches tasks to handlers; ordering and retries differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["SQS FIFO orders within message groups; Service Bus uses sessions for ordered processing and configures duplicate detection separately. Map SQS visibility timeouts to Service Bus receiver locks."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["SQS consumers receive and delete messages; Cloud Tasks dispatches requests to handlers and retries failures. Redesign polling consumers and do not assume SQS FIFO message-group ordering survives."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Service Bus receivers receive and settle messages; Cloud Tasks dispatches requests to handlers and retries failures. Service Bus sessions have no direct ordering equivalent in Cloud Tasks."]}
       ]
     },
     {
@@ -188,9 +188,9 @@
         "scaling": {"mode": "automatic", "note": "Check regional throughput quotas and ordering limits."}, "documentation": "https://cloud.google.com/pubsub/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Subscriber delivery, filtering, ordering and message retention differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Subscription delivery models, ordering and filtering configuration differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Subscription filters, ordering and acknowledgement behavior differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["SNS delivers to endpoints such as SQS queues or HTTPS subscribers; Service Bus subscriptions hold messages for receivers. Reconfigure filtering and check whether SNS FIFO message groups can be represented by Service Bus sessions."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["SNS delivers to protocol-specific endpoints; Pub/Sub supports pull and push subscriptions. Review SNS FIFO message groups versus Pub/Sub ordering keys and the delivery guarantees of each subscription."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Service Bus receivers settle messages; Pub/Sub subscribers acknowledge them. Translate subscription filters and check session ordering requirements before adopting Pub/Sub ordering keys."]}
       ]
     },
     {
@@ -204,9 +204,9 @@
         "scaling": {"mode": "fixed", "note": "Check cluster provisioned vCPU and memory capacity."}, "documentation": "https://cloud.google.com/managed-service-for-apache-kafka/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Shard and partition management, consumer checkpoints and retention configuration differ."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Kinesis uses shards and Kinesis APIs; Event Hubs uses partitions and consumer groups and offers a Kafka endpoint on supported tiers. Migrate consumer checkpoints and verify retention and capacity."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Kinesis shards and its consumer API differ from Kafka topics, partitions and consumer offsets."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Event Hubs namespaces and throughput configuration differ from provisioned Kafka cluster capacity and administration."]}
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Event Hubs exposes a Kafka endpoint on supported tiers, but its namespace throughput and supported Kafka features differ from a managed Kafka cluster. Check required client and broker features."]}
       ]
     },
     {
@@ -221,7 +221,7 @@
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["An AWS Application Load Balancer routes HTTP/HTTPS at layer 7; Azure Load Balancer operates at layer 4 and cannot route by HTTP host or path. Azure Application Gateway is the closer match for regional HTTP/HTTPS routing. The default Azure Load Balancer target is provisional until the AWS load balancer type is confirmed."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Select a Google Application Load Balancer for HTTP routing or a Network Load Balancer for layer 4. A forwarding rule is only the frontend; configure the matching regional or global load balancer, routing and backends."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Match HTTP layer-7 or network layer-4 behavior and check regional or global scope. A Google forwarding rule is only the frontend; review its target, routing and backends to determine the corresponding AWS load balancer type."]},
         {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure Load Balancer is layer 4; select a Google Network Load Balancer and verify proxy versus passthrough behavior. A Google Application Load Balancer uses layer-7 HTTP routing and is not matched by Azure Load Balancer."]}
       ]
     },
@@ -236,9 +236,9 @@
         "scaling": {"mode": "automatic", "note": "Cloud CDN quotas apply only when CDN is enabled on a supported backend; check origin capacity separately."}, "documentation": "https://cloud.google.com/cdn/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Cache policies, origin configuration and edge routing rules differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This match assumes Cloud CDN is enabled on a supported Google Cloud load balancer backend; google_compute_backend_service alone does not imply CDN. CloudFront uses distributions and cache behaviors."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["This match assumes Cloud CDN is enabled on a supported Google Cloud load balancer backend; google_compute_backend_service alone does not imply CDN. Front Door routes and caching settings must be translated to load balancer routing and Cloud CDN cache policies."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Map CloudFront distributions and cache behaviors to Front Door routes, origin groups and cache settings. Check path matching, cache keys and origin failover."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This match assumes Cloud CDN is enabled on a supported Google Cloud load balancer backend; check enable_cdn on google_compute_backend_service. CloudFront uses distributions and cache behaviors."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["This match assumes Cloud CDN is enabled on a supported Google Cloud load balancer backend; check enable_cdn on google_compute_backend_service. Front Door routes and caching settings must be translated to load balancer routing and Cloud CDN cache policies."]}
       ]
     },
     {
@@ -252,9 +252,9 @@
         "scaling": {"mode": "automatic", "note": "Check Secret Manager request quotas."}, "documentation": "https://cloud.google.com/secret-manager/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Secret access policies, SDKs and rotation integrations differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Secret versioning, access control and rotation integrations differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Vault-based organization, secret versioning and access control differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Map Secrets Manager IAM and resource policies to Key Vault authorization. Translate version references and rebuild rotation workflows rather than treating expiry as rotation."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Map Secrets Manager staging labels and resource policies to Secret Manager versions and IAM. A Google Secret Manager rotation schedule publishes a notification; the workflow must still rotate the secret value."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Map Key Vault vault-scoped secret organization to Secret Manager resources and IAM. Update version references and rebuild rotation automation."]}
       ]
     },
     {
@@ -268,9 +268,9 @@
         "scaling": {"mode": "not_applicable", "note": "Check VPC resource and IP address quotas."}, "documentation": "https://cloud.google.com/vpc/docs/vpc"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["CIDR allocation, routing and subnet scoping differ."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Both VPCs and VNets are regional, but AWS subnets belong to one Availability Zone and Azure subnets span the VNet's region. Rework address allocation and routes."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS VPCs are regional; Google VPC networks are global and subnet modes differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure VNet addressing and routing differ from global Google VPC networking."]}
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure VNets are regional; Google VPC networks are global with regional subnets. Rework routing and connectivity between regions."]}
       ]
     },
     {
@@ -284,9 +284,9 @@
         "scaling": {"mode": "not_applicable", "note": "Check available subnet IP addresses."}, "documentation": "https://cloud.google.com/vpc/docs/subnets"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Subnet availability zones, address plans and route integration differ."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["AWS subnets belong to one Availability Zone; Azure subnets span the VNet's region. Consolidating zonal subnets changes address plans and route associations."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS subnets are zonal; Google subnetworks are regional."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Subnet delegation and regional routing configuration differ."]}
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Both subnets are regional rather than zonal. Rework Azure subnet delegation and route table associations or Google secondary IP ranges where the workload depends on them."]}
       ]
     },
     {
@@ -300,9 +300,9 @@
         "scaling": {"mode": "not_applicable", "note": "Check VPC firewall rule quotas."}, "documentation": "https://cloud.google.com/firewall/docs/firewalls"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Security group attachment, rule state and default deny behavior differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS security groups are stateful instance attachments; GCP firewall rules use network tags or service accounts."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["NSG priority and attachment differ from GCP firewall priority and target selection."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Both are stateful. AWS security groups contain allow rules; Azure NSGs support prioritized allow and deny rules and attach to subnets or network interfaces. Reproduce the effective rules, including defaults."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Both are stateful. AWS security groups attach to network interfaces and contain allow rules; Google VPC firewall rules support prioritized allow and deny actions and can select targets by tags or service accounts."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Both support prioritized, stateful allow and deny rules. Azure NSGs attach to subnets or network interfaces; Google VPC firewall rules are defined for a network with target selection. Review default and effective rules."]}
       ]
     },
     {
@@ -332,9 +332,9 @@
         "scaling": {"mode": "automatic", "note": "Check Cloud DNS query and managed zone quotas."}, "documentation": "https://cloud.google.com/dns/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Delegation, record APIs and private zone resolution configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Hosted zone delegation and private zone networks differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Private DNS links and record management workflows differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Route 53 supports public and private hosted zones; the listed Azure target is public DNS. A private zone requires a separate Azure Private DNS resource and virtual network links."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Delegate public zones to the new name servers. For private zones, translate Route 53 VPC associations to Cloud DNS visibility for authorized VPC networks."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud DNS managed zones can be public or private; the listed Azure DNS zone is public. Azure Private DNS uses a separate zone resource and virtual network links."]}
       ]
     },
     {
@@ -348,9 +348,9 @@
         "scaling": {"mode": "automatic", "note": "Check Artifact Registry request quotas."}, "documentation": "https://cloud.google.com/artifact-registry/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Repository URLs, authentication and vulnerability scanning configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Registry endpoints, IAM and repository format configuration differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Registry SKU, IAM and artifact format settings differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["An ECR repository maps to a repository inside an Azure container registry, not to the whole registry. Reconfigure endpoints and authorization; verify the Azure tier for private endpoints or geo-replication."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Artifact Registry repositories are format-specific; select Docker format for container images. Change endpoints and configure IAM and scanning for the target repository."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["An Azure registry can hold multiple repositories; the Google target is a format-specific Artifact Registry repository. Verify private connectivity and replication, and reconfigure endpoints and permissions."]}
       ]
     },
     {
@@ -364,9 +364,9 @@
         "scaling": {"mode": "not_applicable", "note": "Check service account and credential request quotas."}, "documentation": "https://cloud.google.com/iam/docs/service-account-overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Trust policies, role assignment and workload federation configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["IAM trust, service account binding and workload identity federation differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Managed identity assignment and federated workload credentials differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["An AWS IAM role's trust policy controls who can assume it. Assign an Azure user-assigned managed identity to supported workloads and authorize its access to each target resource separately."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Translate AWS role trust and permissions separately: Google service-account attachment or impersonation requires its own IAM grants, separate from the service account's access to resources."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Reassign Azure managed identities as Google service accounts where appropriate. External workload federation on Google uses a pool and provider, with direct access or service-account impersonation."]}
       ]
     },
     {
@@ -380,9 +380,9 @@
         "scaling": {"mode": "automatic", "note": "Check Cloud KMS request quotas."}, "documentation": "https://docs.cloud.google.com/kms/docs/key-management-service"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Key policies, rotation and HSM configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Key rings, protection levels, policy and rotation settings differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Vault hierarchy and HSM options differ from KMS key rings and protection levels."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["AWS automatic rotation changes key material under the same eligible KMS key; Azure Key Vault rotation creates a new key version. Check the application's version references, authorization and protection level."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS automatic rotation changes material within an eligible key; Cloud KMS rotation creates a new key version. Rotation by itself does not re-encrypt existing data; plan key retention and verify consumer support."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Both rotation mechanisms create key versions. Verify how consumers discover new versions and retain access to old versions for existing ciphertext; vault and key-ring protection models differ."]}
       ]
     },
     {
@@ -396,9 +396,9 @@
         "scaling": {"mode": "automatic", "note": "Check Cloud Logging ingestion quotas."}, "documentation": "https://cloud.google.com/logging/docs/buckets"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Log queries, retention and ingestion configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Log routing, bucket storage and query languages differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["KQL versus Logging query syntax and workspace or bucket configuration differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["CloudWatch log groups retain logs indefinitely by default; Log Analytics retention depends on workspace and table settings. Translate queries and set retention explicitly."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["CloudWatch retention is set per log group; Cloud Logging sinks route incoming entries to buckets. Configure sinks before ingestion: changing a sink does not route older entries retroactively."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Log Analytics uses workspace tables and KQL; Cloud Logging uses sinks and buckets and a different query language. Configure routing and retention before cutover."]}
       ]
     },
     {
@@ -412,9 +412,9 @@
         "scaling": {"mode": "automatic", "note": "Check API Gateway and Service Control quotas."}, "documentation": "https://cloud.google.com/api-gateway/docs/about-api-gateway"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["API definitions, policies and authentication configuration differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["REST API configuration and gateway policies differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["APIM policies and gateway API configuration differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["AWS REST APIs use stages, authorizers and usage plans; Azure API Management uses gateway policies and tier-dependent features. Translate authentication and throttling and verify private access."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS REST APIs support private API endpoints and usage plans; Google API Gateway uses an API config that can define JWT authentication in OpenAPI. Verify private access and usage controls separately."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure API Management policies are not portable to Google API Gateway. Reconfigure JWT validation in the API config and verify required transformations, rate limits and private networking."]}
       ]
     },
     {
@@ -428,9 +428,9 @@
         "scaling": {"mode": "configured", "note": "Check capacity model, reservation autoscaling and query quotas."}, "documentation": "https://cloud.google.com/bigquery/docs/introduction"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Synapse dedicated SQL pools require a workspace; SQL dialects, distribution or table layout and ingestion workflows differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Provisioned clusters versus serverless datasets and SQL dialect features differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Synapse dedicated SQL pools require a workspace and provisioned capacity; BigQuery uses datasets and serverless SQL. SQL dialects and storage layout differ."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["The listed Redshift resource is a provisioned cluster; the listed Azure resource is a workspace-scoped Synapse dedicated SQL pool with provisioned compute. Translate SQL, table distribution, and ingestion."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["The listed Redshift resource provisions a cluster; a BigQuery dataset organizes data and does not provision query capacity. Translate SQL and table layout and configure query compute separately."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["The listed Synapse dedicated SQL pool is workspace-scoped with provisioned compute; a BigQuery dataset organizes data without provisioning query capacity. Translate SQL and table layout and configure compute separately."]}
       ]
     }
   ],
