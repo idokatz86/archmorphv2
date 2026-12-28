@@ -78,4 +78,4 @@ not deployed resources or Terraform.
 
 ## Licence
 
-MIT. The successor to [Archmorph](https://github.com/idokatz86/Archmorph).
+MIT, except the [product icons](web/public/icons/README.md), which belong to Microsoft, AWS and Google. The successor to [Archmorph](https://github.com/idokatz86/Archmorph).

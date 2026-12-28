@@ -1049,3 +1049,18 @@ test("an oversized description is kept in a saved design that opens", async ({ p
   await expect(page.getByText("Design opened.")).toBeVisible();
   await expect(tools(page)).toBeVisible();
 });
+
+test("services show their real product icons and unknown parts a neutral one", async ({ page }) => {
+  await page.goto("/");
+  await page
+    .getByRole("textbox")
+    .fill('resource "aws_sqs_queue" "orders" {}\nresource "aws_glue_job" "report" {}');
+  await page.getByRole("button", { name: "Show my system" }).click();
+  const icon = node(page, "aws_sqs_queue.orders").locator("img");
+  await expect(icon).toHaveAttribute("src", "/icons/aws/queue.svg");
+  await expect
+    .poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(node(page, "aws_glue_job.report").locator("img")).toHaveCount(0);
+  await expect(node(page, "aws_glue_job.report").locator(".capability-tile svg")).toBeVisible();
+});
