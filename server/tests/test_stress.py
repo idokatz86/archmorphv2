@@ -5,18 +5,24 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
-from archmorph.graph import Connection, Evidence, Graph, Node
+from archmorph.graph import Connection, Evidence, Graph, Node, Provider
 from archmorph.stress import Failure, analyze_failure
 
 EVIDENCE = Evidence(source="test", status="observed")
 
 
-def node(node_id: str, *, region: str | None = None, zones: list[str] | None = None) -> Node:
+def node(
+    node_id: str,
+    *,
+    region: str | None = None,
+    zones: list[str] | None = None,
+    provider: Provider = "aws",
+) -> Node:
     return Node(
         id=node_id,
         name=node_id,
         kind="aws_lambda_function",
-        provider="aws",
+        provider=provider,
         region=region,
         zones=zones or [],
         evidence=EVIDENCE,
@@ -160,3 +166,155 @@ def test_large_graph_finishes_under_one_second() -> None:
 
     assert result.affected_count == 2000
     assert elapsed < 1
+
+
+def test_azure_region_failure_ignores_capitals_and_spaces() -> None:
+    graph = Graph(
+        nodes=[
+            node("storage", provider="azure", region="West Europe"),
+            node("vm", provider="azure", region="westeurope"),
+            node("other", provider="azure", region="North Europe"),
+        ]
+    )
+    result = analyze_failure(graph, Failure(type="region", value="westeurope"))
+
+    assert [effect.node_id for effect in result.affected] == ["storage", "vm"]
+    assert result.unknown == []
+    assert result.unaffected_count == 1
+
+
+def test_similar_region_names_are_different_places() -> None:
+    graph = Graph(
+        nodes=[
+            node("west", provider="azure", region="West US"),
+            node("west2", provider="azure", region="westus2"),
+        ]
+    )
+    result = analyze_failure(graph, Failure(type="region", value="westus"))
+
+    assert [effect.node_id for effect in result.affected] == ["west"]
+    assert result.unaffected_count == 1
+
+
+@pytest.mark.parametrize(
+    ("provider", "region", "zone", "other"),
+    [
+        ("gcp", "europe-west4", "europe-west4-a", "europe-west3-a"),
+        ("aws", "us-east-1", "us-east-1a", "us-east-2a"),
+    ],
+)
+def test_region_failure_includes_zones_in_that_region(
+    provider: Provider, region: str, zone: str, other: str
+) -> None:
+    graph = Graph(
+        nodes=[
+            node("regional", provider=provider, region=region),
+            node("zonal", provider=provider, region=zone.upper()),
+            node("elsewhere", provider=provider, region=other),
+        ]
+    )
+    result = analyze_failure(graph, Failure(type="region", value=region))
+
+    assert [effect.node_id for effect in result.affected] == ["regional", "zonal"]
+    assert result.unaffected_count == 1
+
+
+@pytest.mark.parametrize(
+    ("provider", "region", "zone", "other_zone"),
+    [
+        ("gcp", "europe-west4", "europe-west4-a", "europe-west4-b"),
+        ("aws", "us-east-1", "us-east-1a", "us-east-1b"),
+    ],
+)
+def test_zone_failure_does_not_affect_the_whole_region(
+    provider: Provider, region: str, zone: str, other_zone: str
+) -> None:
+    graph = Graph(
+        nodes=[
+            node("regional", provider=provider, region=region),
+            node("zonal", provider=provider, region=zone),
+            node("other-zone", provider=provider, region=other_zone),
+        ]
+    )
+
+    region_result = analyze_failure(graph, Failure(type="region", value=zone))
+    zone_result = analyze_failure(graph, Failure(type="zone", value=zone))
+
+    for result in (region_result, zone_result):
+        assert [effect.node_id for effect in result.affected] == ["zonal"]
+    assert region_result.unaffected_count == 2
+    assert zone_result.unknown == ["regional"]
+
+
+@pytest.mark.parametrize("region", ["EU", "US", "asia", "eur4", "nam4"])
+def test_google_multi_region_is_unknown(region: str) -> None:
+    graph = Graph(
+        nodes=[
+            node("multi", provider="gcp", region=region),
+            node("single", provider="gcp", region="europe-west4"),
+        ]
+    )
+    result = analyze_failure(graph, Failure(type="region", value="europe-west4"))
+
+    assert [effect.node_id for effect in result.affected] == ["single"]
+    assert result.unknown == ["multi"]
+    with pytest.raises(ValueError, match="does not match any node"):
+        analyze_failure(graph, Failure(type="region", value=region))
+
+
+def test_region_failure_across_mixed_clouds() -> None:
+    graph = Graph(
+        nodes=[
+            node("azure-storage", provider="azure", region="West Europe"),
+            node("gcp-bucket", provider="gcp", region="europe-west4-a"),
+            node("aws-queue", provider="aws", region="eu-west-1a"),
+            node("gcp-eu", provider="gcp", region="EU"),
+            node("no-location", provider="azure"),
+        ],
+        connections=[edge("aws-queue", "azure-storage")],
+    )
+
+    azure = analyze_failure(graph, Failure(type="region", value="West Europe"))
+    assert [effect.node_id for effect in azure.affected] == ["aws-queue", "azure-storage"]
+    assert azure.unknown == ["gcp-eu", "no-location"]
+    assert azure.unaffected_count == 1
+
+    gcp = analyze_failure(graph, Failure(type="region", value="europe-west4"))
+    assert [effect.node_id for effect in gcp.affected] == ["gcp-bucket"]
+
+    aws = analyze_failure(graph, Failure(type="region", value="eu-west-1"))
+    assert [effect.node_id for effect in aws.affected] == ["aws-queue"]
+
+
+def test_region_failure_keeps_the_written_location() -> None:
+    graph = Graph(nodes=[node("storage", provider="azure", region="West Europe")])
+    analyze_failure(graph, Failure(type="region", value="westeurope"))
+
+    assert graph.nodes[0].region == "West Europe"
+
+
+def test_zone_failure_ignores_capitals_and_spaces_in_zones() -> None:
+    graph = Graph(
+        nodes=[
+            node("lost", zones=["US-EAST-1A"]),
+            node("duplicate", zones=["us-east-1a", " US-East-1A "]),
+            node("partial", zones=["us-east-1a ", "us-east-1b"]),
+            node("safe", zones=["us-east-1b"]),
+        ]
+    )
+    result = analyze_failure(graph, Failure(type="zone", value="Us-East-1a"))
+
+    assert [(effect.node_id, effect.status) for effect in result.affected] == [
+        ("duplicate", "failed"),
+        ("lost", "failed"),
+        ("partial", "degraded"),
+    ]
+    assert result.unaffected_count == 1
+    assert graph.nodes[0].zones == ["US-EAST-1A"]
+
+
+def test_azure_zone_without_region_is_rejected_in_any_form() -> None:
+    graph = Graph(nodes=[node("vm", provider="azure", region="West Europe", zones=["Zone 1"])])
+
+    with pytest.raises(ValueError, match="Azure zone failures require a region"):
+        analyze_failure(graph, Failure(type="zone", value="zone1"))

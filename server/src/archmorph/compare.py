@@ -3,9 +3,19 @@ from typing import Any, Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from archmorph.graph import Connection, Evidence, Graph, Node
+from archmorph.graph import Connection, Evidence, Graph, Node, location_key
 
 router = APIRouter(prefix="/api/compare", tags=["compare"])
+
+
+def _same_field(field: str, old: Node, new: Node) -> bool:
+    before = getattr(old, field)
+    after = getattr(new, field)
+    if field == "region" and isinstance(before, str) and isinstance(after, str):
+        return location_key(before) == location_key(after)
+    if field == "zones" and all(isinstance(zone, str) for zone in [*before, *after]):
+        return [location_key(zone) for zone in before] == [location_key(zone) for zone in after]
+    return bool(before == after)
 
 
 class CompareRequest(BaseModel):
@@ -73,7 +83,7 @@ def compare_graphs(before: Graph, after: Graph) -> CompareResult:
             field: FieldChange(before=getattr(old, field), after=getattr(new, field))
             for field in Node.model_fields
             if field not in {"id", "evidence"}
-            if getattr(old, field) != getattr(new, field)
+            if not _same_field(field, old, new)
         }
         if fields:
             changed_nodes.append(NodeChange(id=node_id, fields=fields))
