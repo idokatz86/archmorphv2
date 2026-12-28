@@ -23,7 +23,7 @@ jobs:
     permissions:
       actions: write # to start the merge conductor
       checks: read
-      contents: read
+      contents: write # GitHub asks for this to close a review comment; main has its own protection
       issues: write
       pull-requests: write
     steps:

@@ -131,13 +131,14 @@ def may_resolve(thread: dict[str, Any], head: str) -> bool:
     """
     comments = thread["comments"]["nodes"]
     authors = [login(c["author"]) for c in comments]
+    reviewed = [c for c in comments if login(c["author"]) == f"{REVIEWER}[bot]"]
     return (
         not thread["isResolved"]
         and len(comments) < PAGE  # a full page may hide a person's answer
         and authors[:1] == [f"{REVIEWER}[bot]"]
         and set(authors) <= {f"{REVIEWER}[bot]", f"{AGENT}[bot]"}
-        and (comments[0]["originalCommit"] or {}).get("oid") not in (None, head)
-        and (thread["isOutdated"] or f"{AGENT}[bot]" in authors)
+        and all((c["originalCommit"] or {}).get("oid") not in (None, head) for c in reviewed)
+        and (thread["isOutdated"] or authors[-1] == f"{AGENT}[bot]")
     )
 
 
