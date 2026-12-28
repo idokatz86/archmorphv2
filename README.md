@@ -15,6 +15,7 @@ The mapping catalog is small. When a design moves to another cloud, a resource t
 
 - [Product](docs/product.md)
 - [Architecture](docs/architecture.md)
+- [Design](docs/design/README.md)
 - [How agents build this](docs/autopilot.md)
 
 ## Run it
