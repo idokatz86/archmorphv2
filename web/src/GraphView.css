@@ -103,6 +103,15 @@
   border-radius: 9px;
 }
 
+/* The owners of these icons do not allow cropping, recolouring or distorting them. */
+.product-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  margin: 4px;
+  object-fit: contain;
+}
+
 .capability-runs .capability-tile {
   color: #9a4a08;
   background: #ffe8d1;
@@ -188,7 +197,7 @@
   border-color: #d8d3c8;
 }
 
-@media (prefers-color-scheme: dark) {
+:root[data-theme="dark"] {
   .graph-node.impact-bad {
     background: #3a1f1c;
   }
@@ -243,7 +252,7 @@
   border-color: #c4d3fb;
 }
 
-@media (prefers-color-scheme: dark) {
+:root[data-theme="dark"] {
   .verdict-warn {
     background: #3a2f17;
     border-color: #6b5527;

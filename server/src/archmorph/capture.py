@@ -253,6 +253,107 @@ def _address(tree: Tree[Any]) -> tuple[str, str] | None:
     return _identifier(base[0]), _identifier(names[0])
 
 
+def _single(tree: Tree[Any]) -> Tree[Any]:
+    """Unwrap expr_term and parentheses around one expression."""
+    while tree.data == "expr_term":
+        inner = [
+            child
+            for child in tree.children
+            if isinstance(child, Tree) and child.data != "new_line_or_comment"
+        ]
+        if len(inner) != 1:
+            break
+        tree = inner[0]
+    return tree
+
+
+def _number_key(tree: Tree[Any]) -> str | None:
+    """Return the map key Terraform uses for an integer literal."""
+    if tree.data != "int_lit" or not all(isinstance(child, Token) for child in tree.children):
+        return None
+    try:
+        return str(int("".join(str(child) for child in tree.children)))
+    except ValueError:
+        return None
+
+
+_TRAVERSALS = (
+    "get_attr_expr_term",
+    "index_expr_term",
+    "attr_splat_expr_term",
+    "full_splat_expr_term",
+)
+
+
+def _local_target(step: Tree[Any], outer: Tree[Any] | None, more: bool) -> str | None:
+    """Return how the traversal step local.NAME reads the local.
+
+    The target is local.NAME, local.NAME[key] for one literal key, local.NAME.*[key] when
+    more traversal follows the key, or local.NAME.* when the key is unknown.
+    """
+    name = _get_attr_name(step)
+    if name is None:
+        return None
+    if outer is None:
+        return f"local.{name}"
+    key: str | None = None
+    if outer.data == "get_attr_expr_term":
+        key = _get_attr_name(outer)
+    elif outer.data == "index_expr_term":
+        expressions = [
+            _single(child)
+            for child in _children(outer, "index")[0].children
+            if isinstance(child, Tree) and child.data != "new_line_or_comment"
+        ]
+        if len(expressions) == 1:
+            key = _literal_string(expressions[0])
+            if key is None:
+                key = _number_key(expressions[0])
+    if key is None:
+        return f"local.{name}.*"
+    if not more:
+        return f"local.{name}[{key}]"
+    return f"local.{name}.*[{key}]"
+
+
+def _uncertain_local(target: str) -> str:
+    """Mark a local as not followed fully, because more traversal is applied to its value."""
+    if not target.startswith("local."):
+        return target
+    name, mode, key = _local_parts(target)
+    return f"local.{name}.*[{key}]" if mode in ("key", "partial") else f"local.{name}.*"
+
+
+def _get_attr_name(step: Tree[Any]) -> str | None:
+    if step.data != "get_attr_expr_term":
+        return None
+    names = [_children(attr, "identifier") for attr in _children(step, "get_attr")]
+    if len(names) != 1 or len(names[0]) != 1:
+        return None
+    return _identifier(names[0][0])
+
+
+def _plain_map(value: Tree[Any]) -> dict[str, Tree[Any]] | None:
+    tree = _single(value)
+    if tree.data != "object":
+        return None
+    elements: dict[str, Tree[Any]] = {}
+    for element in _children(tree, "object_elem"):
+        key_tree = _children(element, "object_elem_key")[0]
+        keys = [child for child in key_tree.children if isinstance(child, Tree)]
+        key: str | None = None
+        if len(keys) == 1 and keys[0].data == "identifier":
+            key = _identifier(keys[0])
+        elif len(keys) == 1 and keys[0].data == "int_lit":
+            key = _number_key(keys[0])
+        elif len(keys) == 1:
+            key = _literal_string(keys[0])
+        if key is None or key in elements:
+            return None
+        elements[key] = [child for child in element.children if isinstance(child, Tree)][-1]
+    return elements
+
+
 def _reference_lines(
     tree: Tree[Any], filename: str, bound: frozenset[str] = frozenset(), line_offset: int = 0
 ) -> list[tuple[str, int]]:
@@ -320,10 +421,8 @@ def _reference_lines(
             else:
                 references.extend(_reference_lines(child, filename, bound | bindings, line_offset))
         return references
-    if tree.data == "get_attr_expr_term":
-        parts = _address(tree)
-        if parts is not None and parts[0] not in bound:
-            references.append((".".join(parts), line_offset + tree.meta.line))
+    if tree.data in _TRAVERSALS:
+        return _traversal_lines(tree, filename, bound, line_offset)
     if tree.data == "string":
         stack: list[dict[str, Any]] = []
         for part in _children(tree, "string_part"):
@@ -363,6 +462,54 @@ def _reference_lines(
         if isinstance(child, Tree):
             references.extend(_reference_lines(child, filename, bound, line_offset))
     return references
+
+
+def _traversal_lines(
+    tree: Tree[Any],
+    filename: str,
+    bound: frozenset[str],
+    line_offset: int,
+    outer: Tree[Any] | None = None,
+    more: bool = False,
+) -> list[tuple[str, int]]:
+    """Return the references in a traversal step, visiting each step once.
+
+    outer is the step applied to the value of tree, and more tells if further steps follow it.
+    """
+    references = _base_lines(
+        _children(tree, "expr_term")[0], tree, outer, more, filename, bound, line_offset
+    )
+    for child in tree.children:
+        if isinstance(child, Tree) and child.data != "expr_term":
+            references.extend(_reference_lines(child, filename, bound, line_offset))
+    return references
+
+
+def _base_lines(
+    base: Tree[Any],
+    step: Tree[Any],
+    outer: Tree[Any] | None,
+    more: bool,
+    filename: str,
+    bound: frozenset[str],
+    line_offset: int,
+) -> list[tuple[str, int]]:
+    """Return the references in the expression the traversal step is applied to."""
+    base = _single(base)
+    if base.data in _TRAVERSALS:
+        return _traversal_lines(base, filename, bound, line_offset, step, more or outer is not None)
+    if base.data == "identifier" and _identifier(base) == "local" and "local" not in bound:
+        target = _local_target(step, outer, more)
+        return [] if target is None else [(target, line_offset + base.meta.line)]
+    if base.data == "identifier":
+        parts = _address(step)
+        if parts is None or parts[0] in bound:
+            return []
+        return [(".".join(parts), line_offset + step.meta.line)]
+    return [
+        (_uncertain_local(target), line)
+        for target, line in _reference_lines(base, filename, bound, line_offset)
+    ]
 
 
 def _template_close(text: str, position: int, filename: str, line: int) -> int:
@@ -552,6 +699,184 @@ def _scan_template_text(
     return references
 
 
+_LOCAL_LINK_BUDGET = 100_000
+
+
+def _local_parts(
+    target: str,
+) -> tuple[str, Literal["whole", "key", "partial", "unknown"], str]:
+    rest = target.removeprefix("local.")
+    name = re.split(r"[.\[]", rest, maxsplit=1)[0]
+    tail = rest[len(name) :]
+    if not tail:
+        return name, "whole", ""
+    if tail == ".*":
+        return name, "unknown", ""
+    if tail.startswith(".*["):
+        return name, "partial", tail[3:-1]
+    return name, "key", tail[1:-1]
+
+
+def _components(graph: dict[str, list[str]]) -> list[list[str]]:
+    """Strongly connected components, dependencies first, without recursion."""
+    order: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    result: list[list[str]] = []
+    for root in graph:
+        if root in order:
+            continue
+        order[root] = low[root] = len(order)
+        stack.append(root)
+        on_stack.add(root)
+        work = [(root, iter(graph[root]))]
+        while work:
+            node, children = work[-1]
+            for child in children:
+                if child not in order:
+                    order[child] = low[child] = len(order)
+                    stack.append(child)
+                    on_stack.add(child)
+                    work.append((child, iter(graph[child])))
+                    break
+                if child in on_stack:
+                    low[node] = min(low[node], order[child])
+            else:
+                work.pop()
+                if work:
+                    parent = work[-1][0]
+                    low[parent] = min(low[parent], low[node])
+                if low[node] == order[node]:
+                    component: list[str] = []
+                    while True:
+                        member = stack.pop()
+                        on_stack.discard(member)
+                        component.append(member)
+                        if member == node:
+                            break
+                    result.append(component)
+    return result
+
+
+class _Locals:
+    """Resources reached through the locals of one folder. Values map to True when inferred."""
+
+    def __init__(
+        self,
+        definitions: dict[str, tuple[str, Tree[Any]]],
+        resources: set[str],
+        warnings: list[str],
+        budget: list[int],
+    ) -> None:
+        self.definitions = definitions
+        self.resources = resources
+        self.warnings = warnings
+        self.budget = budget
+        self.reported: set[str] = set()
+        self.whole: dict[str, dict[str, bool]] = {}
+        self.inferred: dict[tuple[str, str | None], dict[str, bool]] = {}
+        self.elements: dict[str, dict[str, dict[str, bool]] | None] = {}
+        references: dict[str, dict[str | None, list[tuple[str, int]]]] = {}
+        graph: dict[str, list[str]] = {}
+        for name, (filename, attribute) in definitions.items():
+            value = _value(attribute)
+            elements = _plain_map(value)
+            try:
+                if elements is None:
+                    references[name] = {None: _reference_lines(value, filename)}
+                else:
+                    references[name] = {
+                        key: _reference_lines(element, filename)
+                        for key, element in elements.items()
+                    }
+            except RecursionError as exc:
+                raise CaptureError(f"{filename}:1: Terraform nesting is too deep") from exc
+            graph[name] = [
+                _local_parts(target)[0]
+                for refs in references[name].values()
+                for target, _ in refs
+                if target.startswith("local.") and _local_parts(target)[0] in definitions
+            ]
+        for component in _components(graph):
+            if len(component) > 1 or component[0] in graph[component[0]]:
+                first = min(
+                    component,
+                    key=lambda name: (definitions[name][0], definitions[name][1].meta.line),
+                )
+                filename, attribute = definitions[first]
+                self._warn(f"{filename}:{attribute.meta.line}: local.{first} is circular")
+                for name in component:
+                    self.whole[name] = {}
+                    self.elements[name] = None
+                continue
+            name = component[0]
+            filename, attribute = definitions[name]
+            location = f"{filename}:{attribute.meta.line}"
+            parts = {
+                key: self._merge(
+                    [self.follow(filename, target, line) for target, line in refs], location
+                )
+                for key, refs in references[name].items()
+            }
+            if None in parts:
+                self.elements[name] = None
+                self.whole[name] = parts[None]
+            else:
+                self.elements[name] = {str(key): part for key, part in parts.items()}
+                self.whole[name] = self._merge(list(parts.values()), location)
+
+    def _warn(self, message: str) -> None:
+        if message not in self.reported:
+            self.reported.add(message)
+            self.warnings.append(message)
+
+    def charge(self, cost: int, location: str) -> None:
+        self.budget[0] -= cost
+        if self.budget[0] < 0:
+            raise CaptureError(f"{location}: Too many links through locals")
+
+    def _merge(self, parts: list[dict[str, bool]], location: str) -> dict[str, bool]:
+        parts = [part for part in parts if part]
+        if len(parts) == 1:
+            return parts[0]
+        merged: dict[str, bool] = {}
+        for part in parts:
+            self.charge(len(part), location)
+            for target, inferred in part.items():
+                merged[target] = merged.get(target, True) and inferred
+        return merged
+
+    def follow(self, filename: str, target: str, line: int) -> dict[str, bool]:
+        location = f"{filename}:{line}"
+        if not target.startswith("local."):
+            return {target: False} if target in self.resources else {}
+        name, mode, key = _local_parts(target)
+        if name not in self.definitions:
+            self._warn(f"{location}: local.{name} is not defined")
+            return {}
+        elements = self.elements[name]
+        if mode == "whole":
+            return self.whole[name]
+        part = self.whole[name]
+        if mode in ("key", "partial") and elements is not None:
+            if key not in elements:
+                self._warn(f"{location}: local.{name} has no key {key}")
+                return {}
+            if mode == "key":
+                return elements[key]
+            part = elements[key]
+        cache_key = (name, key if mode == "partial" and elements is not None else None)
+        if cache_key not in self.inferred:
+            self.charge(len(part), location)
+            self.inferred[cache_key] = dict.fromkeys(part, True)
+        return self.inferred[cache_key]
+
+    def defined_at(self, name: str) -> str:
+        filename, attribute = self.definitions[name]
+        return f"{filename}:{attribute.meta.line}"
+
+
 def _provider(kind: str) -> Literal["aws", "azure", "gcp", "other"]:
     if kind.startswith("aws_"):
         return "aws"
@@ -592,6 +917,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
     providers: dict[tuple[str, str], str | None] = {}
     resources: list[tuple[str, Tree[Any], str, str, Tree[Any]]] = []
     seen: set[str] = set()
+    local_definitions: dict[str, dict[str, tuple[str, Tree[Any]]]] = {}
     for filename, block in blocks:
         block_type = _identifier(_children(block, "identifier")[0])
         labels = [
@@ -603,6 +929,16 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
         location = f"{filename}:{block.meta.line}"
         if block_type in ("module", "data"):
             warnings.append(f"{location}: {block_type} block was not expanded")
+        elif block_type == "locals":
+            folder = filename.rsplit("/", 1)[0] if "/" in filename else ""
+            definitions = local_definitions.setdefault(folder, {})
+            for attribute in _children(body, "attribute"):
+                local_name = _identifier(_children(attribute, "identifier")[0])
+                if local_name in definitions:
+                    raise CaptureError(
+                        f"{filename}:{attribute.meta.line}: Duplicate local {local_name}"
+                    )
+                definitions[local_name] = (filename, attribute)
         elif block_type == "provider":
             if len(labels) != 1 or labels[0] is None:
                 raise CaptureError(f"{location}: Invalid provider block")
@@ -638,8 +974,14 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
             seen.add(address)
             resources.append((filename, block, kind, name, body))
 
+    budget = [_LOCAL_LINK_BUDGET]
+    folder_locals = {
+        folder: _Locals(definitions, seen, warnings, budget)
+        for folder, definitions in sorted(local_definitions.items())
+    }
     nodes: list[Node] = []
     connections: dict[tuple[str, str], Connection] = {}
+    ranks: dict[tuple[str, str], tuple[int, int]] = {}
     for filename, block, kind, name, body in resources:
         address = f"{kind}.{name}"
         attrs = _attributes(body)
@@ -697,23 +1039,43 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 references = _reference_lines(attr, filename)
             except RecursionError as exc:
                 raise CaptureError(f"{filename}:1: Terraform nesting is too deep") from exc
-            for target, line in references:
-                if (
-                    target.split(".", 1)[0] in ("var", "local", "data", "module")
-                    or target not in seen
+            folder = filename.rsplit("/", 1)[0] if "/" in filename else ""
+            for reference, line in references:
+                if reference.startswith("local."):
+                    local_name = _local_parts(reference)[0]
+                    if folder not in folder_locals:
+                        folder_locals[folder] = _Locals({}, seen, warnings, budget)
+                    resolver = folder_locals[folder]
+                    reached = resolver.follow(filename, reference, line)
+                    if reached:
+                        resolver.charge(len(reached), f"{filename}:{line}")
+                    found = [
+                        (
+                            target,
+                            2 if inferred else 1,
+                            f"{filename}:{line} via local.{local_name} at "
+                            f"{resolver.defined_at(local_name)}",
+                        )
+                        for target, inferred in reached.items()
+                    ]
+                elif reference.split(".", 1)[0] in ("var", "data", "module") or (
+                    reference not in seen
                 ):
                     continue
-                edge_key = (address, target)
-                evidence = Evidence(source=f"{filename}:{line}", status="observed")
-                if edge_key not in connections or line < int(
-                    connections[edge_key].evidence.source.rsplit(":", 1)[1]
-                ):
-                    connections[edge_key] = Connection(
-                        id=f"{address} -> {target}",
-                        source=address,
-                        target=target,
-                        evidence=evidence,
-                    )
+                else:
+                    found = [(reference, 0, f"{filename}:{line}")]
+                for target, rank, source in found:
+                    edge_key = (address, target)
+                    if edge_key not in connections or (rank, line) < ranks[edge_key]:
+                        ranks[edge_key] = (rank, line)
+                        connections[edge_key] = Connection(
+                            id=f"{address} -> {target}",
+                            source=address,
+                            target=target,
+                            evidence=Evidence(
+                                source=source, status="inferred" if rank == 2 else "observed"
+                            ),
+                        )
 
     graph = Graph(nodes=nodes, connections=[connections[key] for key in sorted(connections)])
     return graph, warnings

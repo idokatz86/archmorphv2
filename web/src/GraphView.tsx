@@ -97,6 +97,7 @@ type GraphNodeData = {
   status: EvidenceStatus;
   capability: CapabilityKind;
   capabilityName?: string;
+  productIcon?: string;
   serviceName: string | null;
   dimmed?: boolean;
   annotation?: NodeAnnotation;
@@ -158,8 +159,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 type CatalogMatch = {
   capability: CapabilityKind;
-  capabilityName: string;
+  capabilityName?: string;
   serviceName?: string;
+  productIcon?: string;
 };
 
 function capabilityMap(value: unknown): Map<string, CatalogMatch> {
@@ -171,23 +173,34 @@ function capabilityMap(value: unknown): Map<string, CatalogMatch> {
     const category = capabilityGroups[entry.name] ?? "other";
     map.set(entry.name, { capability: category, capabilityName: entry.name });
     if (!isRecord(entry.services)) continue;
-    for (const service of Object.values(entry.services)) {
+    for (const [cloud, service] of Object.entries(entry.services)) {
       if (!isRecord(service)) continue;
-      const serviceName = typeof service.name === "string" ? service.name : undefined;
+      const match = {
+        capability: category,
+        capabilityName: entry.name,
+        serviceName: typeof service.name === "string" ? service.name : undefined,
+        productIcon: `/icons/${cloud}/${entry.name}.svg`,
+      };
       if (typeof service.terraform_type === "string") {
-        map.set(service.terraform_type, {
-          capability: category,
-          capabilityName: entry.name,
-          serviceName,
-        });
+        map.set(service.terraform_type, match);
       }
       if (Array.isArray(service.other_types)) {
         for (const kind of service.other_types) {
           if (typeof kind === "string") {
-            map.set(kind, { capability: category, capabilityName: entry.name, serviceName });
+            map.set(kind, match);
           }
         }
       }
+    }
+  }
+  for (const product of Array.isArray(value.products) ? value.products : []) {
+    if (!isRecord(product) || !Array.isArray(product.terraform_types)) continue;
+    for (const kind of product.terraform_types) {
+      map.set(kind, {
+        capability: product.kind as CapabilityKind,
+        serviceName: product.name as string,
+        productIcon: `/icons/${product.cloud}/${product.icon}.svg`,
+      });
     }
   }
   return map;
@@ -313,6 +326,8 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
   const Icon = specificIcons[data.capabilityName ?? ""] ?? capabilityIcons[data.capability];
   const tag = data.annotation?.tag ? tagInfo[data.annotation.tag] : undefined;
   const TagIcon = data.annotation?.tag ? tagIcons[data.annotation.tag] : undefined;
+  const [brokenIcon, setBrokenIcon] = useState<string>();
+  const productIcon = data.productIcon === brokenIcon ? undefined : data.productIcon;
   const verdict = data.annotation?.verdict;
   const VerdictIcon = verdict ? verdictBadges[verdict]?.icon : undefined;
   return (
@@ -332,9 +347,19 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
         aria-label="Incoming dependency"
       />
       <div className="graph-node-main">
-        <span className="capability-tile">
-          <Icon size={20} aria-hidden="true" focusable="false" />
-        </span>
+        {productIcon ? (
+          <img
+            className="product-icon"
+            src={productIcon}
+            alt=""
+            draggable={false}
+            onError={() => setBrokenIcon(productIcon)}
+          />
+        ) : (
+          <span className="capability-tile">
+            <Icon size={20} aria-hidden="true" focusable="false" />
+          </span>
+        )}
         <span className="graph-node-copy">
           <strong className="graph-node-name">{data.label}</strong>
           <span className="graph-node-kind">{data.serviceName ?? data.kind}</span>
@@ -956,6 +981,7 @@ export function GraphView({
             ...node.data,
             capability,
             capabilityName: catalogMatch?.capabilityName,
+            productIcon: catalogMatch?.productIcon,
             serviceName: catalogMatch?.serviceName ?? null,
             annotation: annotations[node.id],
             dimmed: focusPath

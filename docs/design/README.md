@@ -37,7 +37,7 @@ The feeling is warm, light and calm. White space is part of the design.
 | good / soft | `#186c43` / `#e3f4ea` | Fine |
 | connection | `#857c6b` | Lines between parts |
 
-Each part has a coloured tile with an icon for the kind of job it does. The kind comes from the catalog's capability, never from the name.
+A part that is not a known cloud service has a coloured tile with an icon for the kind of job it does. The kind comes from the catalog's capability, never from the name.
 
 | Kind | Tile / icon | Capabilities |
 |---|---|---|
@@ -48,7 +48,7 @@ Each part has a coloured tile with an icon for the kind of job it does. The kind
 | Protects | `#ffe1e6` / `#a81c3c` | Secrets, keys, identities, firewalls |
 | Unknown or other | `#eceae4` / `#5b6170` | Everything else |
 
-Dark mode uses the same roles with a warm dark canvas (`#1b1a17`) and surface (`#26241f`). Light is designed first.
+Dark mode uses the same roles with a warm dark canvas (`#1b1a17`) and surface (`#26241f`). Light is the default for everyone, also on a dark device. Dark becomes a choice in the menu in step 3.
 
 ## Type, shape and size
 
@@ -56,7 +56,7 @@ Dark mode uses the same roles with a warm dark canvas (`#1b1a17`) and surface (`
 - Corners: 24 for the start box, 16 to 18 for cards and panels, 12 for buttons. One soft shadow.
 - Spacing: 4, 8, 12, 16, 24, 32. Buttons are at least 44 high.
 - A part is 224 by 80 at 100%. The first view never goes below 70%, so that names stay readable. A large system starts zoomed in on its first parts, and "fit to screen" shows it all.
-- Icons are from `lucide-react`. No cloud vendor logos.
+- A cloud service has its real product icon, 40 pixels, never cropped, recoloured or distorted, with the product name beside it. The files and their terms are in [web/public/icons](../../web/public/icons/README.md). Everything else has an icon from `lucide-react`: buttons, messages, parts that are not in the catalog, and the parts that Archmorph adds for AI agents.
 - Movement is short (150 to 200 ms) and explains something: a panel slides in, the parts change when moving to another cloud. It is off with `prefers-reduced-motion`.
 
 ## On a phone

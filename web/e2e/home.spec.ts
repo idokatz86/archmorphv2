@@ -228,7 +228,6 @@ test("reads descriptions and diagrams, handles 503 and cancellation, and saves w
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
-  await page.emulateMedia({ colorScheme: "dark" });
   const image = await readFile("../evals/live/cases/azure-claims.png");
   const graph = {
     nodes: [
@@ -301,9 +300,9 @@ test("reads descriptions and diagrams, handles 503 and cancellation, and saves w
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  await page.screenshot({ path: testInfo.outputPath("capture-dark-mobile.png") });
-  await testInfo.attach("capture-dark-mobile", {
-    path: testInfo.outputPath("capture-dark-mobile.png"),
+  await page.screenshot({ path: testInfo.outputPath("capture-mobile.png") });
+  await testInfo.attach("capture-mobile", {
+    path: testInfo.outputPath("capture-mobile.png"),
     contentType: "image/png",
   });
   await page.getByRole("button", { name: "Show my system" }).click();
@@ -711,9 +710,8 @@ test("making it ready for AI agents explains each added part, and region failure
   await expect(runtime).toContainText("Unknown location");
 });
 
-test("the Studio workflow fits 320px in dark mode", async ({ page }, testInfo) => {
+test("the Studio workflow fits 320px", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
-  await page.emulateMedia({ colorScheme: "dark" });
   await showWebShop(page);
   await createNewVersion(page);
   await tools(page).getByRole("button", { name: "Compare" }).focus();
@@ -731,9 +729,9 @@ test("the Studio workflow fits 320px in dark mode", async ({ page }, testInfo) =
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  await page.screenshot({ path: testInfo.outputPath("studio-dark-320.png") });
-  await testInfo.attach("studio-dark-320", {
-    path: testInfo.outputPath("studio-dark-320.png"),
+  await page.screenshot({ path: testInfo.outputPath("studio-320.png") });
+  await testInfo.attach("studio-320", {
+    path: testInfo.outputPath("studio-320.png"),
     contentType: "image/png",
   });
 });
@@ -768,7 +766,7 @@ test("the homepage fits a 320px viewport", async ({ page }, testInfo) => {
   await page.screenshot({ path: testInfo.outputPath("home-320.png"), fullPage: true });
 });
 
-test("the homepage and the canvas follow the system dark color scheme", async ({
+test("the page is light on a dark system, and dark only when chosen", async ({
   page,
 }, testInfo) => {
   const background = () =>
@@ -782,7 +780,12 @@ test("the homepage and the canvas follow the system dark color scheme", async ({
   const light = await background();
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  expect(await background()).toBeLessThan(light);
+  expect(await background()).toBe(light);
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
+  const canvas = page.locator(".react-flow");
+  await expect(canvas).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.goto("/");
+  await page.locator("html").evaluate((html) => html.setAttribute("data-theme", "dark"));
   expect(await background()).toBeLessThan(3 * 64);
   await page.screenshot({ path: testInfo.outputPath("home-dark.png"), fullPage: true });
   await page.getByRole("button", { name: "Web shop on AWS" }).click();
@@ -1143,4 +1146,26 @@ test("an oversized description is kept in a saved design that opens", async ({ p
     .setInputFiles({ name: "design.json", mimeType: "application/json", buffer: data });
   await expect(page.getByText("Design opened.")).toBeVisible();
   await expect(tools(page)).toBeVisible();
+});
+
+test("services show their real product icons and unknown parts a neutral one", async ({ page }) => {
+  await page.goto("/");
+  await page
+    .getByRole("textbox")
+    .fill(
+      'resource "aws_sqs_queue" "orders" {}\nresource "aws_glue_job" "report" {}\nresource "random_id" "suffix" {}',
+    );
+  await page.getByRole("button", { name: "Show my system" }).click();
+  const icon = node(page, "aws_sqs_queue.orders").locator("img");
+  await expect(icon).toHaveAttribute("src", "/icons/aws/queue.svg");
+  await expect
+    .poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(node(page, "aws_glue_job.report").locator("img")).toHaveAttribute(
+    "src",
+    "/icons/aws/glue.svg",
+  );
+  await expect(node(page, "aws_glue_job.report")).toContainText("AWS Glue");
+  await expect(node(page, "random_id.suffix").locator("img")).toHaveCount(0);
+  await expect(node(page, "random_id.suffix").locator(".capability-tile svg")).toBeVisible();
 });

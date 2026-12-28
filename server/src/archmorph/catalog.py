@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Cloud = Literal["aws", "azure", "gcp"]
+TERRAFORM_PREFIXES: dict[Cloud, str] = {"aws": "aws_", "azure": "azurerm_", "gcp": "google_"}
 CapabilityName = Literal[
     "virtual_machine",
     "serverless_container",
@@ -108,12 +109,11 @@ class Capability(CatalogModel):
     def validate_coverage(self) -> Self:
         if set(self.services) != {"aws", "azure", "gcp"}:
             raise ValueError("each capability must cover all three clouds")
-        prefixes = {"aws": "aws_", "azure": "azurerm_", "gcp": "google_"}
         for cloud, service in self.services.items():
-            if not service.terraform_type.startswith(prefixes[cloud]):
+            if not service.terraform_type.startswith(TERRAFORM_PREFIXES[cloud]):
                 raise ValueError(f"Terraform type does not match cloud: {cloud}")
             for terraform_type in service.other_types:
-                if not terraform_type.startswith(prefixes[cloud]):
+                if not terraform_type.startswith(TERRAFORM_PREFIXES[cloud]):
                     raise ValueError(f"Other Terraform type does not match cloud: {cloud}")
         pairs = [frozenset(comparison.clouds) for comparison in self.comparisons]
         if len(pairs) != 3 or set(pairs) != {
@@ -125,9 +125,27 @@ class Capability(CatalogModel):
         return self
 
 
+class Product(CatalogModel):
+    """A product that is shown with its name and icon, but has no match in the other clouds yet."""
+
+    name: str = Field(min_length=1)
+    cloud: Cloud
+    kind: Literal["runs", "data", "messages", "connects", "protects", "other"]
+    icon: str = Field(pattern=r"^[a-z0-9_]+$")
+    terraform_types: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_types(self) -> Self:
+        prefix = TERRAFORM_PREFIXES[self.cloud]
+        if any(not terraform_type.startswith(prefix) for terraform_type in self.terraform_types):
+            raise ValueError(f"Terraform type does not match cloud: {self.cloud}")
+        return self
+
+
 class Catalog(CatalogModel):
     last_verified: date
     capabilities: list[Capability]
+    products: list[Product]
 
     @model_validator(mode="after")
     def validate_catalog(self) -> Self:
@@ -139,6 +157,8 @@ class Catalog(CatalogModel):
             for service in capability.services.values():
                 types.append(service.terraform_type)
                 types.extend(service.other_types)
+        for product in self.products:
+            types.extend(product.terraform_types)
         if len(types) != len(set(types)):
             raise ValueError("Terraform types must be unique")
         return self
