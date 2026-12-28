@@ -39,10 +39,12 @@ MAX_STARTS = 5  # the first session and four more
 STARTS_PER_DAY = 24
 STUCK = timedelta(minutes=90)
 ACTIVE = {"queued", "in_progress"}
+BROKEN_OFF = {"failed", "timed_out", "cancelled"}
 MARKER = re.compile(r"<!-- task-queue (\S+) -->")
 AGENT_LINE = re.compile(r"\*\*Agent:\*\* `([a-z0-9-]+)`")
 STARTED = "Started an agent session."
 PAGE = 100
+UNFINISHED = "The last session ended before the work was finished."
 
 THREADS_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -66,6 +68,7 @@ NEW_TASK = """Do the work described in issue #{number} of this repository: {titl
 Follow AGENTS.md. Write "Fixes #{number}" in the description of the pull request.
 This session ends after 59 minutes, so commit and push after each finished point.
 If something cannot be done, say so in the description instead of leaving it out.
+Nobody can answer questions during the session. Decide yourself and write down why.
 
 {body}
 """
@@ -83,6 +86,7 @@ It cannot be merged yet:
 - If the branch conflicts with main or its checks never ran, merge main into it and push.
 - Undo changes to files listed in .github/CODEOWNERS.
 - Commit and push after each point; the session ends after 59 minutes.
+- Nobody can answer questions during the session. Decide yourself and write down why.
 - Keep "Fixes #{number}" in the description. Make the title and description match the result.
 """
 
@@ -154,7 +158,7 @@ def unfinished(pr: PullRequest, protected: list[str]) -> list[str]:
     if touched := [f for f in pr.files if is_protected(f, protected)]:
         found.append(f"Protected files were changed: {', '.join(touched[:5])}.")
     if not pr.agent_finished:
-        found.append("The last session ended before the work was finished.")
+        found.append(UNFINISHED)
     return found
 
 
@@ -344,6 +348,9 @@ class TaskQueue:
         if pr.open_threads and pr.head in pr.reviewed_heads:
             pr.open_threads = self.settle_comments(pr)
         reasons = unfinished(pr, self.github.protected)
+        # A timeout may show only here, not in the pull request.
+        if task.get("state") in BROKEN_OFF and UNFINISHED not in reasons:
+            reasons.append(UNFINISHED)
         if pause:
             reasons.append(f"For 90 minutes: {pause}.")
         if not reasons:
@@ -366,6 +373,16 @@ class TaskQueue:
         )
         state = self.start(issue, agent, prompt, pr.branch)
         return f"#{pr.number}: {state} (round {len(used) + 1})"
+
+    def current_first(
+        self, issues: list[dict[str, Any]], pulls: list[PullRequest]
+    ) -> list[dict[str, Any]]:
+        """Finish what has begun, even if an older issue joins the lane later."""
+        for issue in issues:
+            number = issue["number"]
+            if any(p.by_agent and number in p.closes for p in pulls) or self.starts(number):
+                return [issue, *(i for i in issues if i is not issue)]
+        return issues
 
     def lanes(self) -> dict[str, list[dict[str, Any]]]:
         """Only the owner's issues count. Anyone can open one here, but not label it."""
@@ -410,6 +427,7 @@ class TaskQueue:
         lines: list[str] = []
         for lane, issues in sorted(lanes.items()):
             try:
+                issues = self.current_first(issues, pulls)
                 state = self.work_on(issues[0], pulls, tasks, main)
             except RuntimeError as error:  # One lane must not stop the other.
                 print(f"::warning::{lane}: {error}")

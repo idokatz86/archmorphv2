@@ -45,6 +45,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REPO: ${{ github.repository }}
+          TASK_QUEUE: ${{ vars.TASK_QUEUE }}
       - if: steps.watch.outputs.more == 'true'
         run: gh workflow run merge-conductor.yml --ref main
         env:

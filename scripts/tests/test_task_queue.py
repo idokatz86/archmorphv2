@@ -220,6 +220,25 @@ def test_waits_for_another_session_on_the_same_branch(
     assert not world.started
 
 
+def test_a_begun_issue_is_finished_before_an_older_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    working = {"notes": [note("t1")], "tasks": [task("in_progress")]}
+    world = World(monkeypatch, issues=[issue(3), issue(5)], **working)
+    world.run()
+    assert not world.started
+
+    linked = replace(PR, mergeable="CONFLICTING")
+    world = World(monkeypatch, issues=[issue(3), issue(5)], pulls=[linked])
+    world.run()
+    assert [s["head_ref"] for s in world.started] == ["copilot/x"]
+
+
+@pytest.mark.parametrize("state", ["failed", "timed_out", "cancelled"])
+def test_a_session_that_broke_off_is_continued(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    world = World(monkeypatch, notes=[note("t1")], tasks=[task(state)], pulls=[PR])
+    world.run()
+    assert "ended before" in world.started[0]["prompt"]
+
+
 def test_two_lanes_never_start_twice_on_one_issue_or_branch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -283,7 +283,8 @@ class Conductor:
                 for c in runs["check_runs"]
             ],
             closes=set(tasks),
-            queued=any(n.startswith(QUEUE_LABEL) for names in tasks.values() for n in names),
+            queued=os.environ.get("TASK_QUEUE") == "on"
+            and any(n.startswith(QUEUE_LABEL) for names in tasks.values() for n in names),
             database_id=node["databaseId"],
             pushed_at=datetime.fromisoformat(pushed).astimezone(UTC),
         )
