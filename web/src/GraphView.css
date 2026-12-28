@@ -195,7 +195,7 @@
   border-color: #c4d3fb;
 }
 
-@media (prefers-color-scheme: dark) {
+:root[data-theme="dark"] {
   .verdict-warn {
     background: #3a2f17;
     border-color: #6b5527;
@@ -221,7 +221,7 @@
   border: 4px solid #6b4bb6;
 }
 
-@media (prefers-color-scheme: dark) {
+:root[data-theme="dark"] {
   .graph-node.impact-result {
     border-color: #c9b5ff;
   }

@@ -18,24 +18,23 @@
   --color-on-accent: #fff;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --color-page: #12161f;
-    --color-surface: #1b2130;
-    --color-text: #eef1f7;
-    --color-muted: #b4bccb;
-    --color-accent: #8fb0ff;
-    --color-outline: #6e7891;
-    --color-rule: #313a4d;
-    --color-badge: #24304d;
-    --color-badge-text: #b9ccff;
-    --color-danger: #ff8a7a;
-    --color-warning: #f0b35a;
-    --color-good: #6fd39d;
-    --color-connection: #8f97a8;
-    --color-on-accent: #0f1420;
-  }
+/* Light for everyone. The dark roles wait for the choice in design step 3. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-page: #12161f;
+  --color-surface: #1b2130;
+  --color-text: #eef1f7;
+  --color-muted: #b4bccb;
+  --color-accent: #8fb0ff;
+  --color-outline: #6e7891;
+  --color-rule: #313a4d;
+  --color-badge: #24304d;
+  --color-badge-text: #b9ccff;
+  --color-danger: #ff8a7a;
+  --color-warning: #f0b35a;
+  --color-good: #6fd39d;
+  --color-connection: #8f97a8;
+  --color-on-accent: #0f1420;
 }
 
 * {

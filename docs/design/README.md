@@ -48,7 +48,7 @@ Each part has a coloured tile with an icon for the kind of job it does. The kind
 | Protects | `#ffe1e6` / `#a81c3c` | Secrets, keys, identities, firewalls |
 | Unknown or other | `#eceae4` / `#5b6170` | Everything else |
 
-Dark mode uses the same roles with a warm dark canvas (`#1b1a17`) and surface (`#26241f`). Light is designed first.
+Dark mode uses the same roles with a warm dark canvas (`#1b1a17`) and surface (`#26241f`). Light is the default for everyone, also on a dark device. Dark becomes a choice in the menu in step 3.
 
 ## Type, shape and size
 
