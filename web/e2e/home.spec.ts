@@ -761,6 +761,38 @@ test("canvas nodes support keyboard selection and deselection", async ({ page })
   await expect(page.locator(".node-details")).toHaveCount(0);
 });
 
+test("arrow keys move between parts and Enter opens the focused part", async ({ page }) => {
+  await showWebShop(page);
+  const start = node(page, "aws_ecs_service.shop");
+  await start.focus();
+  const before = await start.boundingBox();
+  await page.keyboard.press("ArrowRight");
+  const focused = page.locator(".react-flow__node:focus");
+  await expect(focused).toHaveCount(1);
+  const id = await focused.getAttribute("data-id");
+  expect(id).not.toBe("aws_ecs_service.shop");
+  expect((await focused.boundingBox())?.x).toBeGreaterThan(before?.x ?? 0);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 3, name: id?.split(".")[1] })).toBeVisible();
+});
+
+test("Escape after opening a part from a test result returns to the Test button", async ({
+  page,
+}) => {
+  await showWebShop(page);
+  const testButton = tools(page).getByRole("button", { name: "Test" });
+  await testButton.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Test failure" }).click();
+  const result = page.getByRole("listitem").getByRole("button").first();
+  await result.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".node-details")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".node-details")).toHaveCount(0);
+  await expect(testButton).toBeFocused();
+});
+
 test("the graph fits a narrow canvas initially and after zooming", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await showWebShop(page);

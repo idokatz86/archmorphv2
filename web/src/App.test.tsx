@@ -668,3 +668,65 @@ test("ship errors do not hide another step's status", async () => {
   fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
   expect(screen.getByText("Morph complete.")).toBeTruthy();
 });
+
+test("Escape after opening a part from a Test or Compare result returns to the tool button", async () => {
+  const service = {
+    id: "service",
+    name: "Service",
+    kind: "service",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  const answers: Record<string, unknown> = {
+    "/api/capture/terraform": { nodes: [service], connections: [], warnings: [] },
+    "/api/stress/failure": {
+      affected: [{ node_id: "service", status: "failed", path: ["service"] }],
+      unknown: [],
+      affected_count: 1,
+      unaffected_count: 0,
+    },
+    "/api/morph/cloud": {
+      graph: { nodes: [{ ...service, kind: "azure_service" }], connections: [] },
+      report: { entries: [] },
+    },
+    "/api/compare": {
+      nodes: {
+        added: [],
+        removed: [],
+        changed: [{ id: "service", fields: { kind: { before: "service", after: "azure" } } }],
+      },
+      connections: { added: [], removed: [], changed: [] },
+      evidence_changes: [],
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({ ok: true, headers: new Headers(), json: async () => answers[url] ?? [] }),
+    ),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  const tools = await screen.findByRole("navigation", { name: "System tools" });
+
+  const test = within(tools).getByRole("button", { name: "Test" });
+  test.focus();
+  fireEvent.click(test);
+  fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Service (service)" }));
+  expect(await screen.findByRole("heading", { level: 3, name: "Service" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(test);
+
+  fireEvent.click(within(tools).getByRole("button", { name: "Change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
+  await screen.findByRole("button", { name: "New version" });
+  const compare = within(tools).getByRole("button", { name: "Compare" });
+  compare.focus();
+  fireEvent.click(compare);
+  fireEvent.click(await screen.findByRole("button", { name: "Service (service)" }));
+  expect(await screen.findByRole("heading", { level: 3, name: "Service" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(compare);
+});

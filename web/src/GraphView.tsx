@@ -35,7 +35,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import "./GraphView.css";
 import "@xyflow/react/dist/style.css";
 
@@ -474,6 +474,42 @@ function layoutNodes(
   });
 }
 
+const ariaLabels = {
+  "node.a11yDescription.default":
+    "Press Enter or Space to open this part. Use the arrow keys to move to the nearest part in that direction.",
+};
+
+const arrowDirections: Record<string, { x: number; y: number }> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
+
+// The nearest part in a direction: ahead of the current part, preferring parts close to the line.
+function nearestNode(nodes: FlowNode[], from: FlowNode, direction: { x: number; y: number }) {
+  const center = (node: FlowNode) => ({
+    x: node.position.x + (node.width ?? nodeWidth) / 2,
+    y: node.position.y + nodeHeight / 2,
+  });
+  const start = center(from);
+  let best: FlowNode | undefined;
+  let bestScore = Infinity;
+  for (const node of nodes) {
+    if (node.id === from.id) continue;
+    const point = center(node);
+    const ahead = (point.x - start.x) * direction.x + (point.y - start.y) * direction.y;
+    const aside = Math.abs((point.x - start.x) * direction.y - (point.y - start.y) * direction.x);
+    if (ahead < 1) continue;
+    const score = ahead + aside * 2;
+    if (score < bestScore) {
+      best = node;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 function topInset(element: HTMLElement) {
   return Number.parseFloat(getComputedStyle(element).getPropertyValue("--graph-top-inset")) || 0;
 }
@@ -579,6 +615,20 @@ function GraphCanvas({
     );
   }, [getViewport, highlighted, nodes, setViewport, vertical]);
 
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const direction = arrowDirections[event.key];
+    if (!direction || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const current = (event.target as HTMLElement).closest(".react-flow__node");
+    const from = nodes.find((node) => node.id === current?.getAttribute("data-id"));
+    if (!from) return;
+    event.preventDefault();
+    const next = nearestNode(nodes, from, direction);
+    for (const element of canvasRef.current?.querySelectorAll<HTMLElement>(".react-flow__node") ??
+      []) {
+      if (next && element.getAttribute("data-id") === next.id) element.focus();
+    }
+  }
+
   function onNodesChange(changes: NodeChangeset<FlowNode>) {
     const selectionChanges = changes.getByType("select");
     const selected = selectionChanges.find((change) => change.selected);
@@ -596,12 +646,18 @@ function GraphCanvas({
 
   return (
     <div className="graph-canvas-wrap">
-      <section ref={canvasRef} className="graph-canvas" aria-label="Architecture graph">
+      <section
+        ref={canvasRef}
+        className="graph-canvas"
+        aria-label="Architecture graph"
+        onKeyDown={onKeyDown}
+      >
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
           nodesFocusable
+          ariaLabelConfig={ariaLabels}
           nodesDraggable={false}
           nodesConnectable={false}
           edgesFocusable={false}

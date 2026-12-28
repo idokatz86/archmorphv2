@@ -51,7 +51,19 @@ export function Workspace({
   useEffect(() => {
     if (panel && previousPanel.current !== panel) {
       const active = document.activeElement;
-      if (!openerCaptured.current && active instanceof HTMLElement && active !== document.body) {
+      // A part opened from inside an open tool keeps the tool's button as the place to return to.
+      const fromOpenTool =
+        previousPanel.current !== null &&
+        (!(active instanceof HTMLElement) ||
+          active === document.body ||
+          !!panelRef.current?.contains(active) ||
+          !!active.closest(".graph-integrated-panel"));
+      if (
+        !openerCaptured.current &&
+        !fromOpenTool &&
+        active instanceof HTMLElement &&
+        active !== document.body
+      ) {
         trigger.current = active;
       }
       openerCaptured.current = false;

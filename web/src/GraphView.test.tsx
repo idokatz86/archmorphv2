@@ -414,7 +414,7 @@ test("provides controlled panel modes and reports node selection and panel close
   expect(screen.getByRole("complementary", { name: "Search components" })).toBeTruthy();
   expect(screen.getByLabelText("Search by name or kind")).toBeTruthy();
   expect(screen.queryByRole("list", { name: "Components" })).toBeNull();
-  rerender(<GraphView graph={graph} panelMode="none" />);
+  rerender(<GraphView graph={graph} panelMode="details" />);
   expect(screen.queryByLabelText("Search by name or kind")).toBeNull();
   expect(screen.queryByRole("list", { name: "Components" })).toBeNull();
 });
@@ -439,4 +439,55 @@ test("falls back to Other and communicates when the catalog is unavailable", asy
   expect(await screen.findByText(/Service categories are unavailable/)).toBeTruthy();
   expect(container.querySelector(".capability-other")).toBeTruthy();
   expect(container.querySelector(".graph-node-kind")?.textContent).toBe("aws_ecs_service");
+});
+
+test("arrow keys move the focus to the nearest part in that direction and Enter opens it", () => {
+  const part = (id: string) => ({
+    id,
+    name: id,
+    kind: "service",
+    provider: "aws" as const,
+    region: null,
+    evidence: { source: "input", status: "observed" as const },
+  });
+  const edge = (source: string, target: string) => ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    evidence: { source: "input", status: "observed" as const },
+  });
+  const graph: GraphData = {
+    nodes: ["front", "upper", "lower", "end"].map(part),
+    connections: [
+      edge("front", "upper"),
+      edge("front", "lower"),
+      edge("upper", "end"),
+      edge("lower", "end"),
+    ],
+  };
+  const { container } = render(<GraphView graph={graph} panelMode="details" />);
+  const element = (id: string) =>
+    container.querySelector(`.react-flow__node[data-id="${id}"]`) as HTMLElement;
+  const position = (id: string) => canvas.nodes.find((node) => node.id === id)?.position;
+  const [top, bottom] = ["upper", "lower"].sort(
+    (a, b) => (position(a)?.y ?? 0) - (position(b)?.y ?? 0),
+  ) as [string, string];
+
+  element("front").focus();
+  fireEvent.keyDown(element("front"), { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(element("front"));
+  fireEvent.keyDown(element("front"), { key: "ArrowRight" });
+  expect([element("upper"), element("lower")]).toContain(document.activeElement);
+  (document.activeElement as HTMLElement).blur();
+  element(top).focus();
+  fireEvent.keyDown(element(top), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(element(bottom));
+  fireEvent.keyDown(element(bottom), { key: "ArrowUp" });
+  expect(document.activeElement).toBe(element(top));
+  fireEvent.keyDown(element(top), { key: "ArrowRight" });
+  expect(document.activeElement).toBe(element("end"));
+  expect(element("end").getAttribute("aria-describedby")).toBeTruthy();
+
+  fireEvent.keyDown(element("end"), { key: "Enter" });
+  expect(screen.getByRole("heading", { level: 3, name: "end" })).toBeTruthy();
 });
