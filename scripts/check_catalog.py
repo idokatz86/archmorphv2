@@ -16,7 +16,8 @@ ALIASES = {"aws_alb": "aws_lb"}
 
 def catalog_types(catalog: dict) -> set[str]:
     services = [s for c in catalog["capabilities"] for s in c["services"].values()]
-    return {t for s in services for t in (s["terraform_type"], *(s.get("other_types") or []))}
+    types = {t for s in services for t in (s["terraform_type"], *(s.get("other_types") or []))}
+    return types | {t for p in catalog.get("products", []) for t in p["terraform_types"]}
 
 
 def is_documented(terraform_type: str) -> bool:

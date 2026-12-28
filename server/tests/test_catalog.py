@@ -169,6 +169,12 @@ def test_corrected_catalog_targets_and_unsupported_mysql() -> None:
             assert "SQL pool" in " ".join(comparison.differences)
 
 
+def test_products_without_a_match_are_shown_but_never_moved() -> None:
+    types = [item for product in catalog.products for item in product.terraform_types]
+    assert "azurerm_linux_web_app" in types
+    assert all(resolve_terraform_type(terraform_type) is None for terraform_type in types)
+
+
 def test_api_serves_catalog_before_static_files(tmp_path: Path) -> None:
     (tmp_path / "index.html").write_text("web")
     response = TestClient(create_app(tmp_path)).get("/api/catalog")
@@ -196,6 +202,9 @@ def test_api_serves_catalog_before_static_files(tmp_path: Path) -> None:
         "missing_scaling",
         "invalid_scaling",
         "blank_scaling_note",
+        "duplicate_product_resource",
+        "wrong_product_provider",
+        "unsafe_product_icon",
     ],
 )
 def test_invalid_catalog_is_rejected(mutation: str) -> None:
@@ -236,6 +245,12 @@ def test_invalid_catalog_is_rejected(mutation: str) -> None:
         first["services"]["aws"]["scaling"]["mode"] = "unknown"
     elif mutation == "blank_scaling_note":
         first["services"]["aws"]["scaling"]["note"] = "  "
+    elif mutation == "duplicate_product_resource":
+        data["products"][0]["terraform_types"] = [first["services"]["aws"]["terraform_type"]]
+    elif mutation == "wrong_product_provider":
+        data["products"][0]["terraform_types"] = ["google_compute_instance_template"]
+    elif mutation == "unsafe_product_icon":
+        data["products"][0]["icon"] = "../secret"
 
     with pytest.raises(ValidationError):
         Catalog.model_validate(data)
