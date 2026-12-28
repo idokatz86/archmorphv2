@@ -800,7 +800,11 @@ test("dark mode is a switch in the menu, kept in this browser, and light is the 
 test.each([
   [403, "This account may not use this Archmorph server.", /Ask the person who runs Archmorph/],
   [503, "Reading diagrams and descriptions is not set up on this server.", /Paste Terraform/],
-  [503, "The reading service is busy. Please try again.", /^The reading service is busy\. Please try again\.$/],
+  [
+    503,
+    "The reading service is busy. Please try again.",
+    /^The reading service is busy\. Please try again\.$/,
+  ],
 ])("a %i error says what happened and what to do next", async (status, detail, next) => {
   vi.stubGlobal(
     "fetch",

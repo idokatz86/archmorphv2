@@ -794,6 +794,115 @@ test("the page is light on a dark system, and dark only when chosen", async ({
   await page.screenshot({ path: testInfo.outputPath("canvas-dark.png") });
 });
 
+test("light is the default on a dark system, and the dark mode switch is kept after a reload", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await showWebShop(page);
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: "Archmorph menu" }).click();
+  const dark = page.getByRole("switch", { name: "Dark mode" });
+  await expect(dark).toHaveAttribute("aria-checked", "false");
+  await dark.click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect(dark).toHaveAttribute("aria-checked", "true");
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
+  await page.getByRole("button", { name: "Archmorph menu" }).click();
+  await expect(page.getByRole("switch", { name: "Dark mode" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+});
+
+test("on a phone the test sheet lowers and rises by tap, drag and keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await showWebShop(page);
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "test panel" });
+  await expect(panel.getByRole("button", { name: question.failure })).toBeVisible();
+  const lower = page.getByRole("button", { name: "Lower the panel" });
+  const raise = page.getByRole("button", { name: "Raise the panel" });
+  const height = async () => (await panel.boundingBox())?.height ?? 0;
+  const bottom = async () => {
+    const box = await panel.boundingBox();
+    return box ? box.y + box.height : 0;
+  };
+  await expect(lower).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(height).toBeGreaterThan(200);
+
+  await lower.click();
+  await expect(raise).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(height).toBeLessThanOrEqual(104);
+  expect(Math.round(await bottom())).toBe(844);
+  await raise.click();
+  await expect(lower).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(height).toBeGreaterThan(200);
+
+  const handle = await lower.boundingBox();
+  if (!handle) throw new Error("The handle has no bounds");
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 60, { steps: 5 });
+  await page.mouse.move(x, y + 120, { steps: 5 });
+  await page.mouse.up();
+  await expect(raise).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(height).toBeLessThanOrEqual(104);
+
+  await raise.focus();
+  await page.keyboard.press("Enter");
+  await expect(lower).toBeFocused();
+  await expect(lower).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Space");
+  await expect(raise).toBeFocused();
+  await expect(raise).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Space");
+  await expect(lower).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("button", { name: question.failure })).toBeVisible();
+});
+
+// 640 pixels is a 1280 pixel window at 200% zoom.
+for (const width of [320, 640]) {
+  test(`the start page and the workspace do not scroll sideways at ${width} pixels`, async ({
+    page,
+  }) => {
+    const fits = () =>
+      page.evaluate(() => {
+        const scroller = document.scrollingElement;
+        return scroller ? scroller.scrollWidth <= scroller.clientWidth : false;
+      });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(await fits()).toBe(true);
+    await page.getByRole("button", { name: "Web shop on AWS" }).click();
+    await expect(tools(page)).toBeVisible();
+    await expect(page.locator(".react-flow__node")).toHaveCount(6);
+    expect(await fits()).toBe(true);
+    await page.getByRole("button", { name: "Test", exact: true }).click();
+    await page.getByRole("button", { name: question.failure }).click();
+    await pickPart(page, "Orders");
+    await expect(page.getByRole("heading", { name: /^If Orders goes down/ })).toBeVisible();
+    expect(await fits()).toBe(true);
+  });
+}
+
+test("with reduced motion the panel opens without moving", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await showWebShop(page);
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "test panel" });
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(panel).toHaveCSS("animation-name", "panel-in");
+});
+
 test("the web shop graph supports mouse selection, search, and its list", async ({ page }) => {
   await showWebShop(page);
   await page.getByRole("button", { name: "Zoom to fit" }).click();
