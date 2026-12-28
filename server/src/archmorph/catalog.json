@@ -117,7 +117,7 @@
       "name": "postgresql_database",
       "services": {
         "aws": {"name": "Amazon RDS for PostgreSQL",         "terraform_type": "aws_db_instance",
-        "scaling": {"mode": "fixed", "note": "Check DB instance class; storage autoscaling is optional."}, "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html", "other_types": ["aws_rds_cluster"]},
+        "scaling": {"mode": "fixed", "note": "Provisioned RDS compute is sized by instance class; storage autoscaling is optional. Aurora Serverless v2 instances scale compute automatically within the cluster's configured minimum and maximum ACUs."}, "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_PostgreSQL.html", "other_types": ["aws_rds_cluster"]},
         "azure": {"name": "Azure Database for PostgreSQL Flexible Server",         "terraform_type": "azurerm_postgresql_flexible_server",
         "scaling": {"mode": "fixed", "note": "Check compute tier; storage autogrow is optional."}, "documentation": "https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/overview"},
         "gcp": {"name": "Cloud SQL for PostgreSQL",         "terraform_type": "google_sql_database_instance",
@@ -135,7 +135,7 @@
         "aws": {"name": "Amazon DynamoDB",         "terraform_type": "aws_dynamodb_table",
         "scaling": {"mode": "configured", "note": "Check capacity mode, autoscaling and throughput quotas."}, "documentation": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html"},
         "azure": {"name": "Azure Cosmos DB for NoSQL",         "terraform_type": "azurerm_cosmosdb_sql_container",
-        "scaling": {"mode": "configured", "note": "Check throughput mode, autoscale maximum and partition limits."}, "documentation": "https://learn.microsoft.com/en-us/azure/cosmos-db/nosql/introduction"},
+        "scaling": {"mode": "configured", "note": "Check throughput mode, autoscale maximum and partition limits."}, "documentation": "https://learn.microsoft.com/en-us/azure/cosmos-db/overview"},
         "gcp": {"name": "Firestore",         "terraform_type": "google_firestore_database",
         "scaling": {"mode": "automatic", "note": "Check write rates, hotspots and ramp-up guidance."}, "documentation": "https://cloud.google.com/firestore/docs/overview"}
       },
@@ -220,9 +220,9 @@
         "scaling": {"mode": "automatic", "note": "Check load balancer quotas and backend capacity."}, "documentation": "https://cloud.google.com/load-balancing/docs/load-balancing-overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["AWS offers application and network load balancers; Azure Load Balancer operates at layer 4."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Load balancer types, regional or global scope, and backend configuration differ."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure Load Balancer is layer 4; Google Cloud also offers application load balancers with different configuration."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["An AWS Application Load Balancer routes HTTP/HTTPS at layer 7; Azure Load Balancer operates at layer 4 and cannot route by HTTP host or path. Azure Application Gateway is the closer match for regional HTTP/HTTPS routing. The default Azure Load Balancer target is provisional until the AWS load balancer type is confirmed."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Select a Google Application Load Balancer for HTTP routing or a Network Load Balancer for layer 4. A forwarding rule is only the frontend; configure the matching regional or global load balancer, routing and backends."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure Load Balancer is layer 4; select a Google Network Load Balancer and verify proxy versus passthrough behavior. A Google Application Load Balancer uses layer-7 HTTP routing and is not matched by Azure Load Balancer."]}
       ]
     },
     {
@@ -233,12 +233,12 @@
         "azure": {"name": "Azure Front Door",         "terraform_type": "azurerm_cdn_frontdoor_profile",
         "scaling": {"mode": "automatic", "note": "Check Front Door limits and origin capacity."}, "documentation": "https://learn.microsoft.com/en-us/azure/frontdoor/front-door-overview"},
         "gcp": {"name": "Cloud CDN",         "terraform_type": "google_compute_backend_service",
-        "scaling": {"mode": "automatic", "note": "Check Cloud CDN quotas and origin capacity."}, "documentation": "https://cloud.google.com/cdn/docs/overview"}
+        "scaling": {"mode": "automatic", "note": "Cloud CDN quotas apply only when CDN is enabled on a supported backend; check origin capacity separately."}, "documentation": "https://cloud.google.com/cdn/docs/overview"}
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Cache policies, origin configuration and edge routing rules differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud CDN is configured on a load balancer backend; CloudFront uses distributions and cache behaviors."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Front Door routing and caching policies differ from Cloud CDN load balancer backend configuration."]}
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This match assumes Cloud CDN is enabled on a supported Google Cloud load balancer backend; google_compute_backend_service alone does not imply CDN. CloudFront uses distributions and cache behaviors."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["This match assumes Cloud CDN is enabled on a supported Google Cloud load balancer backend; google_compute_backend_service alone does not imply CDN. Front Door routes and caching settings must be translated to load balancer routing and Cloud CDN cache policies."]}
       ]
     },
     {
@@ -316,9 +316,9 @@
         "scaling": {"mode": "configured", "note": "Check NAT IP and port allocation settings."}, "documentation": "https://cloud.google.com/nat/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Public IP allocation, subnet or zonal attachment and idle timeout settings differ."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS NAT gateways are zonal resources; Cloud NAT is router and subnetwork configured."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["NAT Gateway subnet attachment differs from Cloud Router and subnetwork configuration."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["AWS supports zonal and regional NAT gateways; regional mode can expand across Availability Zones. Azure NAT Gateway is associated with subnets; verify its SKU and zone resilience and recheck public IPs and egress routes."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["AWS supports zonal and regional NAT gateways; regional mode can expand across Availability Zones and does not support private NAT. Cloud NAT is regional and configured through Cloud Router for subnet IP ranges."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Azure NAT Gateway is associated with subnets; Cloud NAT is configured through Cloud Router for subnet IP ranges. Review public IP assignment and SNAT port allocation."]}
       ]
     },
     {
@@ -377,7 +377,7 @@
         "azure": {"name": "Azure Key Vault key",         "terraform_type": "azurerm_key_vault_key",
         "scaling": {"mode": "automatic", "note": "Check Key Vault cryptographic operation limits."}, "documentation": "https://learn.microsoft.com/en-us/azure/key-vault/keys/about-keys"},
         "gcp": {"name": "Cloud KMS key",         "terraform_type": "google_kms_crypto_key",
-        "scaling": {"mode": "automatic", "note": "Check Cloud KMS request quotas."}, "documentation": "https://cloud.google.com/kms/docs/overview"}
+        "scaling": {"mode": "automatic", "note": "Check Cloud KMS request quotas."}, "documentation": "https://docs.cloud.google.com/kms/docs/key-management-service"}
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Key policies, rotation and HSM configuration differ."]},

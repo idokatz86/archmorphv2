@@ -146,6 +146,28 @@ def test_mixed_graph_preserves_unsupported_and_unchanged_nodes_and_connections()
     assert graph == before
 
 
+@pytest.mark.parametrize("kind", ["aws_lb", "aws_alb"])
+def test_ambiguous_aws_load_balancer_warns_about_the_http_target(kind: str) -> None:
+    graph = Graph(nodes=[node("lb", kind, "aws")])
+
+    entry = morph_cloud(graph, "azure").report.entries[0]
+
+    assert entry.new_kind == "azurerm_lb"
+    assert entry.verdict == "works_with_changes"
+    for detail in ("HTTP/HTTPS at layer 7", "layer 4", "Azure Application Gateway", "provisional"):
+        assert detail in entry.differences[0]
+
+
+@pytest.mark.parametrize("target", ["aws", "azure"])
+def test_google_backend_cdn_match_is_conditional(target: Cloud) -> None:
+    graph = Graph(nodes=[node("backend", "google_compute_backend_service", "gcp")])
+
+    entry = morph_cloud(graph, target).report.entries[0]
+
+    assert entry.verdict == "works_with_changes"
+    assert "assumes Cloud CDN is enabled" in entry.differences[0]
+
+
 def test_post_cloud_morph_and_validation() -> None:
     client = TestClient(create_app())
     graph = Graph(nodes=[node("vm", "aws_instance", "aws")]).model_dump(mode="json")

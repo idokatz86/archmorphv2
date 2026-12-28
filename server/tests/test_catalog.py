@@ -79,6 +79,7 @@ def test_plan_dependent_scaling_is_configured(terraform_type: str) -> None:
         ("azurerm_container_app", "automatic", "HTTP ingress"),
         ("aws_efs_file_system", "configured", "Elastic throughput"),
         ("azurerm_nat_gateway", "automatic", "SNAT port"),
+        ("aws_db_instance", "fixed", "Aurora Serverless v2 instances scale compute automatically"),
     ],
 )
 def test_scaling_facts_match_service_behavior(
@@ -90,6 +91,23 @@ def test_scaling_facts_match_service_behavior(
     scaling = capability.services[cloud].scaling
     assert scaling.mode == mode
     assert note_fragment in scaling.note
+
+
+@pytest.mark.parametrize(
+    ("kind", "documentation"),
+    [
+        ("google_kms_crypto_key", "https://docs.cloud.google.com/kms/docs/key-management-service"),
+        (
+            "azurerm_cosmosdb_sql_container",
+            "https://learn.microsoft.com/en-us/azure/cosmos-db/overview",
+        ),
+    ],
+)
+def test_updated_service_documentation_urls(kind: str, documentation: str) -> None:
+    match = resolve_terraform_type(kind)
+    assert match is not None
+    capability, cloud = match
+    assert str(capability.services[cloud].documentation) == documentation
 
 
 @pytest.mark.parametrize(
