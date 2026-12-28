@@ -40,7 +40,7 @@
 .capture-step .capture-input {
   display: block;
   width: 100%;
-  min-height: 56px;
+  min-height: 96px;
   max-height: 140px;
   padding: 2px 2px 4px;
   resize: none;
@@ -119,6 +119,7 @@
   display: inline-flex;
   min-height: 44px;
   align-items: center;
+  gap: 8px;
   margin: 0;
   padding: 8px 12px;
   color: var(--color-text);
@@ -149,6 +150,9 @@
 }
 
 .capture-step button.capture-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-height: 44px;
   margin: 0 0 0 auto;
   padding: 8px 16px;
@@ -160,6 +164,10 @@
 
 .capture-step .capture-toolbar button {
   margin: 0;
+}
+
+.capture-step .capture-toolbar button.capture-primary {
+  margin-left: auto;
 }
 
 .capture-step button.capture-primary:disabled {
@@ -246,6 +254,21 @@
 
   .capture-toolbar {
     flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .capture-step label.capture-picture,
+  .capture-step button.capture-primary {
+    padding-inline: 8px;
+    font-size: 0.875rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .capture-step label.capture-picture,
+  .capture-step button.capture-primary {
+    padding-inline: 4px;
+    font-size: 0.75rem;
   }
 }
 

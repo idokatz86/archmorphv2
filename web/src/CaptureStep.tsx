@@ -1,3 +1,4 @@
+import { ArrowRight, ImagePlus } from "lucide-react";
 import { type ClipboardEvent, useEffect, useRef, useState } from "react";
 import type { GraphData } from "./GraphView";
 import { RequestMessage, type RequestState } from "./StudioSteps";
@@ -291,6 +292,7 @@ export function CaptureStep({
             }}
           />
           <label className="capture-picture" htmlFor="diagram">
+            <ImagePlus size={18} aria-hidden="true" />
             {file ? "Change picture" : "Add a picture"}
           </label>
           {file && (
@@ -317,6 +319,7 @@ export function CaptureStep({
             disabled={!canCapture}
           >
             {request.loading ? "Reading…" : "Show my system"}
+            <ArrowRight size={18} aria-hidden="true" />
           </button>
           {request.loading && (
             <button type="button" onClick={onCancel}>
