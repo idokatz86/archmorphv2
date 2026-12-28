@@ -289,5 +289,108 @@
         "לקוחות"
       ]
     ]
+  },
+  "new-azure-retail": {
+    "components": {
+      "Store API": "azurerm_api_management",
+      "Basket": "azurerm_kubernetes_cluster",
+      "Basket cache": "azurerm_managed_redis",
+      "Sales events": "azurerm_eventhub",
+      "Payment provider": "unknown",
+      "Loyalty points": "azurerm_linux_function_app"
+    },
+    "connections": [
+      [
+        "Store API",
+        "Basket"
+      ],
+      [
+        "Basket",
+        "Basket cache"
+      ],
+      [
+        "Basket",
+        "Sales events"
+      ],
+      [
+        "Basket",
+        "Payment provider"
+      ],
+      [
+        "Loyalty points",
+        "Sales events"
+      ]
+    ]
+  },
+  "new-gcp-sketch": {
+    "components": {
+      "front": "google_compute_forwarding_rule",
+      "legacy app": "google_compute_instance",
+      "members": "google_sql_database_instance",
+      "shared files": "google_filestore_instance"
+    },
+    "connections": [
+      [
+        "front",
+        "legacy app"
+      ],
+      [
+        "legacy app",
+        "members"
+      ],
+      [
+        "legacy app",
+        "shared files"
+      ]
+    ]
+  },
+  "new-text-long": {
+    "components": {
+      "Booking": "google_container_cluster",
+      "sessions": "google_redis_instance",
+      "changes": "google_pubsub_topic",
+      "Notifier": "google_cloud_run_v2_service",
+      "SendGrid": "unknown"
+    },
+    "connections": [
+      [
+        "Booking",
+        "sessions"
+      ],
+      [
+        "Booking",
+        "changes"
+      ],
+      [
+        "Notifier",
+        "changes"
+      ],
+      [
+        "Notifier",
+        "SendGrid"
+      ]
+    ],
+    "also_named": {
+      "sessions": [
+        "Redis"
+      ]
+    }
+  },
+  "new-text-vague": {
+    "components": {
+      "portal": "unknown",
+      "database": "unknown",
+      "reporting": "unknown"
+    },
+    "connections": [
+      [
+        "portal",
+        "database"
+      ],
+      [
+        "reporting",
+        "database"
+      ]
+    ]
   }
 }

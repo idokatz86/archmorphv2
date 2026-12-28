@@ -2,7 +2,7 @@
 
 Simple on purpose. Adding a service, database or framework needs an issue that explains why the current design cannot do the job.
 
-This is the target design. The operations, the catalog, REST, the web app and optional model-backed capture exist. The database, Terraform validation and policy checks do not exist yet, so nothing is saved.
+This is the target design. The operations, the catalog, all four channels and one model role (`capture`) exist. The database, Terraform validation and policy checks do not exist yet. Designs are saved as files on the person's computer.
 
 ```mermaid
 flowchart LR
