@@ -386,17 +386,17 @@ test("only changes to an operation's inputs invalidate its pending response", as
   fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), { target: { value: "gcp" } });
   fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
-  fireEvent.change(screen.getByLabelText("Fail a"), { target: { value: "region" } });
+  fireEvent.click(screen.getByRole("button", { name: /^What stops if something fails\?/ }));
   await act(async () => pending[1]?.(response({ graph })));
   fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
-  expect(screen.getByText("Morph complete.")).toBeTruthy();
+  expect(screen.getByText(/^The new version has 1 part\./)).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   fireEvent.change(screen.getByLabelText("Cloud", { exact: true }), {
     target: { value: "aws" },
   });
   await act(async () => pending[2]?.(response({ graph, added: [{ node_id: "stale" }] })));
-  expect(screen.queryByText("Morph complete.")).toBeNull();
+  expect(screen.queryByText(/ready for AI agents\./)).toBeNull();
 
   vi.spyOn(window, "confirm").mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
@@ -420,7 +420,13 @@ test("zone failures are enabled only for the displayed graph with zones", async 
   };
   const graph = { nodes: [node], connections: [] };
   const zonedGraph = { ...graph, nodes: [{ ...node, zones: ["us-east-1a"] }] };
-  const stressResult = { affected: [], unknown: [], affected_count: 0, unaffected_count: 1 };
+  const stressResult = {
+    affected: [],
+    unknown: [],
+    total: 1,
+    affected_count: 0,
+    unaffected_count: 1,
+  };
   const reply = (data: unknown) => ({
     ok: true,
     headers: new Headers(),
@@ -441,20 +447,19 @@ test("zone failures are enabled only for the displayed graph with zones", async 
     target: { value: 'resource "aws_instance" "example" {}' },
   });
   fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  const failure = /^What stops if something fails\?/;
   fireEvent.click(await screen.findByRole("button", { name: /^Test$/ }));
-  expect((screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement).disabled).toBe(true);
-  expect(screen.getByText(/Zone failures need zone information/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: failure }));
+  expect(screen.queryByRole("list", { name: "Zones" })).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
-  await screen.findByText("Morph complete.");
+  await screen.findByText(/^The new version has 1 part\./);
   fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
-  expect((screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement).disabled).toBe(false);
-  expect(screen.queryByText(/Zone failures need zone information/)).toBeNull();
-  fireEvent.change(screen.getByLabelText("Fail a"), { target: { value: "zone" } });
-  fireEvent.change(screen.getByLabelText("Zone name"), { target: { value: "us-east-1a" } });
-  fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
-  await screen.findByText("Stress test complete.");
+  fireEvent.click(screen.getByRole("button", { name: failure }));
+  const zones = screen.getByRole("list", { name: "Zones" });
+  fireEvent.click(within(zones).getByRole("button", { name: "Zone us-east-1a" }));
+  expect(await screen.findByText("If zone us-east-1a goes down, no part stops.")).toBeTruthy();
   const stressCall = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/stress/failure");
   expect(JSON.parse(stressCall?.[1]?.body as string)).toEqual({
     graph: zonedGraph,
@@ -462,10 +467,12 @@ test("zone failures are enabled only for the displayed graph with zones", async 
   });
 
   fireEvent.click(screen.getByRole("button", { name: /^Original$/ }));
-  expect((screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement).disabled).toBe(true);
-  expect((screen.getByLabelText("Fail a") as HTMLSelectElement).value).toBe("node");
+  expect(screen.queryByText("If zone us-east-1a goes down, no part stops.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: failure }));
+  expect(screen.queryByRole("list", { name: "Zones" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "New version" }));
-  expect((screen.getByRole("option", { name: "Zone" }) as HTMLOptionElement).disabled).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: failure }));
+  expect(screen.getByRole("list", { name: "Zones" })).toBeTruthy();
 });
 
 test("overlapping operations apply independently until their graph input changes", async () => {
@@ -496,13 +503,19 @@ test("overlapping operations apply independently until their graph input changes
     headers: new Headers(),
     json: async () => data,
   });
-  const result = { affected: [], unknown: [], affected_count: 0, unaffected_count: 1 };
+  const result = { affected: [], unknown: [], total: 1, affected_count: 0, unaffected_count: 1 };
+  const pickService = () =>
+    fireEvent.click(
+      within(screen.getByRole("list", { name: "Parts" })).getByRole("button", { name: "Service" }),
+    );
+  const answer = "If Service goes down, no part stops.";
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
   await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
 
   fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
+  fireEvent.click(screen.getByRole("button", { name: /^What stops if something fails\?/ }));
+  pickService();
   fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   await act(async () => pending[1]?.(response(result)));
@@ -511,20 +524,17 @@ test("overlapping operations apply independently until their graph input changes
       .textContent,
   ).toContain("Working");
   fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
-  expect(screen.getByText(/0 affected; 1 unaffected/)).toBeTruthy();
-  expect(
-    within(screen.getByRole("region", { name: "Test your system" })).getByRole("status")
-      .textContent,
-  ).toContain("Stress test complete.");
+  expect(screen.getByText(answer)).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
+  fireEvent.click(screen.getByRole("button", { name: "Try another part" }));
+  pickService();
   await act(async () => pending[2]?.(response({ graph })));
-  expect(screen.queryByText(/0 affected; 1 unaffected/)).toBeNull();
+  expect(screen.queryByText(answer)).toBeNull();
   await act(async () => pending[3]?.(response(result)));
-  expect(screen.queryByText(/0 affected; 1 unaffected/)).toBeNull();
+  expect(screen.queryByText(answer)).toBeNull();
 });
 
-test("exports the displayed version, shows findings as text, and ignores stale exports", async () => {
+test("exports the displayed version, counts open decisions, and ignores stale exports", async () => {
   const pending: ((response: unknown) => void)[] = [];
   vi.stubGlobal(
     "fetch",
@@ -564,6 +574,7 @@ test("exports the displayed version, shows findings as text, and ignores stale e
         "## Unsupported nodes\n\n- unknown\n\n## Open decisions\n\n- TODO: configure settings.\n",
     },
   });
+  const create = { name: /^Create (the )?files/ };
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
   await act(async () => pending[0]?.(response({ ...graph, warnings: [] })));
@@ -571,23 +582,23 @@ test("exports the displayed version, shows findings as text, and ignores stale e
   fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
   await act(async () => pending[1]?.(response({ graph: variant })));
   fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
+  fireEvent.click(screen.getByRole("button", create));
   const shipCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/ship");
   expect(JSON.parse(shipCalls()[0]?.[1]?.body as string)).toEqual({
     graph: variant,
   });
 
   fireEvent.click(screen.getByRole("button", { name: /^Original$/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
+  fireEvent.click(screen.getByRole("button", create));
   expect(JSON.parse(shipCalls()[1]?.[1]?.body as string)).toEqual({ graph });
   await act(async () =>
     pending[3]?.(response(result("# TODO: configure providers\n<img src=x onerror=alert(1)>"))),
   );
   const ship = screen.getByRole("region", { name: "Export" });
-  const findings = ship.querySelector(".ship-result > pre");
-  expect(findings?.textContent).toContain("TODO: configure settings");
-  expect(findings?.textContent).toContain("- unknown");
-  expect(findings?.textContent).toContain("TODO: configure providers");
+  expect(within(ship).getByText(/a starting point to review, not ready to deploy/)).toBeTruthy();
+  expect(within(ship).getByText(/^1 decision is open\./)).toBeTruthy();
+  expect(within(ship).getByRole("button", { name: "Download all" })).toBeTruthy();
+  expect(ship.querySelectorAll("details.export-file:not([open])")).toHaveLength(2);
   expect(within(ship).getByText(/<img src=x onerror=alert\(1\)>/)).toBeTruthy();
   expect(ship.querySelector("img")).toBeNull();
   fireEvent.click(within(ship).getByRole("button", { name: "Copy main.tf" }));
@@ -595,20 +606,20 @@ test("exports the displayed version, shows findings as text, and ignores stale e
     expect(copy).toHaveBeenCalledWith("# TODO: configure providers\n<img src=x onerror=alert(1)>"),
   );
   expect(await within(ship).findByText("Copied main.tf.")).toBeTruthy();
-  expect(within(ship).getByText("Export complete.")).toBeTruthy();
+  expect(within(ship).getByText("Not validated.")).toBeTruthy();
   expect(within(ship).queryByText("Request ID: req-ship")).toBeNull();
   await act(async () => pending[2]?.(response(result("stale export"))));
   expect(screen.queryByText("stale export")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "New version" }));
   expect(screen.queryByText(/<img src=x onerror=alert\(1\)>/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
-  fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
+  fireEvent.click(screen.getByRole("button", create));
+  fireEvent.click(screen.getByRole("button", create));
   await act(async () => pending[5]?.(response(result("newest export"))));
   await act(async () => pending[4]?.(response(result("older export"))));
   expect(screen.getByText("newest export")).toBeTruthy();
   expect(screen.queryByText("older export")).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
+  fireEvent.click(screen.getByRole("button", create));
   vi.spyOn(window, "confirm").mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
   fireEvent.click(screen.getByRole("button", { name: "Start from other text" }));
@@ -659,17 +670,17 @@ test("ship errors do not hide another step's status", async () => {
   await screen.findByRole("navigation", { name: "System tools" });
   fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
   fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
-  await screen.findByText("Morph complete.");
+  await screen.findByText(/^The new version has 1 part\./);
   fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Export shown graph" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create files" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Export unavailable.");
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
   expect(screen.getByText("Request ID: ship-error")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
-  expect(screen.getByText("Morph complete.")).toBeTruthy();
+  expect(screen.getByText(/^The new version has 1 part\./)).toBeTruthy();
 });
 
-test("Escape after opening a part from a Test or Compare result returns to the tool button", async () => {
+test("a Test line shows its path, and Escape after opening a part from Compare returns to the tool button", async () => {
   const service = {
     id: "service",
     name: "Service",
@@ -683,6 +694,7 @@ test("Escape after opening a part from a Test or Compare result returns to the t
     "/api/stress/failure": {
       affected: [{ node_id: "service", status: "failed", path: ["service"] }],
       unknown: [],
+      total: 1,
       affected_count: 1,
       unaffected_count: 0,
     },
@@ -713,11 +725,17 @@ test("Escape after opening a part from a Test or Compare result returns to the t
   const test = within(tools).getByRole("button", { name: "Test" });
   test.focus();
   fireEvent.click(test);
-  fireEvent.click(screen.getByRole("button", { name: "Test failure" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Service (service)" }));
-  expect(await screen.findByRole("heading", { level: 3, name: "Service" })).toBeTruthy();
-  fireEvent.keyDown(window, { key: "Escape" });
-  expect(document.activeElement).toBe(test);
+  fireEvent.click(screen.getByRole("button", { name: /^What stops if something fails\?/ }));
+  fireEvent.click(
+    within(screen.getByRole("list", { name: "Parts" })).getByRole("button", { name: "Service" }),
+  );
+  expect(await screen.findByText("If Service goes down, 1 of 1 part stops.")).toBeTruthy();
+  const line = screen.getByRole("button", { name: /^Service/, pressed: false });
+  fireEvent.click(line);
+  expect(line.getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelector(".react-flow__node.impact-dimmed")).toBeNull();
+  fireEvent.click(line);
+  expect(line.getAttribute("aria-pressed")).toBe("false");
 
   fireEvent.click(within(tools).getByRole("button", { name: "Change" }));
   fireEvent.click(screen.getByRole("button", { name: "Create new version" }));
@@ -725,7 +743,8 @@ test("Escape after opening a part from a Test or Compare result returns to the t
   const compare = within(tools).getByRole("button", { name: "Compare" });
   compare.focus();
   fireEvent.click(compare);
-  fireEvent.click(await screen.findByRole("button", { name: "Service (service)" }));
+  const changed = await screen.findByRole("region", { name: "Changed" });
+  fireEvent.click(within(changed).getByRole("button", { name: /^Service/ }));
   expect(await screen.findByRole("heading", { level: 3, name: "Service" })).toBeTruthy();
   fireEvent.keyDown(window, { key: "Escape" });
   expect(document.activeElement).toBe(compare);

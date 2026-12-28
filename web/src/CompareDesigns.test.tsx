@@ -44,7 +44,8 @@ test("compares when opened, displays values, and selects the new version", async
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("button", { name: "What changed" })).toBeNull();
   expect(await screen.findByText(/kind: "old" → "new"/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Service (a)" }));
+  expect(screen.getByText("The new version changes 1 part.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Service/ }));
   expect(select).toHaveBeenCalledWith("a", "variant");
 });
 
@@ -78,4 +79,58 @@ test("ignores an older response after closing and reopening", async () => {
   await waitFor(() => expect(screen.getByText(/kind: "old" → "new"/)).toBeTruthy());
   await act(async () => pending[0]?.(response({ detail: "Old error" }, false)));
   expect(screen.queryByText(/Old error/)).toBeNull();
+});
+
+test("names a connection whose evidence changed, counts it and shows product icons", async () => {
+  const two: GraphData = {
+    nodes: [
+      { ...graph.nodes[0], id: "web", name: "Web shop", kind: "aws_ecs_service" },
+      { ...graph.nodes[0], id: "db", name: "Orders", kind: "custom_thing" },
+    ] as GraphData["nodes"],
+    connections: [
+      {
+        id: "c1",
+        source: "web",
+        target: "db",
+        evidence: { source: "input", status: "observed" },
+      },
+    ],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        nodes: { added: [], removed: [], changed: [{ id: "web", fields: {} }] },
+        connections: { added: [], removed: [], changed: [] },
+        evidence_changes: [
+          {
+            item_type: "connection",
+            id: "c1",
+            before: { source: "input", status: "observed" },
+            after: { source: "model", status: "inferred" },
+          },
+        ],
+      }),
+    ),
+  );
+  const catalog = new Map([
+    [
+      "aws_ecs_service",
+      {
+        capability: "runs" as const,
+        serviceName: "Amazon ECS",
+        productIcon: "/icons/aws/serverless_container.svg",
+      },
+    ],
+  ]);
+  const { container } = render(
+    <CompareDesigns original={two} variant={two} catalog={catalog} onSelect={() => {}} />,
+  );
+  const connections = await screen.findByRole("region", { name: "Connections" });
+  expect(connections.querySelector("li")?.textContent).toMatch(
+    /^Changed: Web shop needs OrdersNow inferred, not read/,
+  );
+  const icon = container.querySelector('img.part-icon[src="/icons/aws/serverless_container.svg"]');
+  expect(icon?.getAttribute("alt")).toBe("");
+  expect(icon?.nextElementSibling?.textContent).toBe("Amazon ECS");
 });

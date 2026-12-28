@@ -1,22 +1,38 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 
-test("saves, validates and restores stress questions and inputs", async ({ page }) => {
+const question = {
+  failure: /^What stops if something fails\?/,
+  compromise: /^What could an attacker reach\?/,
+  traffic: /^What if traffic grows\?/,
+};
+const pickPart = (page: Page, name: string) =>
+  page.getByRole("list", { name: "Parts" }).getByRole("button", { name, exact: true }).click();
+
+test("saves, validates and restores test questions and inputs", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Web shop on AWS" }).click();
   await page.getByRole("button", { name: "Test", exact: true }).click();
-  await page.getByLabel("Fail a").selectOption("region");
-  await page.getByLabel("Region name").fill("us-east-1");
+  await page.getByRole("button", { name: question.failure }).click();
+  await page.getByRole("button", { name: "Region us-east-1" }).click();
+  await expect(
+    page.getByRole("heading", { name: "If region us-east-1 goes down, 6 of 6 parts stop." }),
+  ).toBeVisible();
 
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const legacy = JSON.parse((await readFile((await (await download).path()) as string)).toString());
+  expect(legacy).toMatchObject({ failureType: "region", failureValue: "us-east-1" });
   delete legacy.question;
   delete legacy.multiplier;
 
-  await page.getByLabel("Question").selectOption("traffic");
-  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
-  await page.getByLabel("Traffic multiplier").fill("3.5");
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: question.traffic }).click();
+  await page.getByLabel("Your own number").fill("3.5");
+  await pickPart(page, "Shop");
+  await expect(
+    page.getByRole("heading", { name: /^If traffic to Shop grows 3\.5 times/ }),
+  ).toBeVisible();
   const trafficDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const traffic = JSON.parse(
@@ -35,14 +51,14 @@ test("saves, validates and restores stress questions and inputs", async ({ page 
       buffer: Buffer.from(JSON.stringify(design)),
     });
   page.on("dialog", (dialog) => dialog.accept());
-  await page.getByLabel("Question").selectOption("compromise");
   await open(traffic);
   await page.getByRole("button", { name: "Test", exact: true }).click();
-  await expect(page.getByLabel("Question")).toHaveValue("traffic");
-  await expect(page.getByLabel("Traffic multiplier")).toHaveValue("3.5");
-  await expect(page.getByLabel("Component", { exact: true })).toHaveValue("aws_ecs_service.shop");
-  await page.getByRole("button", { name: "Test traffic" }).click();
-  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await page.getByRole("button", { name: question.traffic }).click();
+  await expect(page.getByLabel("Your own number")).toHaveValue("3.5");
+  await pickPart(page, "Shop");
+  await expect(
+    page.getByRole("heading", { name: /^If traffic to Shop grows 3\.5 times/ }),
+  ).toBeVisible();
 
   await open({ ...traffic, question: "invalid" });
   await expect(page.getByRole("alert")).toContainText("invalid data");
@@ -51,17 +67,14 @@ test("saves, validates and restores stress questions and inputs", async ({ page 
   await open({ ...traffic, multiplier: 3 });
   await expect(page.getByRole("alert")).toContainText("invalid data");
   await open(legacy);
+  const legacyDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect(
+    JSON.parse((await readFile((await (await legacyDownload).path()) as string)).toString()),
+  ).toMatchObject({ question: "failure", failureType: "region", failureValue: "us-east-1" });
+
   await page.getByRole("button", { name: "Test", exact: true }).click();
-  await expect(page.getByLabel("Question")).toHaveValue("failure");
-  await expect(page.getByLabel("Fail a")).toHaveValue("region");
-  await expect(page.getByLabel("Region name")).toHaveValue("us-east-1");
-  await page.getByLabel("Question").selectOption("compromise");
-  await page.getByLabel("Question").selectOption("failure");
-  await expect(page.getByLabel("Fail a")).toHaveValue("node");
-  await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByText("Stress test complete.")).toBeVisible();
-  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
-  await page.getByLabel("Question").selectOption("compromise");
+  await page.getByRole("button", { name: question.compromise }).click();
   const compromiseDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const compromise = JSON.parse(
@@ -72,15 +85,14 @@ test("saves, validates and restores stress questions and inputs", async ({ page 
     failureType: "node",
     failureValue: "",
   });
-  await page.getByLabel("Question").selectOption("failure");
   await open(compromise);
   await page.getByRole("button", { name: "Test", exact: true }).click();
-  await expect(page.getByLabel("Question")).toHaveValue("compromise");
-  await page.getByRole("button", { name: "Test reach" }).click();
-  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await page.getByRole("button", { name: question.compromise }).click();
+  await pickPart(page, "Shop");
+  await expect(page.getByRole("heading", { name: /^If Shop is taken over/ })).toBeVisible();
 });
 
-test("wraps long stress results and receiver buttons on narrow screens", async ({ page }) => {
+test("wraps long test results and receiver buttons on narrow screens", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   const id = "component".repeat(30);
   const receiver = "receiver".repeat(30);
@@ -118,43 +130,77 @@ test("wraps long stress results and receiver buttons on narrow screens", async (
   await page.getByRole("textbox", { name: "Terraform" }).fill("A system");
   await page.getByRole("button", { name: "Show my system" }).click();
   await page.getByRole("button", { name: "Test", exact: true }).click();
-  await page.getByLabel("Question").selectOption("traffic");
-  await page.getByRole("button", { name: "Test traffic" }).click();
+  await page.getByRole("button", { name: question.traffic }).click();
+  await page.getByRole("list", { name: "Parts" }).getByRole("button").first().click();
   const stress = page.getByRole("complementary", { name: "test panel" });
-  await expect(stress.getByRole("button", { name: /Test traffic from/ })).toBeVisible();
+  await expect(stress.getByRole("button", { name: /^Test from/ })).toBeVisible();
   expect(await stress.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("asks both new stress questions against the server", async ({ page }, testInfo) => {
+test("asks all three test questions against the server", async ({ page }, testInfo) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Web shop on AWS" }).click();
   await page.getByRole("button", { name: "Test", exact: true }).click();
-  await page.getByLabel("Question").selectOption("compromise");
-  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
-  await page.getByRole("button", { name: "Test reach" }).click();
-  await expect(page.getByRole("heading", { name: "Limits" })).toBeVisible();
-  await expect(page.getByText("Reach is based on dependencies only.")).toBeVisible();
-  await expect(page.locator('.react-flow__node[data-id="aws_ecs_service.shop"]')).toContainText(
-    "Reachable",
+  const panel = page.getByRole("complementary", { name: "test panel" });
+  const shot = async (name: string) => {
+    await page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
+    await testInfo.attach(name, {
+      path: testInfo.outputPath(`${name}.png`),
+      contentType: "image/png",
+    });
+  };
+
+  await page.getByRole("button", { name: question.failure }).click();
+  await node(page, "aws_db_instance.orders").click();
+  await expect(
+    panel.getByRole("heading", { name: "If Orders goes down, 2 of 6 parts stop." }),
+  ).toBeVisible();
+  await expect(panel.locator(".answer-count i")).toHaveCount(6);
+  await expect(panel.getByText("Needs Orders")).toBeVisible();
+  await expect(node(page, "aws_ecs_service.shop").locator(".part-tag")).toHaveText("Stops");
+  await expect(node(page, "aws_db_instance.orders").locator(".part-tag")).toHaveText("Off");
+  await expect(node(page, "aws_ecs_service.shop").locator(".graph-node")).toHaveClass(/impact-bad/);
+  await expect(page.locator(".react-flow__edge.edge-hot")).toHaveCount(1);
+  await expect(node(page, "aws_lb.front_door").locator(".graph-node")).toHaveClass(/impact-dimmed/);
+  const shop = panel.getByRole("button", { name: /^Shop/ });
+  await shop.click();
+  await expect(shop).toHaveAttribute("aria-pressed", "true");
+  await expect(node(page, "aws_ecs_service.shop").locator(".graph-node")).not.toHaveClass(
+    /impact-dimmed/,
   );
-  await page.getByLabel("Question").selectOption("traffic");
-  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
-  await page.getByLabel("Traffic multiplier").fill("3");
-  await page.getByRole("button", { name: "Test traffic" }).click();
-  await expect(page.getByRole("heading", { name: "Assumption" })).toBeVisible();
-  await expect(page.getByText(/multiplier is passed on unchanged/)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Results in server order" })).toBeVisible();
-  await page
-    .getByRole("button", { name: /Test traffic from/ })
-    .first()
-    .click();
-  await expect(page.getByText(/Stress test complete/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("stress.png") });
-  await testInfo.attach("stress", {
-    path: testInfo.outputPath("stress.png"),
-    contentType: "image/png",
-  });
+  await expect(node(page, "aws_lb.front_door").locator(".graph-node")).toHaveClass(/impact-dimmed/);
+  await shot("failure");
+
+  await panel.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: question.compromise }).click();
+  await pickPart(page, "Shop");
+  await expect(
+    panel.getByRole("heading", {
+      name: "If Shop is taken over, an attacker could reach 4 other parts, and 3 of them hold something sensitive.",
+    }),
+  ).toBeVisible();
+  await expect(panel.getByRole("region", { name: "Holds something sensitive" })).toBeVisible();
+  await panel.getByText("What this does not check").click();
+  await expect(panel.getByText("Reach is based on dependencies only.")).toBeVisible();
+  await expect(node(page, "aws_ecs_service.shop").locator(".part-tag")).toHaveText("Taken over");
+  await shot("compromise");
+
+  await panel.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: question.traffic }).click();
+  await panel.getByRole("button", { name: "5 times" }).click();
+  await pickPart(page, "Front door");
+  await expect(
+    panel.getByRole("heading", { name: /^If traffic to Front door grows 5 times/ }),
+  ).toBeVisible();
+  await panel.getByText("What this does not check").click();
+  await expect(panel.getByText(/multiplier is passed on unchanged/)).toBeVisible();
+  await expect(panel.getByRole("region", { name: "May also receive this traffic" })).toBeVisible();
+  await shot("traffic");
+  await panel.getByRole("button", { name: "Test from Shop" }).click();
+  await expect(
+    panel.getByRole("heading", { name: /^If traffic to Shop grows 5 times/ }),
+  ).toBeVisible();
 });
 
 const tools = (page: Page) => page.getByRole("navigation", { name: "System tools" });
@@ -175,7 +221,7 @@ async function openMenuItem(page: Page, name: string) {
 async function createNewVersion(page: Page) {
   await tools(page).getByRole("button", { name: "Change" }).click();
   await page.getByRole("button", { name: "Create new version" }).click();
-  await expect(page.getByText("Morph complete.")).toBeVisible();
+  await expect(page.getByText(/parts? moves? to Azure\./)).toBeVisible();
 }
 
 test("reads descriptions and diagrams, handles 503 and cancellation, and saves without images", async ({
@@ -316,30 +362,34 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   await createNewVersion(page);
   expect(comparisons).toBe(0);
   await tools(page).getByRole("button", { name: "Compare" }).click();
-  await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "What changed" })).toHaveCount(0);
+  const changed = page.getByRole("region", { name: "Changed", exact: true });
   await expect(
-    page.getByRole("region", { name: "What changed" }).getByText(/aws_ecs_service.*azurerm/),
+    page.getByRole("heading", { name: "The new version changes 6 parts." }),
   ).toBeVisible();
+  await expect(page.getByRole("button", { name: "What changed" })).toHaveCount(0);
+  const shopChange = changed.locator(".answer-line").filter({ hasText: "Shop" });
+  await expect(shopChange.getByText(/aws_ecs_service.*azurerm/)).toBeHidden();
+  await shopChange.getByText("Details", { exact: true }).click();
+  await expect(shopChange.getByText(/aws_ecs_service.*azurerm/)).toBeVisible();
   expect(comparisons).toBe(1);
   await versions(page).getByRole("button", { name: "Original" }).click();
   await expect(versions(page).getByRole("button", { name: "Original" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await page.getByRole("button", { name: /\(aws_ecs_service.shop\)/ }).click();
+  await changed.getByRole("button", { name: "Shop", exact: true }).click();
   await expect(versions(page).getByRole("button", { name: "New version" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await expect(page.locator("#selected-node-title")).toContainText("shop");
+  await expect(page.locator("#selected-node-title")).toHaveText("Shop");
   await tools(page).getByRole("button", { name: "Test" }).click();
-  await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
-  await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await page.getByRole("button", { name: question.failure }).click();
+  await pickPart(page, "Shop");
+  await expect(page.getByRole("heading", { name: /^If Shop goes down/ })).toBeVisible();
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  await page.getByRole("button", { name: "Export shown graph" }).click();
-  await expect(page.getByText("Export complete.")).toBeVisible();
+  await page.getByRole("button", { name: "Create files" }).click();
+  await expect(page.getByRole("button", { name: "Download all" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("studio-compare.png") });
   await testInfo.attach("studio-compare", {
     path: testInfo.outputPath("studio-compare.png"),
@@ -379,17 +429,16 @@ test("compares, saves and reopens a design without storing it", async ({ page },
     "true",
   );
   await tools(page).getByRole("button", { name: "Test" }).click();
-  await expect(page.getByLabel("Fail a")).toHaveValue("node");
-  await expect(page.getByLabel("Component", { exact: true })).toHaveValue("aws_ecs_service.shop");
-  await expect(page.getByText("Stress test complete.")).toHaveCount(0);
-  await expect(page.getByText("Export complete.")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "What do you want to know?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^If Shop goes down/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Download all" })).toHaveCount(0);
   await tools(page).getByRole("button", { name: "Change" }).click();
-  await expect(page.getByText("New version: Cloud morph · AZURE")).toBeVisible();
+  await expect(page.getByText("6 of 6 parts move to Azure.")).toBeVisible();
   await tools(page).getByRole("button", { name: "Compare" }).click();
-  await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Changed", exact: true })).toBeVisible();
   await createNewVersion(page);
   await tools(page).getByRole("button", { name: "Compare" }).click();
-  await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Changed", exact: true })).toBeVisible();
   page.once("dialog", (dialog) => dialog.accept());
   await openMenuItem(page, "Start from other text");
   await expect(page.getByRole("textbox", { name: "Terraform" })).toHaveValue(saved.terraform);
@@ -437,7 +486,7 @@ test("refuses hostile files without losing work and asks before replacing it", a
       }),
     ),
   );
-  await expect(page.getByRole("alert")).toContainText("invalid graph");
+  await expect(page.getByRole("alert")).toContainText("invalid system");
   await upload(Buffer.alloc(5 * 1024 * 1024 + 1));
   await expect(page.getByRole("alert")).toContainText("larger than 5 MB");
   await expect(page.getByRole("textbox", { name: "Description" })).toHaveValue("unsaved work");
@@ -479,7 +528,7 @@ test("refuses hostile files without losing work and asks before replacing it", a
   await expect(tools(page)).toBeVisible();
 });
 
-test("captures Terraform, compares a cloud morph and explains a failure", async ({
+test("captures Terraform, moves it to another cloud and explains a failure", async ({
   page,
 }, testInfo) => {
   await page.goto("/");
@@ -500,15 +549,19 @@ resource "aws_cloudwatch_metric_alarm" "alarm" {}
   await page.getByRole("button", { name: /to check$/ }).click();
   await expect(page.getByText(/module block was not expanded/)).toBeVisible();
   await createNewVersion(page);
-  await expect(page.getByText("New version: Cloud morph · AZURE")).toBeVisible();
+  const moved = "2 of 3 parts move to Azure. 1 has no match.";
+  await expect(page.getByText(moved)).toBeVisible();
+  const groups = page.locator(".change-summary .answer-group h4");
+  await expect(groups).toHaveText(["No match", "Needs changes"]);
+  await expect(page.getByText("Function handlers, trigger bindings")).toBeVisible();
   await page.getByLabel("Cloud", { exact: true }).selectOption("gcp");
-  await expect(page.getByText("New version: Cloud morph · AZURE")).toBeVisible();
+  await expect(page.getByText(moved)).toBeVisible();
   await expect(node(page, "aws_iam_role.application").locator(".verdict-badge")).toHaveText(
     "Check",
   );
   await expect(
     node(page, "aws_cloudwatch_metric_alarm.alarm").locator(".verdict-badge"),
-  ).toHaveText("Unsupported");
+  ).toHaveText("No match");
   const kindOf = async (id: string) => {
     await node(page, id).click();
     return page.locator(".node-details");
@@ -525,33 +578,35 @@ resource "aws_cloudwatch_metric_alarm" "alarm" {}
     "azurerm_linux_function_app",
   );
   await tools(page).getByRole("button", { name: "Test" }).click();
-  await page.getByLabel("Component", { exact: true }).selectOption("aws_iam_role.application");
-  await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await page.getByRole("button", { name: question.failure }).click();
+  await node(page, "aws_iam_role.application").click();
+  await expect(
+    page.getByRole("heading", { name: "If Application goes down, 2 of 3 parts stop." }),
+  ).toBeVisible();
   await expect(node(page, "aws_lambda_function.application").locator(".graph-node")).toHaveClass(
-    /impact-failed/,
+    /impact-bad/,
   );
   await openMenuItem(page, "View as a list");
   const component = page
     .getByRole("list", { name: "Components" })
     .getByRole("listitem")
-    .filter({ hasText: "azurerm_linux_function_app" })
+    .filter({ hasText: "Azure Functions" })
     .getByRole("button", { name: "Application" });
   await component.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByText(/Failure path:/)).toBeVisible();
-  await expect(page.getByText("Differences", { exact: true })).toBeVisible();
+  await expect(page.locator(".node-details")).toContainText("Stops: Needs Application.");
+  await expect(page.locator(".node-details")).toContainText("When it moves");
   await page.screenshot({ path: testInfo.outputPath("studio-failure.png") });
   await testInfo.attach("studio-failure", {
     path: testInfo.outputPath("studio-failure.png"),
     contentType: "image/png",
   });
   await tools(page).getByRole("button", { name: "Test" }).click();
-  await page.getByLabel("Fail a").selectOption("region");
+  await page.getByRole("button", { name: "Clear" }).click();
   await expect(
     node(page, "aws_lambda_function.application").locator(".graph-node"),
-  ).not.toHaveClass(/impact-failed/);
-  await expect(page.getByText(/affected;.*unaffected/)).toHaveCount(0);
+  ).not.toHaveClass(/impact-bad/);
+  await expect(page.getByRole("heading", { name: /goes down/ })).toHaveCount(0);
 });
 
 test("invalid Terraform keeps the input and can be retried", async ({ page }) => {
@@ -608,12 +663,18 @@ test("exports the displayed cloud variant and original from the real server", as
   expect(canvas).not.toBeNull();
   expect((canvas?.y ?? 0) + (canvas?.height ?? 0)).toBeLessThanOrEqual(720);
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  await page.getByRole("button", { name: "Export shown graph" }).click();
-  await expect(page.getByText("Export complete.")).toBeVisible();
+  await page.getByRole("button", { name: "Create files" }).click();
   const ship = page.getByRole("region", { name: "Export" });
-  await expect(ship.getByText(/TODO: configure required settings/).first()).toBeVisible();
-  await expect(ship.getByRole("region", { name: "main.tf" })).toContainText("azurerm_");
-  await expect(ship.getByRole("region", { name: "decision.md" })).toBeVisible();
+  await expect(ship.getByText(/starting point to review, not ready to deploy/)).toBeVisible();
+  await expect(ship.getByText(/^\d+ decisions? (is|are) open\./)).toBeVisible();
+  const file = (name: string) =>
+    ship
+      .locator("details.export-file")
+      .filter({ has: page.locator("summary", { hasText: new RegExp(`^${name}`) }) });
+  await expect(file("decision.md")).toBeVisible();
+  await expect(ship.getByRole("button", { name: "Download main.tf" })).toBeHidden();
+  await file("main.tf").locator("summary").click();
+  await expect(file("main.tf")).toContainText("azurerm_");
   const download = page.waitForEvent("download");
   await ship.getByRole("button", { name: "Download main.tf" }).click();
   expect((await download).suggestedFilename()).toBe("main.tf");
@@ -623,26 +684,29 @@ test("exports the displayed cloud variant and original from the real server", as
     contentType: "image/png",
   });
   await versions(page).getByRole("button", { name: "Original" }).click();
-  await expect(ship.getByRole("region", { name: "main.tf" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Export shown graph" }).click();
-  await expect(ship.getByRole("region", { name: "main.tf" })).toContainText("aws_ecs_service");
+  await expect(file("main.tf")).toHaveCount(0);
+  await page.getByRole("button", { name: "Create files" }).click();
+  await expect(file("main.tf")).toContainText("aws_ecs_service");
 });
 
-test("agent-ready morph and location failures use the captured graph", async ({ page }) => {
+test("making it ready for AI agents explains each added part, and region failures use it", async ({
+  page,
+}) => {
   await showWebShop(page);
   await tools(page).getByRole("button", { name: "Change" }).click();
-  await page.getByLabel("Change", { exact: true }).selectOption("agent-ready");
+  await page.getByRole("button", { name: /^Make it ready for AI agents/ }).click();
   await page.getByRole("button", { name: "Create new version" }).click();
-  await expect(page.getByText("Morph complete.")).toBeVisible();
+  await expect(page.getByText("8 parts are added to make it ready for AI agents.")).toBeVisible();
+  await expect(
+    page.getByText("Run agents in a dedicated runtime with scoped actions."),
+  ).toBeVisible();
   const runtime = page.locator(".react-flow__node").filter({ hasText: "Agent runtime" });
   await expect(runtime).toContainText("Added");
   await tools(page).getByRole("button", { name: "Test" }).click();
-  await expect(page.getByRole("option", { name: "Zone" })).toBeDisabled();
-  await expect(page.getByText(/Zone failures need zone information/)).toBeVisible();
-  await page.getByLabel("Fail a").selectOption("region");
-  await page.getByLabel("Region name").fill("us-east-1");
-  await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await page.getByRole("button", { name: question.failure }).click();
+  await expect(page.getByRole("list", { name: "Zones" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Region us-east-1" }).click();
+  await expect(page.getByRole("region", { name: "Unknown location" })).toBeVisible();
   await expect(runtime).toContainText("Unknown location");
 });
 
@@ -652,15 +716,16 @@ test("the Studio workflow fits 320px", async ({ page }, testInfo) => {
   await createNewVersion(page);
   await tools(page).getByRole("button", { name: "Compare" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Changed", exact: true })).toBeVisible();
   await tools(page).getByRole("button", { name: "Test" }).click();
-  await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await page.getByRole("button", { name: question.failure }).click();
+  await pickPart(page, "Shop");
+  await expect(page.getByRole("heading", { name: /^If Shop goes down/ })).toBeVisible();
   await page.getByRole("button", { name: "Export", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Export shown graph" }).focus();
+  await page.getByRole("button", { name: "Create files" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Export complete.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download all" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
@@ -734,8 +799,9 @@ test("the web shop graph supports mouse selection, search, and its list", async 
   await page.getByRole("button", { name: "Zoom to fit" }).click();
   await node(page, "aws_ecs_service.shop").click();
   await expect(page.getByRole("heading", { level: 3, name: "shop" })).toBeVisible();
-  await expect(page.getByText(/Evidence: Observed —/)).toBeVisible();
-  await expect(page.getByRole("heading", { level: 4, name: "Depends on" })).toBeVisible();
+  await expect(page.getByText("Read from your input.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 4, name: "Needs", exact: true })).toBeVisible();
+  await expect(page.locator(".node-details details")).not.toHaveAttribute("open");
 
   await tools(page).getByRole("button", { name: "Search" }).click();
   await expect(page.getByLabel("Search by name or kind")).toBeFocused();
@@ -795,24 +861,50 @@ test("arrow keys move between parts and Enter opens the focused part", async ({ 
   expect(id).not.toBe("aws_ecs_service.shop");
   expect((await focused.boundingBox())?.x).toBeGreaterThan(before?.x ?? 0);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 3, name: id?.split(".")[1] })).toBeVisible();
+  const name = (id?.split(".")[1] ?? "").replaceAll("_", " ");
+  await expect(page.getByRole("heading", { level: 3, name, exact: false })).toBeVisible();
 });
 
-test("Escape after opening a part from a test result returns to the Test button", async ({
+test("Enter on a part moves the focus into its panel and Escape returns it to the part", async ({
   page,
 }) => {
   await showWebShop(page);
-  const testButton = tools(page).getByRole("button", { name: "Test" });
-  await testButton.focus();
+  const shop = node(page, "aws_ecs_service.shop");
+  await shop.focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Test failure" }).click();
-  const result = page.getByRole("listitem").getByRole("button").first();
-  await result.focus();
-  await page.keyboard.press("Enter");
-  await expect(page.locator(".node-details")).toBeVisible();
+  const heading = page.getByRole("heading", { level: 3, name: "Shop" });
+  await expect(heading).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator(".node-details")).toHaveCount(0);
-  await expect(testButton).toBeFocused();
+  await expect(shop).toBeFocused();
+  await page.waitForTimeout(100);
+  expect(
+    await page.evaluate(
+      () => (document.activeElement as HTMLElement | null)?.getAttribute("data-id") ?? "body",
+    ),
+  ).toBe("aws_ecs_service.shop");
+});
+
+test("in a test, a part is picked by clicking it and a line shows its path", async ({ page }) => {
+  await showWebShop(page);
+  await tools(page).getByRole("button", { name: "Test" }).click();
+  await page.getByRole("button", { name: question.failure }).click();
+  await node(page, "aws_sqs_queue.paid_orders").click();
+  const panel = page.getByRole("complementary", { name: "test panel" });
+  await expect(
+    panel.getByRole("heading", { name: "If Paid orders goes down, 3 of 6 parts stop." }),
+  ).toBeVisible();
+  await expect(page.locator(".node-details")).toHaveCount(0);
+  const line = panel.getByRole("button", { name: /^Send receipt/ });
+  await expect(line).toContainText("Needs Paid orders");
+  await line.click();
+  await expect(line).toHaveAttribute("aria-pressed", "true");
+  await expect(node(page, "aws_ecs_service.shop").locator(".graph-node")).toHaveClass(
+    /impact-dimmed/,
+  );
+  await expect(
+    node(page, "aws_lambda_function.send_receipt").locator(".graph-node"),
+  ).not.toHaveClass(/impact-dimmed/);
 });
 
 test("crossing 700 pixels shows the first or the selected part again", async ({ page }) => {
@@ -851,7 +943,8 @@ test("a long part name takes one line and ends with an ellipsis", async ({ page 
   await page.getByRole("button", { name: "Show my system" }).click();
   await expect(tools(page)).toBeVisible();
   const part = node(page, `aws_sqs_queue.${name}`);
-  await expect(part).toHaveAttribute("aria-label", new RegExp(`^${name}, `));
+  const readable = `O${name.slice(1).replaceAll("_", " ")}`;
+  await expect(part).toHaveAttribute("aria-label", new RegExp(`^${readable}, `));
   const title = part.locator(".graph-node-name");
   const style = await title.evaluate((element) => {
     const computed = getComputedStyle(element);
@@ -865,7 +958,9 @@ test("a long part name takes one line and ends with an ellipsis", async ({ page 
   });
   expect(style).toEqual({ lines: 1, clipped: true, overflow: "ellipsis" });
   await part.click();
-  await expect(page.getByRole("heading", { level: 3, name })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: readable })).toBeVisible();
+  await page.locator(".node-details details summary").click();
+  await expect(page.locator(".node-details details")).toContainText(name);
 });
 
 test("the saved message does not cover the zoom controls and can be closed", async ({ page }) => {
@@ -960,9 +1055,9 @@ test("a phone opens the web shop with its first parts below the menu", async ({
   await page.screenshot({ path: testInfo.outputPath("phone-canvas.png") });
 
   await page.getByRole("button", { name: "Test", exact: true }).click();
-  await page.getByLabel("Component", { exact: true }).selectOption("aws_db_instance.orders");
-  await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await page.getByRole("button", { name: question.failure }).click();
+  await pickPart(page, "Orders");
+  await expect(page.getByRole("heading", { name: /^If Orders goes down/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Zoom to fit" })).toBeHidden();
   const panel = page.getByRole("complementary", { name: "test panel" });
   await expect(async () => {
@@ -987,7 +1082,6 @@ test("the event pipeline moved to Azure keeps cards, list and comparison readabl
   await page.getByRole("button", { name: "Event pipeline on Google Cloud" }).click();
   await expect(tools(page)).toBeVisible();
   await createNewVersion(page);
-  await expect(page.getByText("New version: Cloud morph · AZURE")).toBeVisible();
 
   const cards = page.locator(".react-flow__node .graph-node");
   await expect(cards.first()).toBeVisible();
@@ -1000,7 +1094,7 @@ test("the event pipeline moved to Azure keeps cards, list and comparison readabl
   }
   const checked = page.locator(".react-flow__node").filter({ hasText: "Check" }).first();
   await checked.click();
-  await expect(page.locator(".node-details")).toContainText("Works With Changes");
+  await expect(page.locator(".node-details")).toContainText("which works with these differences");
 
   let failures = 1;
   await page.route("**/api/compare", async (route) => {
@@ -1014,7 +1108,7 @@ test("the event pipeline moved to Azure keeps cards, list and comparison readabl
   const comparison = page.getByRole("region", { name: "What changed" });
   await expect(comparison.getByRole("alert")).toContainText("Comparison failed.");
   await comparison.getByRole("button", { name: "Try comparison again" }).click();
-  await expect(comparison.getByRole("heading", { name: "Changed components" })).toBeVisible();
+  await expect(comparison.getByRole("region", { name: "Changed", exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 320, height: 800 });
   await openMenuItem(page, "View as a list");
@@ -1075,3 +1169,115 @@ test("services show their real product icons and unknown parts a neutral one", a
   await expect(node(page, "random_id.suffix").locator("img")).toHaveCount(0);
   await expect(node(page, "random_id.suffix").locator(".capability-tile svg")).toBeVisible();
 });
+
+test("the list, the part panel and the answers show the same 24 pixel product icon", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("textbox")
+    .fill('resource "aws_sqs_queue" "orders" {}\nresource "random_id" "suffix" {}');
+  await page.getByRole("button", { name: "Show my system" }).click();
+  const expectIcon = async (scope: ReturnType<Page["locator"]>) => {
+    const icon = scope.locator('img.part-icon[src="/icons/aws/queue.svg"]').first();
+    await expect(icon).toHaveAttribute("alt", "");
+    await expect(icon.locator("xpath=following-sibling::span[1]")).toHaveText(/^Amazon SQS\b/);
+    const box = await icon.boundingBox();
+    expect(Math.round(box?.width ?? 0)).toBe(24);
+    expect(Math.round(box?.height ?? 0)).toBe(24);
+  };
+
+  await openMenuItem(page, "View as a list");
+  const list = page.getByRole("list", { name: "Components" });
+  await expectIcon(list);
+  await expect(list.locator("svg.part-icon")).toHaveCount(1);
+  await expect(list.locator("img.part-icon")).toHaveCount(1);
+
+  await node(page, "aws_sqs_queue.orders").click();
+  await expectIcon(page.locator(".node-details"));
+
+  await tools(page).getByRole("button", { name: "Test", exact: true }).click();
+  await page.getByRole("button", { name: question.failure }).click();
+  await pickPart(page, "Orders");
+  await expectIcon(page.getByRole("complementary", { name: "test panel" }));
+});
+
+for (const { width, height } of [
+  { width: 1440, height: 860 },
+  { width: 390, height: 844 },
+]) {
+  test(`after reading a description at ${width} pixels, the first card is below the menu, the dock and the things to check`, async ({
+    page,
+  }, testInfo) => {
+    const evidence = { source: "description", status: "inferred" };
+    const part = (id: string, kind: string) => ({
+      id,
+      name: id,
+      kind,
+      provider: kind === "unknown" ? "other" : "aws",
+      region: null,
+      evidence,
+    });
+    await page.setViewportSize({ width, height });
+    await page.route("**/api/capture/description", (route) =>
+      route.fulfill({
+        json: {
+          nodes: [
+            part("web", "aws_ecs_service"),
+            part("jobs", "aws_sqs_queue"),
+            part("orders", "unknown"),
+          ],
+          connections: [
+            { id: "c1", source: "web", target: "jobs", evidence },
+            { id: "c2", source: "web", target: "orders", evidence },
+          ],
+          warnings: ["Check the queue."],
+        },
+      }),
+    );
+    await page.goto("/");
+    await page.getByRole("textbox", { name: "Terraform" }).fill("A web app that queues jobs");
+    await page.getByRole("button", { name: "Show my system" }).click();
+    const check = page.getByRole("button", { name: /things? to check$/ });
+    await expect(check).toBeVisible();
+    const nodes = page.locator(".react-flow__node");
+    await expect(nodes).toHaveCount(3);
+    const covers = [
+      page.getByRole("button", { name: "Archmorph menu" }),
+      tools(page),
+      check,
+      page.locator(".workspace-actions"),
+    ];
+    await expect(async () => {
+      const boxes = await Promise.all((await nodes.all()).map((item) => item.boundingBox()));
+      const first = boxes.reduce((top, box) => (box && (!top || box.y < top.y) ? box : top));
+      if (!first) throw new Error("A part has no bounds");
+      expect(first.x).toBeGreaterThanOrEqual(0);
+      expect(first.x + first.width).toBeLessThanOrEqual(width);
+      expect(first.y + first.height).toBeLessThanOrEqual(height);
+      for (const cover of covers) {
+        const box = await cover.boundingBox();
+        if (!box) throw new Error("A control has no bounds");
+        const apart =
+          first.x >= box.x + box.width ||
+          box.x >= first.x + first.width ||
+          first.y >= box.y + box.height ||
+          box.y >= first.y + first.height;
+        expect(apart).toBe(true);
+      }
+    }).toPass();
+    await page.screenshot({ path: testInfo.outputPath(`description-${width}.png`) });
+
+    await page.getByRole("button", { name: "Archmorph menu" }).click();
+    for (const item of await page.locator(".menu-popover button").all()) {
+      const covered = await item.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return !element.contains(top);
+      });
+      expect(covered, (await item.textContent()) ?? "").toBe(false);
+    }
+    await page.getByRole("button", { name: "View as a list", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Components" })).toBeVisible();
+  });
+}

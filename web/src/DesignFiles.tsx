@@ -18,6 +18,8 @@ export type MorphResult = {
   graph: GraphData;
   report?: { entries: MorphEntry[] };
   added?: { node_id: string; risk: string; control: string }[];
+  /** The cloud chosen when this version was made. */
+  cloud?: Cloud;
 };
 
 export type Design = {
@@ -48,6 +50,8 @@ const strings = (value: unknown): value is string[] =>
 
 function isMorph(value: unknown): value is MorphResult {
   if (!isRecord(value) || !isGraph(value.graph)) return false;
+  if (value.cloud !== undefined && !["aws", "azure", "gcp"].includes(value.cloud as string))
+    return false;
   if (
     value.report !== undefined &&
     (!isRecord(value.report) ||
@@ -174,7 +178,7 @@ export function DesignFiles({
       } else if (!isRecord(data) || data.formatVersion !== 1) {
         fail("Unsupported design format version.");
       } else if (!isDesign(data)) {
-        fail("This design contains invalid data or an invalid graph.");
+        fail("This design contains invalid data or an invalid system.");
       } else {
         saved.current = JSON.stringify({
           formatVersion: data.formatVersion,

@@ -69,7 +69,8 @@ export function Workspace({
       openerCaptured.current = false;
       if (!["details", "list", "search"].includes(panel)) panelRef.current?.focus();
     } else if (previousPanel.current && !panel) {
-      trigger.current?.focus();
+      // A part that was opened from the canvas has already taken the focus back.
+      if (!document.activeElement?.closest(".react-flow__node")) trigger.current?.focus();
       trigger.current = null;
     }
     previousPanel.current = panel;
