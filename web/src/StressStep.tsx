@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, FlaskConical, Gauge, ShieldAlert, Unplug } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   type Answer,
   type FailureType,
@@ -202,7 +202,9 @@ export function StressStep({
   const choice = choices.find((item) => item.question === question) ?? choices[0];
   const summary = graph && stress ? summarize(graph, stress) : null;
   const canPick = question !== "traffic" || validMultiplier(multiplier);
-  const custom = !["2", "5", "10"].includes(multiplier);
+  // Typing a preset value such as 10 keeps it in the field instead of clearing it.
+  const [typing, setTyping] = useState(false);
+  const custom = typing || !["2", "5", "10"].includes(multiplier);
   const titleRef = useRef<HTMLHeadingElement & HTMLParagraphElement>(null);
   const shownStage = useRef(stage);
   useEffect(() => {
@@ -257,8 +259,11 @@ export function StressStep({
                 <button
                   key={value}
                   type="button"
-                  aria-pressed={multiplier === value}
-                  onClick={() => onMultiplier(value)}
+                  aria-pressed={!custom && multiplier === value}
+                  onClick={() => {
+                    setTyping(false);
+                    onMultiplier(value);
+                  }}
                 >
                   {value} times
                 </button>
@@ -273,7 +278,10 @@ export function StressStep({
               step="any"
               value={custom ? multiplier : ""}
               aria-describedby="multiplier-hint"
-              onChange={(event) => onMultiplier(event.target.value)}
+              onChange={(event) => {
+                setTyping(true);
+                onMultiplier(event.target.value);
+              }}
             />
             <p id="multiplier-hint" role={canPick ? undefined : "alert"}>
               {canPick

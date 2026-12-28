@@ -129,6 +129,7 @@ export function plural(count: number, one: string, many: string) {
 }
 
 const inferredNote = "Based on something that was inferred, not read. Check it.";
+const inferredPartNote = "Inferred, not read. Check it.";
 
 // True when a part or a connection along the path was inferred rather than read.
 function inferred(graph: GraphData, path: string[]) {
@@ -462,6 +463,7 @@ export function changeSummary(
 ): ChangeSummary {
   const name = namer(variant.graph);
   const nodes = new Map(variant.graph.nodes.map((node) => [node.id, node]));
+  const inferredPart = (id: string) => nodes.get(id)?.evidence.status === "inferred";
   if (variant.report) {
     const entries = variant.report.entries;
     const moved = entries.filter(
@@ -473,7 +475,7 @@ export function changeSummary(
       id: entry.node_id,
       name: name(entry.node_id),
       reason,
-      notes,
+      notes: inferredPart(entry.node_id) ? [...notes, inferredPartNote] : notes,
       path: [entry.node_id],
     });
     const unsupported = entries.filter((entry) => entry.verdict === "unsupported");
@@ -543,7 +545,7 @@ export function changeSummary(
               id: part.node_id,
               name: name(part.node_id),
               reason: nodes.get(part.node_id)?.evidence.source ?? "",
-              notes: [],
+              notes: inferredPart(part.node_id) ? [inferredPartNote] : [],
               path: [part.node_id],
             })),
           },

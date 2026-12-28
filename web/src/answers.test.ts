@@ -354,6 +354,40 @@ test("change: explains each part added for AI agents in one sentence", () => {
   );
   expect(summary.sentence).toBe("1 part is added to make it ready for AI agents.");
   expect(summary.groups[0]?.lines[0]?.reason).toBe("Run agents in a dedicated runtime.");
+  expect(summary.groups[0]?.lines[0]?.notes).toEqual(["Inferred, not read. Check it."]);
+});
+
+test("change: a part matched from the catalog says it was inferred", () => {
+  const summary = changeSummary(
+    {
+      graph: {
+        ...graph,
+        nodes: graph.nodes.map((node) =>
+          node.id === "shop"
+            ? { ...node, provider: "azure" as const, evidence: { ...read, status: "inferred" } }
+            : node,
+        ),
+      },
+      cloud: "azure",
+      report: {
+        entries: [
+          {
+            node_id: "shop",
+            original_kind: "a",
+            new_kind: "b",
+            verdict: "works_with_changes",
+            differences: ["Scaling differs."],
+            location_required: true,
+          },
+        ],
+      },
+    },
+    "azure",
+  );
+  expect(summary.groups[0]?.lines[0]?.notes).toEqual([
+    "Scaling differs.",
+    "Inferred, not read. Check it.",
+  ]);
 });
 
 test("change: does not claim what changed when the reply has no details", () => {

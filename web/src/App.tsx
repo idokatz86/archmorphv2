@@ -312,7 +312,12 @@ export function App() {
   const paths: HighlightPath[] = [];
   for (const line of summary?.groups.flatMap((group) => group.lines) ?? []) {
     if (!line.tag) continue;
-    annotations[line.id] = { ...annotations[line.id], tag: line.tag, reason: line.reason };
+    annotations[line.id] = {
+      ...annotations[line.id],
+      tag: line.tag,
+      reason: line.reason,
+      notes: line.notes,
+    };
     paths.push({ path: line.path, tone: tagInfo[line.tag].tone });
   }
   const focusPath =

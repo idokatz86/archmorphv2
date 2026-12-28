@@ -78,6 +78,7 @@ export type NodeAnnotation = {
   locationRequired?: boolean;
   tag?: TagKind;
   reason?: string;
+  notes?: string[];
 };
 
 const evidenceWords: Record<EvidenceStatus, string> = {
@@ -256,7 +257,7 @@ export function PartProduct({ node, catalog }: { node?: GraphNode; catalog?: Cat
   return (
     <span className="part-product">
       <PartIcon match={match} />
-      <span>{match?.serviceName ?? node.kind}</span>
+      <span>{match?.serviceName ?? "Unknown type"}</span>
     </span>
   );
 }
@@ -940,17 +941,19 @@ export function GraphView({
   const graphData: GraphData = valid ? graph : { nodes: [], connections: [] };
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const visibleGraphNodes = useMemo(
-    () =>
-      graphData.nodes.filter(
-        (node) =>
-          !normalizedQuery ||
-          node.name.toLocaleLowerCase().includes(normalizedQuery) ||
-          node.kind.toLocaleLowerCase().includes(normalizedQuery) ||
-          readable(node.kind).toLocaleLowerCase().includes(normalizedQuery),
-      ),
-    [graphData.nodes, normalizedQuery],
-  );
+  // A path chosen in an answer stays visible even when a search would hide its parts.
+  const focusIds = focusPath?.path.join("\n") ?? "";
+  const visibleGraphNodes = useMemo(() => {
+    const keep = new Set(focusIds ? focusIds.split("\n") : []);
+    return graphData.nodes.filter(
+      (node) =>
+        !normalizedQuery ||
+        keep.has(node.id) ||
+        node.name.toLocaleLowerCase().includes(normalizedQuery) ||
+        node.kind.toLocaleLowerCase().includes(normalizedQuery) ||
+        readable(node.kind).toLocaleLowerCase().includes(normalizedQuery),
+    );
+  }, [graphData.nodes, normalizedQuery, focusIds]);
   const visibleIds = useMemo(
     () => new Set(visibleGraphNodes.map((node) => node.id)),
     [visibleGraphNodes],
@@ -1118,6 +1121,12 @@ export function GraphView({
             {annotation.reason ? `: ${annotation.reason}.` : ""}
           </p>
         )}
+        {annotation?.tag &&
+          annotation.notes?.map((note) => (
+            <p key={note} className="answer-note">
+              {note}
+            </p>
+          ))}
         {annotation?.verdict && (
           <div>
             <h4>{annotation.verdict === "added" ? "Why it was added" : "When it moves"}</h4>

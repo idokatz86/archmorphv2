@@ -223,7 +223,13 @@ test("tags affected parts in words and explains why in the part panel", () => {
   const { container, unmount } = render(
     <GraphView
       graph={graph}
-      annotations={{ second: { tag: "weakened", reason: "Needs Service" } }}
+      annotations={{
+        second: {
+          tag: "weakened",
+          reason: "Needs Service",
+          notes: ["Based on something that was inferred, not read. Check it."],
+        },
+      }}
       paths={[{ path: ["first", "second"], tone: "warn" }]}
     />,
   );
@@ -231,7 +237,32 @@ test("tags affected parts in words and explains why in the part panel", () => {
   expect(container.querySelector(".impact-warn")).toBeTruthy();
   fireEvent.click(screen.getAllByRole("button", { name: /^Service/ })[1] as HTMLElement);
   expect(screen.getByText(": Needs Service.")).toBeTruthy();
+  expect(
+    screen.getByText("Based on something that was inferred, not read. Check it."),
+  ).toBeTruthy();
   unmount();
+});
+
+test("a path chosen in an answer stays on the canvas while a search hides other parts", () => {
+  const part = (id: string, name: string) => ({
+    id,
+    name,
+    kind: "service",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf", status: "observed" },
+  });
+  const graph = {
+    nodes: [part("front", "Front"), part("shop", "Shop"), part("mail", "Mail")],
+    connections: [],
+  };
+  const { rerender } = render(<GraphView graph={graph} />);
+  fireEvent.change(screen.getByLabelText("Search by name or kind"), {
+    target: { value: "mail" },
+  });
+  expect(screen.getByText("1 of 3 components")).toBeTruthy();
+  rerender(<GraphView graph={graph} focusPath={{ path: ["front", "shop"], tone: "bad" }} />);
+  expect(screen.getByText("3 of 3 components")).toBeTruthy();
 });
 
 test("updates annotations without recomputing graph layout", () => {

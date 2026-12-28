@@ -1,4 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, test } from "vitest";
 import type { Catalog, GraphData } from "./GraphView";
 import { type Answer, StressStep } from "./StressStep";
@@ -88,7 +89,34 @@ test("answer lines show the product's own icon beside its name, others the neutr
   expect(icon?.nextElementSibling?.textContent).toBe("Amazon ECS");
   expect(container.querySelectorAll("img.part-icon")).toHaveLength(1);
   expect(container.querySelector("svg.part-icon")?.nextElementSibling?.textContent).toBe(
-    "custom_thing",
+    "Unknown type",
   );
+  expect(container.textContent).not.toContain("custom_thing");
   expect(screen.getAllByRole("button", { pressed: false }).length).toBeGreaterThan(0);
+});
+
+function Owner() {
+  const [multiplier, setMultiplier] = useState("2");
+  return (
+    <StressStep
+      {...props}
+      stage="pick"
+      question="traffic"
+      multiplier={multiplier}
+      onMultiplier={setMultiplier}
+    />
+  );
+}
+
+test("typing a number that matches a choice keeps it in the field", () => {
+  render(<Owner />);
+  const field = screen.getByLabelText<HTMLInputElement>("Your own number");
+  fireEvent.change(field, { target: { value: "1" } });
+  fireEvent.change(field, { target: { value: "10" } });
+  expect(field.value).toBe("10");
+  expect(screen.getByRole("button", { name: "10 times" }).getAttribute("aria-pressed")).toBe(
+    "false",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "5 times" }));
+  expect(field.value).toBe("");
 });
