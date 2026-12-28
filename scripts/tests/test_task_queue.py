@@ -286,6 +286,7 @@ def test_links_the_pull_request_to_its_issue(monkeypatch: pytest.MonkeyPatch) ->
         ({"replies": [("copilot-swe-agent",), ("owner", "User")]}, False),
         ({"replies": [("copilot-swe-agent", "User")]}, False),
         ({"isResolved": True}, False),
+        ({"replies": [("copilot-swe-agent",), ("copilot-pull-request-reviewer",)]}, False),
         ({"replies": [("copilot-swe-agent",)] * 99}, False),
     ],
 )
