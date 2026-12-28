@@ -277,6 +277,11 @@ def test_another_merge_error_is_tried_again_later() -> None:
     assert not any("labels" in " ".join(call) for call in github.writes)
 
 
+def test_the_task_queue_has_its_own_limit_for_failed_runs() -> None:
+    stuck = replace(GOOD, failed_runs=9, checks=[{**CI_OK, "conclusion": "failure"}], queued=True)
+    assert "needs-human" not in conduct(FakeGitHub("success"), stuck)
+
+
 def test_failures_are_counted_from_the_last_time_a_person_resumed() -> None:
     label = {"name": "needs-human"}
     events = [
@@ -299,7 +304,9 @@ def test_failures_are_counted_from_the_last_time_a_person_resumed() -> None:
     empty: dict[str, Any] = {"nodes": []}
     node = {
         "id": "PR_7",
+        "databaseId": 700,
         "number": 7,
+        "commits": {"nodes": [{"commit": {"committedDate": "2026-12-27T10:00:00Z"}}]},
         "isDraft": True,
         "isCrossRepository": False,
         "baseRefName": "main",

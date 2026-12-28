@@ -12,6 +12,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ AGENT = "copilot-swe-agent"
 REVIEWER = "copilot-pull-request-reviewer"
 REQUIRED_CHECK = "ci-ok"
 TASK_LABEL = "autopilot"
+QUEUE_LABEL = "lane:"  # the task queue sends the agent back itself, and has its own limit
 HUMAN_LABEL = "needs-human"
 BROKEN_LABEL = "main-broken"
 MAX_FAILED_RUNS = 3
@@ -32,12 +34,13 @@ query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: ASC}) {
       nodes {
-        id number isDraft isCrossRepository baseRefName headRefName headRefOid mergeable
+        id databaseId number isDraft isCrossRepository baseRefName headRefName headRefOid mergeable
         author { login __typename }
         labels(first: 50) { nodes { name } }
         closingIssuesReferences(first: 10) {
-          nodes { author { login } labels(first: 50) { nodes { name } } }
+          nodes { number author { login } labels(first: 50) { nodes { name } } }
         }
+        commits(last: 1) { nodes { commit { committedDate } } }
         reviews(last: 100) { nodes { state author { login __typename } commit { oid } } }
         reviewThreads(first: 100) { nodes { isResolved } pageInfo { hasNextPage } }
       }
@@ -68,6 +71,10 @@ class PullRequest:
     changes_requested: bool
     failed_runs: int  # since a person last removed the needs-human label
     checks: list[dict[str, str]] = field(default_factory=list)
+    closes: set[int] = field(default_factory=set)  # the owner's tasks that it closes
+    queued: bool = False
+    database_id: int = 0
+    pushed_at: datetime | None = None
 
 
 def protected_paths(text: str) -> list[str]:
@@ -236,6 +243,13 @@ class Conductor:
             login(r["author"]): r["state"] for r in reviews if r["state"] != "COMMENTED"
         }
         threads = node["reviewThreads"]
+        tasks = {
+            i["number"]: {x["name"] for x in i["labels"]["nodes"]}
+            for i in node["closingIssuesReferences"]["nodes"]
+            if (i["author"] or {}).get("login") == self.owner
+        }
+        tasks = {number: names for number, names in tasks.items() if TASK_LABEL in names}
+        pushed = node["commits"]["nodes"][-1]["commit"]["committedDate"]
         return PullRequest(
             number=number,
             node_id=node["id"],
@@ -248,11 +262,7 @@ class Conductor:
             from_fork=node["isCrossRepository"],
             mergeable=node["mergeable"],
             labels={x["name"] for x in node["labels"]["nodes"]},
-            has_owner_task=any(
-                (i["author"] or {}).get("login") == self.owner
-                and TASK_LABEL in {x["name"] for x in i["labels"]["nodes"]}
-                for i in node["closingIssuesReferences"]["nodes"]
-            ),
+            has_owner_task=bool(tasks),
             files=changed_files(self.call, self.repo, number),
             agent_finished=agent_finished(events),
             reviewed_heads={
@@ -272,6 +282,10 @@ class Conductor:
                 }
                 for c in runs["check_runs"]
             ],
+            closes=set(tasks),
+            queued=any(n.startswith(QUEUE_LABEL) for names in tasks.values() for n in names),
+            database_id=node["databaseId"],
+            pushed_at=datetime.fromisoformat(pushed).astimezone(UTC),
         )
 
     def main_status(self) -> tuple[str, str]:
@@ -385,6 +399,7 @@ class Conductor:
             print(f"#{pr.number}: {'ready' if not reasons else '; '.join(reasons)}")
             if (
                 pr.by_agent
+                and not pr.queued
                 and pr.failed_runs >= MAX_FAILED_RUNS
                 and HUMAN_LABEL not in pr.labels
                 and reasons
