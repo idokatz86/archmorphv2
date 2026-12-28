@@ -1,5 +1,5 @@
 {
-  "files": { "includes": ["**", "!dist", "!playwright-report", "!test-results"] },
+  "files": { "includes": ["**", "!dist", "!playwright-report", "!test-results", "!public/icons"] },
   "formatter": { "indentStyle": "space", "lineWidth": 100 },
   "linter": { "enabled": true }
 }
