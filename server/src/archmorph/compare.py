@@ -13,6 +13,8 @@ def _same_field(field: str, old: Node, new: Node) -> bool:
     after = getattr(new, field)
     if field == "region" and isinstance(before, str) and isinstance(after, str):
         return location_key(before) == location_key(after)
+    if field == "zones" and all(isinstance(zone, str) for zone in [*before, *after]):
+        return [location_key(zone) for zone in before] == [location_key(zone) for zone in after]
     return bool(before == after)
 
 

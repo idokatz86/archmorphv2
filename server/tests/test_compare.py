@@ -286,3 +286,27 @@ def test_similar_locations_are_changed_and_keep_written_text() -> None:
 
     assert result.nodes.changed[0].fields["region"].before == "West US"
     assert result.nodes.changed[0].fields["region"].after == "West US 2"
+
+
+def test_same_zones_written_differently_are_unchanged() -> None:
+    before_data = graph_data()
+    before_data["nodes"][0].update(provider="azure", region="West Europe", zones=["Zone 1"])
+    after_data = deepcopy(before_data)
+    after_data["nodes"][0]["zones"] = ["zone1"]
+
+    result = compare_graphs(graph(before_data), graph(after_data))
+
+    assert result.nodes.changed == []
+    assert result.nodes.unchanged == 3
+
+
+def test_different_zones_are_changed_and_keep_written_text() -> None:
+    before_data = graph_data()
+    before_data["nodes"][0]["zones"] = ["us-east-1a"]
+    after_data = deepcopy(before_data)
+    after_data["nodes"][0]["zones"] = ["US-EAST-1B"]
+
+    result = compare_graphs(graph(before_data), graph(after_data))
+
+    assert result.nodes.changed[0].fields["zones"].before == ["us-east-1a"]
+    assert result.nodes.changed[0].fields["zones"].after == ["US-EAST-1B"]
