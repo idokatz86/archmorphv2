@@ -41,6 +41,14 @@ MCP clients can connect over Streamable HTTP at `http://localhost:8000/mcp`.
 Set `MCP_ALLOWED_HOSTS` to a comma-separated list of accepted host headers when deploying
 under another hostname. Requests with an `Origin` header are rejected by default.
 
+`capture_terraform`, `capture_diagram`, and `capture_description` return
+`structuredContent` with separate `graph` and `warnings` fields. Pass
+`structuredContent.graph` unchanged as the `graph` argument to another tool, or as
+`before` or `after` for `compare_graphs`. `move_to_cloud` and `make_agent_ready`
+return their updated graph under the same key. Keep the warnings alongside the
+graph, not inside it; the capture tools' text summaries show the count and up to
+three warnings.
+
 A2A agents can discover Archmorph at `http://localhost:8000/.well-known/agent-card.json`
 and send JSON-RPC requests to `http://localhost:8000/a2a`. Set `A2A_PUBLIC_URL` to the
 public HTTP(S) origin when deploying elsewhere; the Agent Card is not signed yet.

@@ -6,13 +6,13 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.context import Context
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, InputRequiredResult, TextContent, Tool, ToolAnnotations
-from pydantic import BaseModel, TypeAdapter, ValidationError, WithJsonSchema
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError, WithJsonSchema
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
 from archmorph.agent_features import FEATURES, run_feature, summarize_feature
-from archmorph.agent_ready import Access, agent_ready
+from archmorph.agent_ready import Access, AgentReadyResponse, agent_ready
 from archmorph.agent_ready import Cloud as AgentReadyCloud
 from archmorph.capture import CaptureError, capture_terraform_with_warnings
 from archmorph.capture_model import DescriptionRequest, DiagramRequest
@@ -21,7 +21,7 @@ from archmorph.compare import compare_graphs
 from archmorph.errors import VALIDATION_MESSAGES
 from archmorph.graph import Graph
 from archmorph.models import ModelError
-from archmorph.morph import morph_cloud
+from archmorph.morph import MorphResult, morph_cloud
 from archmorph.ship import ship_graph
 from archmorph.stress import Failure, analyze_failure
 from archmorph.traffic import TrafficRequest
@@ -80,6 +80,23 @@ DescriptionInput = Annotated[
 ]
 
 
+class CaptureResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    graph: Graph
+    warnings: list[str]
+
+
+CaptureToolResult = Annotated[CallToolResult, CaptureResult]
+
+CAPTURE_OUTPUT = (
+    " Pass structuredContent.graph unchanged to a graph input; warnings are listed separately "
+    "in structuredContent.warnings."
+)
+GRAPH_HANDOFF = " Use structuredContent.graph from a capture or morph tool as the graph input."
+MORPH_OUTPUT = " The updated graph is returned in structuredContent.graph."
+
+
 class ArchmorphMCPServer(MCPServer[Any]):
     async def list_tools(self) -> list[Tool]:
         tools = await super().list_tools()
@@ -126,6 +143,15 @@ def _result(summary: str, data: dict[str, Any]) -> CallToolResult:
     )
 
 
+def _capture_result(summary: str, graph: Graph, warnings: list[str]) -> CaptureToolResult:
+    warning_label = "warning" if len(warnings) == 1 else "warnings"
+    preview = f": {'; '.join(warnings[:3])}" if warnings else "."
+    return _result(
+        f"{summary} {len(warnings)} {warning_label}{preview}",
+        CaptureResult(graph=graph, warnings=warnings).model_dump(mode="json"),
+    )
+
+
 def _error(message: str) -> CallToolResult:
     return CallToolResult(content=[TextContent(text=message)], is_error=True)
 
@@ -143,10 +169,11 @@ def _allowed_hosts() -> list[str]:
     description=(
         "Use when Terraform files need to become an Archmorph graph. "
         "Do not use for diagrams, repositories, deployment, or Terraform execution."
+        + CAPTURE_OUTPUT
     ),
     annotations=READ_ONLY,
 )
-def capture_terraform_tool(files: FilesInput) -> CallToolResult:
+def capture_terraform_tool(files: FilesInput) -> CaptureToolResult:
     if not isinstance(files, Mapping) or any(
         not isinstance(name, str) or not isinstance(text, str) for name, text in files.items()
     ):
@@ -157,10 +184,10 @@ def capture_terraform_tool(files: FilesInput) -> CallToolResult:
         return _error(f"{exc}. Correct the Terraform files and retry.")
     except Exception:
         return _error("Terraform capture failed. Check the files and retry.")
-    data = {**graph.model_dump(mode="json"), "warnings": warnings}
-    return _result(
+    return _capture_result(
         f"Captured {len(graph.nodes)} resources and {len(graph.connections)} dependencies.",
-        data,
+        graph,
+        warnings,
     )
 
 
@@ -170,10 +197,14 @@ def capture_terraform_tool(files: FilesInput) -> CallToolResult:
     description=(
         "Use when an existing graph should be mapped to AWS, Azure, or GCP. "
         "Do not use when asking to deploy resources or change infrastructure."
+        + GRAPH_HANDOFF
+        + MORPH_OUTPUT
     ),
     annotations=READ_ONLY,
 )
-def move_to_cloud_tool(graph: GraphInput, target_cloud: CloudInput) -> CallToolResult:
+def move_to_cloud_tool(
+    graph: GraphInput, target_cloud: CloudInput
+) -> Annotated[CallToolResult, MorphResult]:
     try:
         graph = Graph.model_validate(graph)
         target_cloud = TypeAdapter(Cloud).validate_python(target_cloud)
@@ -196,6 +227,8 @@ def move_to_cloud_tool(graph: GraphInput, target_cloud: CloudInput) -> CallToolR
     description=(
         "Use when an architecture graph needs agent identity, tool routing, approvals, and runtime "
         "controls. Do not use for a live security assessment or deployment."
+        + GRAPH_HANDOFF
+        + MORPH_OUTPUT
     ),
     annotations=READ_ONLY,
 )
@@ -203,7 +236,7 @@ def make_agent_ready_tool(
     graph: GraphInput,
     cloud: AgentReadyCloudInput,
     access: list[AccessInput] | None = None,
-) -> CallToolResult:
+) -> Annotated[CallToolResult, AgentReadyResponse]:
     try:
         graph = Graph.model_validate(graph)
         cloud = TypeAdapter(AgentReadyCloud).validate_python(cloud)
@@ -233,7 +266,7 @@ def make_agent_ready_tool(
     title="Test a failure",
     description=(
         "Use when calculating the impact of a node, zone, or region failure in a graph. "
-        "Do not use for penetration testing or exploit attempts."
+        "Do not use for penetration testing or exploit attempts." + GRAPH_HANDOFF
     ),
     annotations=READ_ONLY,
 )
@@ -268,7 +301,8 @@ def test_failure_tool(graph: GraphInput, failure: FailureInput) -> CallToolResul
     title="Compare graphs",
     description=(
         "Use when comparing two architecture graphs and reporting their differences. "
-        "Do not use when the user asks to modify or deploy either graph."
+        "Do not use when the user asks to modify or deploy either graph. "
+        "Pass structuredContent.graph from each result as before and after."
     ),
     annotations=READ_ONLY,
 )
@@ -296,7 +330,7 @@ def compare_graphs_tool(before: GraphInput, after: GraphInput) -> CallToolResult
     title="Export Terraform",
     description=(
         "Use when a graph needs Terraform starting-point files and a decision record. "
-        "Do not use to validate, apply, or deploy Terraform."
+        "Do not use to validate, apply, or deploy Terraform." + GRAPH_HANDOFF
     ),
     annotations=READ_ONLY,
 )
@@ -314,6 +348,14 @@ def export_terraform_tool(graph: GraphInput) -> CallToolResult:
 def _feature_result(name: str, data: dict[str, Any]) -> CallToolResult:
     try:
         output = run_feature(name, data)
+        if name in {"capture_diagram", "capture_description"}:
+            warnings = output.pop("warnings")
+            graph = Graph.model_validate(output)
+            return _capture_result(
+                f"AI reading found {len(graph.nodes)} resources; check the result.",
+                graph,
+                warnings,
+            )
         return _result(summarize_feature(name, output), output)
     except ValidationError as exc:
         error = exc.errors(include_url=False)[0]
@@ -330,7 +372,7 @@ def _feature_result(name: str, data: dict[str, Any]) -> CallToolResult:
 @server.tool(
     name="test_compromise",
     title="Test compromise",
-    description=FEATURES["test_compromise"][0],
+    description=FEATURES["test_compromise"][0] + GRAPH_HANDOFF,
     annotations=READ_ONLY,
 )
 async def test_compromise_tool(graph: GraphInput, node_id: NodeIdInput) -> CallToolResult:
@@ -342,7 +384,7 @@ async def test_compromise_tool(graph: GraphInput, node_id: NodeIdInput) -> CallT
 @server.tool(
     name="test_traffic",
     title="Test traffic",
-    description=FEATURES["test_traffic"][0],
+    description=FEATURES["test_traffic"][0] + GRAPH_HANDOFF,
     annotations=READ_ONLY,
 )
 async def test_traffic_tool(
@@ -358,20 +400,20 @@ async def test_traffic_tool(
 @server.tool(
     name="capture_diagram",
     title="Capture diagram",
-    description=FEATURES["capture_diagram"][0],
+    description=FEATURES["capture_diagram"][0] + CAPTURE_OUTPUT,
     annotations=READ_ONLY_EXTERNAL,
 )
-async def capture_diagram_tool(name: DiagramNameInput, data: DiagramDataInput) -> CallToolResult:
+async def capture_diagram_tool(name: DiagramNameInput, data: DiagramDataInput) -> CaptureToolResult:
     return await run_in_threadpool(_feature_result, "capture_diagram", {"name": name, "data": data})
 
 
 @server.tool(
     name="capture_description",
     title="Capture description",
-    description=FEATURES["capture_description"][0],
+    description=FEATURES["capture_description"][0] + CAPTURE_OUTPUT,
     annotations=READ_ONLY_EXTERNAL,
 )
-async def capture_description_tool(text: DescriptionInput) -> CallToolResult:
+async def capture_description_tool(text: DescriptionInput) -> CaptureToolResult:
     return await run_in_threadpool(_feature_result, "capture_description", {"text": text})
 
 
