@@ -2,7 +2,7 @@
 name: agent-architecture
 description: "Design systems that contain AI agents, or make an existing system ready for them. Use when choosing between code, workflow and agent, or when designing agent identity, tools, memory, sandboxing, approvals, tracing and limits."
 metadata:
-  last-verified: "2026-12-27"
+  last-verified: "2026-12-28"
 ---
 
 # Agent architecture
@@ -44,11 +44,14 @@ Move up only when an evaluation shows the simpler level fails.
 | Need | AWS | Azure | Google Cloud |
 |---|---|---|---|
 | Agent runtime | Bedrock AgentCore Runtime | Foundry Agent Service, hosted agents | Agent Runtime |
-| Tool access | AgentCore Gateway | Foundry Toolboxes | Agent Gateway and Registry |
-| Agent identity | AgentCore Identity | Entra Agent ID | IAM agent identity |
-| Policy | AgentCore Policy (Cedar) | Entra Conditional Access, tool policies (preview) | IAM, Principal Access Boundary |
+| Tool access | AgentCore Gateway | Foundry Toolboxes | Agent Gateway, Agent Registry |
+| Memory | AgentCore Memory | Foundry memory | Memory Bank |
+| Agent identity | AgentCore Identity | Entra Agent ID | Agent Identity |
+| Policy | AgentCore Policy (Cedar or Dogwood; enforced at the gateway) | Entra Conditional Access, tool policies (preview) | IAM, Principal Access Boundary |
 
-Status, regions and names change often. Check before you recommend one.
+Google renamed Agent Engine to Agent Runtime in 2026. Status differs **within** a platform, so check each part. On 28 December 2026: AgentCore Runtime, Gateway, Identity and Policy, Entra Agent ID, and Google's Agent Gateway, Registry and Identity were generally available. Foundry tool policies, Foundry memory snapshots, Google's cross-cloud gateway and its argument policies were in preview.
+
+Long-running platforms restart work after a failure. Save progress, and make every side effect safe to repeat.
 
 ## Common mistakes
 
@@ -64,4 +67,7 @@ Status, regions and names change often. Check before you recommend one.
 - [Azure Well-Architected AI workloads](https://learn.microsoft.com/en-us/azure/well-architected/ai/)
 - [Google Cloud: choose agentic AI components](https://docs.cloud.google.com/architecture/choose-agentic-ai-architecture-components)
 - [Foundry Agent Service, Ignite 2026](https://devblogs.microsoft.com/foundry/whats-new-in-foundry-agent-service-at-ignite-2026/)
+- [AgentCore release notes](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/release-notes.html)
+- [Google agent platform release notes](https://docs.cloud.google.com/gemini/platform/release-notes)
+- [Entra Agent ID](https://learn.microsoft.com/en-us/entra/agent-id/whats-new-agent-id)
 - [Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)

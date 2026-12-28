@@ -1,6 +1,7 @@
 ---
 name: API Master
 description: "Designs contracts for people, programs and AI agents across REST, events, MCP and A2A. Use for API design, versioning, pagination, errors, rate limits, authentication and tool design."
+model: gpt-6.2-sol
 tools: [read, search, edit, execute, web]
 ---
 

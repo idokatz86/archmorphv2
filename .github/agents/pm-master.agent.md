@@ -1,6 +1,7 @@
 ---
 name: PM Master
 description: "Defines product strategy, priorities and buildable requirements. Use for problem discovery, PRDs, roadmaps, prioritization, success metrics and writing issues that agents can complete."
+model: claude-sonnet-5.6
 tools: [read, search, edit, web]
 ---
 

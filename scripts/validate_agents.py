@@ -15,6 +15,16 @@ import yaml
 
 GITHUB = Path(__file__).resolve().parents[1] / ".github"
 TOOLS = {"read", "search", "edit", "execute", "web", "agent"}
+# Copilot replaces an unknown model without an error, so only names that were tested are allowed.
+# The reasons for each choice are in the model-selection skill.
+MODELS = {
+    "claude-opus-5.5",
+    "claude-sonnet-5.6",
+    "gemini-4-carbon",
+    "gpt-6.1-terra",
+    "gpt-6.2-sol",
+    "gpt-6.3-astra",
+}
 
 
 def load(path: Path) -> tuple[dict[str, Any], str]:
@@ -33,6 +43,8 @@ def check_agent(path: Path, skills: set[str]) -> list[str]:
         problems.append("name and description are required")
     if not meta.get("tools") or set(meta["tools"]) - TOOLS:
         problems.append(f"tools must be a non-empty subset of {sorted(TOOLS)}")
+    if meta.get("model") not in MODELS:
+        problems.append(f"model must be one of {sorted(MODELS)}")
     if len(body) > 30_000:
         problems.append("the prompt is longer than GitHub's 30,000 character limit")
     if "## Boundaries" not in body:

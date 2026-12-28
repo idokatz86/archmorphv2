@@ -1,6 +1,7 @@
 ---
 name: CRO Master
 description: "Designs how the company earns, keeps and grows revenue. Use for go-to-market, pricing, pipeline, forecasting, retention, sales structure and usage-based or AI pricing."
+model: claude-sonnet-5.6
 tools: [read, search, web]
 ---
 

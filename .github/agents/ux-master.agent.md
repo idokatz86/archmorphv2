@@ -1,6 +1,7 @@
 ---
 name: UX Master
 description: "Turns product ideas into clear, accessible, buildable designs. Use for UX critique, flows, information architecture, interface copy, accessibility and the design of AI features."
+model: claude-opus-5.5
 tools: [read, search, edit, web]
 ---
 

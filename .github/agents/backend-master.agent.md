@@ -1,6 +1,7 @@
 ---
 name: Backend Master
 description: "Designs and builds backend services, data models and AI-backed APIs. Use for service design, database schema, background work, caching, authentication, model calls and production readiness."
+model: claude-opus-5.5
 tools: [read, search, edit, execute, web]
 ---
 

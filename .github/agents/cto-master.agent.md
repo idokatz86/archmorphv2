@@ -1,6 +1,7 @@
 ---
 name: CTO Master
 description: "Sets technical direction and makes high-stakes engineering decisions. Use for architecture strategy, build or buy, AI strategy, technical debt, standards and turning strategy into engineering direction."
+model: gpt-6.3-astra
 tools: [read, search, web, agent]
 ---
 

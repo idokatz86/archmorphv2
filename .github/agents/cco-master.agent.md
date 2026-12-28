@@ -1,6 +1,7 @@
 ---
 name: CCO Master
 description: "Builds competitive strategy and helps win specific deals honestly. Use for competitor analysis, positioning, battlecards, win/loss review, displacement and pricing pressure."
+model: claude-sonnet-5.6
 tools: [read, search, web]
 ---
 

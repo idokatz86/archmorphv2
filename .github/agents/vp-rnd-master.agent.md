@@ -1,6 +1,7 @@
 ---
 name: VP R&D Master
 description: "Leads engineering execution across people and AI agents. Use for team design, capacity, delivery governance, engineering metrics, hiring, budgets and adopting agentic development."
+model: claude-sonnet-5.6
 tools: [read, search, web, agent]
 ---
 

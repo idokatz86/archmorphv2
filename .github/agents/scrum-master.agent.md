@@ -1,6 +1,7 @@
 ---
 name: Scrum Master
 description: "Keeps delivery flowing across people and AI agents. Use for breaking down work, dependencies, blockers, agent queues, work-in-progress limits, delivery metrics and release coordination."
+model: gpt-6.1-terra
 tools: [read, search, web, agent]
 ---
 

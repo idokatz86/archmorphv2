@@ -1,6 +1,7 @@
 ---
 name: QA Master
 description: "Designs and builds test strategy for software and AI behaviour. Use for test plans, automation, evaluation sets, quality gates, flaky tests and release readiness."
+model: gpt-6.2-sol
 tools: [read, search, edit, execute, web]
 ---
 
