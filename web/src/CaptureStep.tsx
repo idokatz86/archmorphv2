@@ -69,13 +69,13 @@ resource "azurerm_servicebus_queue" "pending_claims" {
 }
 `;
 
+// A top-level Terraform block: its type, then quoted or bare labels, then "{" on the same line.
+const TERRAFORM_BLOCK =
+  /^[ \t\uFEFF]*(?:terraform|provider|resource|data|ephemeral|module|variable|locals|output|moved|import|removed|check)(?:[ \t]*"[^"\r\n]*"|[ \t]+[A-Za-z_][\w-]*)*[ \t]*\{/m;
+
 export function detectKind(value: string, fallback: CaptureKind): CaptureKind {
   if (!value.trim()) return fallback;
-  return /^\s*(?:terraform|provider|resource|module|data|variable|locals|output)\s*["{]/m.test(
-    value,
-  )
-    ? "terraform"
-    : "description";
+  return TERRAFORM_BLOCK.test(value) ? "terraform" : "description";
 }
 
 export function CaptureStep({

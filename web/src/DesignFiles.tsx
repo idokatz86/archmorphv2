@@ -84,8 +84,7 @@ function isDesign(value: unknown): value is Design {
       value.captureKind === "terraform" ||
       value.captureKind === "diagram" ||
       value.captureKind === "description") &&
-    (value.description === undefined ||
-      (typeof value.description === "string" && value.description.length <= 20000)) &&
+    (value.description === undefined || typeof value.description === "string") &&
     (value.original === null || isGraph(value.original)) &&
     strings(value.warnings) &&
     (value.variant === null || (value.original !== null && isMorph(value.variant))) &&

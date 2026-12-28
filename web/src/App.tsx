@@ -345,7 +345,7 @@ export function App() {
             formatVersion: 1,
             terraform,
             captureKind,
-            description: description.length <= 20_000 ? description : "",
+            description,
             original,
             warnings,
             variant,

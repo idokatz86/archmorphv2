@@ -35,6 +35,58 @@ test("keeps an empty capture editable", async () => {
   expect(screen.getByText(/Reading this as a description/)).toBeTruthy();
 });
 
+test("sends Terraform with unquoted labels to the Terraform reader, never the model", () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise(() => {})),
+  );
+  render(<App />);
+  const terraform = "# Shop\r\nprovider aws { }\r\nresource aws_a example {}\r\n";
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: terraform },
+  });
+  expect(screen.getByText(/Reading this as Terraform/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  const [path, init] = vi.mocked(fetch).mock.calls[0] ?? [];
+  expect(path).toBe("/api/capture/terraform");
+  expect(JSON.parse(String(init?.body))).toEqual({
+    files: { "main.tf": terraform.replaceAll("\r\n", "\n") },
+  });
+});
+
+test("a description over 20,000 characters is saved whole and the design opens", async () => {
+  let saved: Blob | undefined;
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    saved = blob as Blob;
+    return "blob:design";
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const long = `A web shop ${"x".repeat(20_000)}`;
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: long },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save design" }));
+  const text = await (saved as Blob).text();
+  expect(JSON.parse(text).description).toBe(long);
+
+  cleanup();
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Open design"), {
+    target: { files: [new File([text], "design.json", { type: "application/json" })] },
+  });
+  expect(await screen.findByText("Design opened.")).toBeTruthy();
+  expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe(
+    long,
+  );
+  expect(screen.getByText(/20,000 characters or fewer/)).toBeTruthy();
+  expect(
+    (screen.getByRole("button", { name: "Show my system" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  vi.restoreAllMocks();
+});
+
 test("editing a pending description beyond the limit cancels its answer", async () => {
   let resolve: (response: unknown) => void = () => {};
   vi.stubGlobal(

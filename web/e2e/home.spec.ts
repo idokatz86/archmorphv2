@@ -895,19 +895,21 @@ test("the event pipeline moved to Azure keeps cards, list and comparison readabl
   await page.screenshot({ path: testInfo.outputPath("event-pipeline-list-320.png") });
 });
 
-test("an oversized description is left out of a saved design", async ({ page }) => {
+test("an oversized description is kept in a saved design that opens", async ({ page }) => {
+  const long = `A web shop ${"x".repeat(20_000)}`;
   await page.goto("/");
-  await page.getByRole("textbox", { name: "Terraform" }).fill(`A web shop ${"x".repeat(20_000)}`);
+  await page.getByRole("textbox", { name: "Terraform" }).fill(long);
   await expect(page.getByText(/20,000 characters or fewer/)).toBeVisible();
   await page.getByRole("button", { name: "Web shop on AWS" }).click();
   await expect(tools(page)).toBeVisible();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const data = await readFile((await (await downloadPromise).path()) as string);
-  expect(JSON.parse(data.toString()).description ?? "").toHaveLength(0);
+  expect(JSON.parse(data.toString()).description).toBe(long);
   await page.reload();
   await page
     .getByLabel("Open design")
     .setInputFiles({ name: "design.json", mimeType: "application/json", buffer: data });
   await expect(page.getByText("Design opened.")).toBeVisible();
+  await expect(tools(page)).toBeVisible();
 });
