@@ -27,7 +27,7 @@ Good tasks touch one area and fit in one pull request. Keep architecture decisio
 
 **Model:** `model` in an agent file takes one name, such as `claude-opus-5.5`. Tested with Copilot CLI 1.0.129: an unknown name gives no error, and another model does the work. Check names automatically. Without `model`, the default is used; a cloud task started where there is no model picker uses Auto. VS Code also accepts an ordered list and `model-policy: required`. On GitHub.com an assigned issue did use the model from the agent file.
 
-**Follow-up work:** a plain `@copilot` comment runs the default agent on an automatic model, not the agent that wrote the pull request. To keep both, start a task on the same branch: `POST /agents/repos/OWNER/REPO/tasks` with `prompt`, `custom_agent`, `base_ref` and `head_ref`. Give one small portion at a time and ask for a push after each point, because a session can end before a long list is done.
+**Follow-up work:** a plain `@copilot` comment runs the default agent on an automatic model, not the agent that wrote the pull request. To keep both, start a task on the same branch: `POST /agents/repos/OWNER/REPO/tasks` with `prompt`, `custom_agent`, `base_ref` and `head_ref`. Give one small portion at a time and ask for a push after each point, because a session can end before a long list is done. `timeout-minutes` in the setup steps job limits the whole session: use 59, the maximum. A session that ran out shows `timed_out` in the tasks API and nothing in the pull request.
 
 `argument-hint` and `handoffs` work in VS Code and are ignored on GitHub.com. Setup steps apply to sessions on GitHub Actions, not to cloud sandboxes.
 
