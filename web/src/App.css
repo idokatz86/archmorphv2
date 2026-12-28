@@ -173,6 +173,18 @@ p {
 .workspace-graph .react-flow__controls {
   bottom: 14px;
   left: 10px;
+  padding: 4px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: 16px;
+  box-shadow: 0 8px 24px #30291c12;
+}
+.workspace-graph .react-flow__controls-button {
+  width: 40px;
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
 }
 .workspace-graph .node-details,
 .workspace-graph .graph-toolbar,

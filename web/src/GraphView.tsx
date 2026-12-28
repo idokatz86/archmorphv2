@@ -305,7 +305,7 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
     >
       <Handle
         type="target"
-        position={data.vertical ? Position.Top : Position.Left}
+        position={data.vertical ? Position.Right : Position.Left}
         aria-label="Incoming dependency"
       />
       <div className="graph-node-main">
@@ -323,11 +323,7 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
         </span>
       )}
       {data.annotation?.status === "failed" && <span className="failure-badge">× Stops</span>}
-      <Handle
-        type="source"
-        position={data.vertical ? Position.Bottom : Position.Right}
-        aria-label="Outgoing dependency"
-      />
+      <Handle type="source" position={Position.Right} aria-label="Outgoing dependency" />
     </div>
   );
 }

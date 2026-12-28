@@ -110,6 +110,38 @@ test("shows readable part names while retaining the exact name in details", () =
   expect(container.querySelector(".node-details")?.textContent).toContain("paid_orders");
 });
 
+test("stacks parts in their input order on narrow screens", () => {
+  const previous = window.matchMedia;
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  const graph: GraphData = {
+    nodes: ["front", "shop"].map((id) => ({
+      id,
+      name: id,
+      kind: "service",
+      provider: "aws",
+      region: null,
+      evidence: { source: "input", status: "observed" },
+    })),
+    connections: [
+      {
+        id: "edge",
+        source: "shop",
+        target: "front",
+        evidence: { source: "input", status: "observed" },
+      },
+    ],
+  };
+  const { unmount } = render(<GraphView graph={graph} />);
+  expect(canvas.nodes[0]?.position).toEqual({ x: 0, y: 0 });
+  expect(canvas.nodes[1]?.position).toEqual({ x: 0, y: 112 });
+  unmount();
+  vi.stubGlobal("matchMedia", previous);
+});
+
 test("explains when graph data does not match the graph format", () => {
   render(<GraphView graph={{ nodes: [{ id: "orphan" }], connections: [] }} />);
 
