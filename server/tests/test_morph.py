@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
+from archmorph.capture import capture_terraform
 from archmorph.catalog import Capability, Cloud, catalog
 from archmorph.graph import Connection, Evidence, Graph, Node
 from archmorph.morph import morph_cloud
@@ -166,6 +167,30 @@ def test_google_backend_cdn_match_is_conditional(target: Cloud) -> None:
 
     assert entry.verdict == "works_with_changes"
     assert "assumes Cloud CDN is enabled" in entry.differences[0]
+
+
+def test_terraform_backend_with_cdn_disabled_is_not_moved_as_a_cdn() -> None:
+    graph = capture_terraform(
+        {
+            "main.tf": """
+resource "google_compute_backend_service" "disabled" { enable_cdn = false }
+resource "google_compute_backend_service" "enabled" { enable_cdn = true }
+resource "google_compute_backend_service" "unknown" { enable_cdn = var.cache }
+"""
+        }
+    )
+    result = morph_cloud(graph, "azure")
+    disabled, enabled, unknown = result.report.entries
+
+    assert disabled.verdict == "unsupported"
+    assert disabled.new_kind == "google_compute_backend_service"
+    assert not disabled.location_required
+    assert "Cloud CDN is disabled" in disabled.differences[0]
+    assert result.graph.nodes[0] == graph.nodes[0]
+    assert graph.nodes[0].evidence.source.startswith("main.tf:2")
+    for entry in (enabled, unknown):
+        assert entry.verdict == "works_with_changes"
+        assert entry.new_kind == "azurerm_cdn_frontdoor_profile"
 
 
 def test_nat_match_accounts_for_regional_aws_gateways() -> None:

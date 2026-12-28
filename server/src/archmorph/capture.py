@@ -1018,6 +1018,11 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                     incomplete_zone_list = True
                 if not_literal or blank:
                     warnings.append(f"{filename}:{attrs[key].meta.line}: {key} was not expanded")
+        source = f"{filename}:{block.meta.line}"
+        if kind == "google_compute_backend_service" and "enable_cdn" in attrs:
+            enabled = _single(_value(attrs["enable_cdn"]))
+            if enabled.data == "identifier" and _identifier(enabled) == "false":
+                source += "; Terraform enable_cdn=false"
         nodes.append(
             Node(
                 id=address,
@@ -1026,7 +1031,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 provider=_provider(kind),
                 region=region,
                 zones=[] if incomplete_zone_list else zones,
-                evidence=Evidence(source=f"{filename}:{block.meta.line}", status="observed"),
+                evidence=Evidence(source=source, status="observed"),
             )
         )
         for attr in _children(body, "attribute") + _children(body, "block"):

@@ -60,6 +60,13 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             verdict = "unsupported"
         elif match[1] == target_cloud:
             verdict = "unchanged"
+        elif (
+            original_kind == "google_compute_backend_service"
+            and node.evidence.status == "observed"
+            and node.evidence.source.endswith("; Terraform enable_cdn=false")
+        ):
+            verdict = "unsupported"
+            differences = ["Cloud CDN is disabled on this backend, so it has no CDN match."]
         else:
             capability, source_cloud = match
             comparison = next(
