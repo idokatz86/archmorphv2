@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from archmorph.graph import Graph
+from archmorph.graph import Graph, Node, location_key, region_of
 
 router = APIRouter(prefix="/api/stress", tags=["stress"])
 
@@ -50,10 +50,25 @@ class FailureResult(BaseModel):
     unaffected_count: int
 
 
+def _zones(node: Node) -> set[str]:
+    """Return the common form of the zones of a node, including a zone given as its location."""
+    zones = {location_key(zone) for zone in node.zones}
+    if not zones and node.region and node.provider in {"aws", "gcp"}:
+        region = region_of(node.provider, node.region)
+        if region is not None and region != location_key(node.region):
+            zones.add(location_key(node.region))
+    return zones
+
+
 def analyze_failure(graph: Graph, failure: Failure) -> FailureResult:
-    """Calculate failure effects; failed dependencies take precedence over degraded ones."""
+    """Calculate failure effects; failed dependencies take precedence over degraded ones.
+
+    Locations match by their common form, so ``West Europe`` is ``westeurope``.
+    A region failure also fails parts located in a zone of that region.
+    """
+    value = location_key(failure.value)
     if failure.type == "zone" and any(
-        node.provider == "azure" and failure.value in node.zones for node in graph.nodes
+        node.provider == "azure" and value in _zones(node) for node in graph.nodes
     ):
         raise ValueError("Azure zone failures require a region; zone-only requests are ambiguous")
 
@@ -66,14 +81,15 @@ def analyze_failure(graph: Graph, failure: Failure) -> FailureResult:
             if node.id == failure.value:
                 failed.add(node.id)
         elif failure.type == "region":
-            if not node.region:
+            region = region_of(node.provider, node.region) if node.region else None
+            if region is None:
                 unknown.add(node.id)
-            elif node.region == failure.value:
+            elif value in {region, location_key(node.region or "")}:
                 failed.add(node.id)
-        elif not node.zones:
+        elif not (zones := _zones(node)):
             unknown.add(node.id)
-        elif failure.value in node.zones:
-            if all(zone == failure.value for zone in node.zones):
+        elif value in zones:
+            if zones == {value}:
                 failed.add(node.id)
             else:
                 degraded.add(node.id)

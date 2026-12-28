@@ -256,3 +256,33 @@ def test_post_compare_endpoint_rejects_unknown_fields() -> None:
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("provider", "before", "after"),
+    [("azure", "West Europe", "westeurope"), ("gcp", "europe-west4", "EUROPE-WEST4")],
+)
+def test_same_location_written_differently_is_unchanged(
+    provider: str, before: str, after: str
+) -> None:
+    before_data = graph_data()
+    before_data["nodes"][0].update(provider=provider, region=before)
+    after_data = deepcopy(before_data)
+    after_data["nodes"][0]["region"] = after
+
+    result = compare_graphs(graph(before_data), graph(after_data))
+
+    assert result.nodes.changed == []
+    assert result.nodes.unchanged == 3
+
+
+def test_similar_locations_are_changed_and_keep_written_text() -> None:
+    before_data = graph_data()
+    before_data["nodes"][0].update(provider="azure", region="West US")
+    after_data = deepcopy(before_data)
+    after_data["nodes"][0]["region"] = "West US 2"
+
+    result = compare_graphs(graph(before_data), graph(after_data))
+
+    assert result.nodes.changed[0].fields["region"].before == "West US"
+    assert result.nodes.changed[0].fields["region"].after == "West US 2"

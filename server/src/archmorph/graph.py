@@ -1,6 +1,33 @@
+import re
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Provider = Literal["aws", "azure", "gcp", "other"]
+
+_GCP_LOCATION = re.compile(r"(?P<region>[a-z]+-[a-z]+[0-9]+)(?P<zone>-[a-z])?")
+_AWS_LOCATION = re.compile(r"(?P<region>[a-z]{2}(?:-[a-z]+)+-[0-9]+)(?P<zone>[a-z])?")
+
+
+def location_key(location: str) -> str:
+    """Return the common form of a location, used only to compare locations."""
+    return "".join(location.split()).lower()
+
+
+def region_of(provider: Provider, location: str) -> str | None:
+    """Return the common form of the region that contains a region or zone.
+
+    A Google Cloud location that is not a region or zone, such as the
+    multi-region ``EU``, returns ``None`` because it is unknown. Other
+    locations that are not a known zone form are their own region.
+    """
+    key = location_key(location)
+    if provider == "gcp":
+        match = _GCP_LOCATION.fullmatch(key)
+        return match.group("region") if match else None
+    if provider == "aws" and (match := _AWS_LOCATION.fullmatch(key)):
+        return match.group("region")
+    return key or None
 
 
 class _GraphModel(BaseModel):
@@ -23,7 +50,7 @@ class Node(_GraphModel):
     id: str
     name: str
     kind: str
-    provider: Literal["aws", "azure", "gcp", "other"]
+    provider: Provider
     region: str | None = None
     zones: list[str] = Field(default_factory=list)
     evidence: Evidence
