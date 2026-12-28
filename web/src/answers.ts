@@ -270,7 +270,7 @@ export function compromiseSummary(graph: GraphData, start: string, data: Comprom
     );
   const line = (entry: Reach): Line => {
     const notes: string[] = [];
-    if (entry.steps > 0 && entry.sensitivity === "sensitive")
+    if (entry.steps === 0 && entry.sensitivity === "sensitive")
       notes.push("Holds something sensitive");
     if (entry.sensitivity === "unknown") {
       notes.push("Its type is unknown, so it might hold something sensitive");

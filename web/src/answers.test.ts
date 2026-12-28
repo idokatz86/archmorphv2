@@ -148,6 +148,7 @@ test("attack: counts parts in reach and puts sensitive parts first", () => {
   ]);
   const orders = summary.groups[1]?.lines[0];
   expect(orders?.reason).toBe("Reached from Front door through Shop");
+  expect(orders?.notes).not.toContain("Holds something sensitive");
   expect(summary.groups[2]?.lines[0]?.tag).toBe("unknownType");
   expect(summary.limits).toEqual(limits);
 });
