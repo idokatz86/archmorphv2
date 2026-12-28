@@ -14,6 +14,7 @@
 The mapping catalog is small. When a design moves to another cloud, a resource type that the catalog does not know is marked "unsupported" and is not guessed.
 
 - [Product](docs/product.md)
+- [Roadmap](docs/roadmap.md)
 - [Architecture](docs/architecture.md)
 - [Design](docs/design/README.md)
 - [How agents build this](docs/autopilot.md)

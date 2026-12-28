@@ -5,6 +5,7 @@
 /scripts/ @idokatz86
 /evals/ @idokatz86
 /infra/ @idokatz86
+/Dockerfile @idokatz86
 /server/mypy.ini @idokatz86
 /server/pytest.ini @idokatz86
 /server/ruff.toml @idokatz86
@@ -12,3 +13,8 @@
 /web/playwright.config.ts @idokatz86
 /web/tsconfig.json @idokatz86
 /web/vitest.config.ts @idokatz86
+# Who may enter, and what is sent to the paid model.
+/server/src/archmorph/access.py @idokatz86
+/server/src/archmorph/capture_model.py @idokatz86
+/server/src/archmorph/models.py @idokatz86
+/server/tests/test_access.py @idokatz86
