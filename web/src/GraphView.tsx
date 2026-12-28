@@ -355,21 +355,14 @@ function layoutNodes(
   }
   dagre.layout(layout);
 
-  const order = vertical
-    ? [...nodes].sort((a, b) => {
-        const first = layout.node(layoutIds.get(a.id) as string);
-        const second = layout.node(layoutIds.get(b.id) as string);
-        return first.y - second.y || first.x - second.x;
-      })
-    : nodes;
-  return nodes.map((node) => {
+  return nodes.map((node, index) => {
     const position = layout.node(layoutIds.get(node.id) as string);
     return {
       id: node.id,
       type: "service",
       position: {
         x: vertical ? 0 : position.x - nodeWidth / 2,
-        y: vertical ? order.indexOf(node) * (nodeHeight + 48) : position.y - nodeHeight / 2,
+        y: vertical ? index * (nodeHeight + 32) : position.y - nodeHeight / 2,
       },
       width: nodeWidth,
       height: nodeHeight,
