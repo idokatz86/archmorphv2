@@ -16,6 +16,23 @@ def edge(source: str, target: str) -> Connection:
     return Connection(id=f"{source}->{target}", source=source, target=target, evidence=EVIDENCE)
 
 
+@pytest.mark.parametrize(
+    ("kind", "detail"),
+    [
+        ("aws_rds_cluster", "configured ACU bounds"),
+        ("google_compute_backend_service", "does not identify origin scaling"),
+    ],
+)
+def test_resource_type_alone_cannot_identify_scaling(kind: str, detail: str) -> None:
+    graph = Graph(nodes=[node("entry", kind)])
+
+    effect = analyze_traffic(graph, "entry", 10).affected[0]
+
+    assert effect.scaling_mode == "unknown"
+    assert effect.status == "unknown"
+    assert detail in effect.note
+
+
 def test_traffic_paths_modes_cycles_and_buffers() -> None:
     graph = Graph(
         nodes=[

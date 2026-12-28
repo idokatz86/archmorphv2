@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
-from archmorph.capture import capture_terraform
 from archmorph.catalog import Capability, Cloud, catalog
 from archmorph.graph import Connection, Evidence, Graph, Node
 from archmorph.morph import morph_cloud
@@ -157,50 +156,6 @@ def test_ambiguous_aws_load_balancer_warns_about_the_http_target(kind: str) -> N
     assert entry.verdict == "works_with_changes"
     for detail in ("HTTP/HTTPS at layer 7", "layer 4", "Azure Application Gateway", "provisional"):
         assert detail in entry.differences[0]
-
-
-@pytest.mark.parametrize(
-    ("value", "expected", "verdict"),
-    [
-        ('"application"', "azurerm_application_gateway", "works_with_changes"),
-        ('"network"', "azurerm_lb", "works_with_changes"),
-        ('"gateway"', "aws_lb", "unsupported"),
-        ("var.lb_type", "azurerm_lb", "works_with_changes"),
-    ],
-)
-def test_captured_aws_lb_uses_explicit_subtype(value: str, expected: str, verdict: str) -> None:
-    graph = capture_terraform(
-        {"main.tf": f'resource "aws_lb" "app" {{ load_balancer_type = {value} }}'}
-    )
-    saved = Graph.model_validate_json(graph.model_dump_json())
-
-    moved = morph_cloud(saved, "azure")
-
-    assert moved.graph.nodes[0].kind == expected
-    assert moved.report.entries[0].verdict == verdict
-    if value == "var.lb_type":
-        assert "provisional" in moved.report.entries[0].differences[0]
-
-
-@pytest.mark.parametrize(
-    ("kind", "setting", "target"),
-    [
-        ("google_compute_backend_service", "enable_cdn = false", "aws"),
-        ("aws_db_instance", 'engine = "mysql"', "azure"),
-        ("aws_rds_cluster", 'engine = "aurora-mysql"', "gcp"),
-        ("google_sql_database_instance", 'database_version = "MYSQL_8_0"', "azure"),
-    ],
-)
-def test_captured_nonmatching_settings_prevent_substitution(
-    kind: str, setting: str, target: Cloud
-) -> None:
-    graph = capture_terraform({"main.tf": f'resource "{kind}" "app" {{ {setting} }}'})
-    moved = morph_cloud(graph, target)
-
-    assert moved.graph == graph
-    assert moved.report.entries[0].verdict == "unsupported"
-    assert moved.report.entries[0].differences
-    assert not moved.report.entries[0].location_required
 
 
 @pytest.mark.parametrize("target", ["aws", "azure"])

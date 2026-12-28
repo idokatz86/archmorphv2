@@ -6,7 +6,6 @@ from fastapi import APIRouter
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Cloud = Literal["aws", "azure", "gcp"]
-AZURE_APPLICATION_GATEWAY = "azurerm_application_gateway"
 TERRAFORM_PREFIXES: dict[Cloud, str] = {"aws": "aws_", "azure": "azurerm_", "gcp": "google_"}
 CapabilityName = Literal[
     "virtual_machine",

@@ -148,19 +148,6 @@ def test_exports_caveats_from_current_and_legacy_morph_evidence(
     assert ship_graph(moved.graph).files["decision.md"].count(expected) == 1
 
 
-def test_exports_application_gateway_as_a_terraform_starting_point() -> None:
-    graph = Graph.model_validate(
-        {"nodes": [node("http", "HTTP", "azurerm_application_gateway", "azure")]}
-    )
-    exported = ship_graph(graph)
-
-    assert loads(exported.files["main.tf"])["resource"] == [
-        {"azurerm_application_gateway": {"r_HTTP": {}}}
-    ]
-    assert "## Unsupported nodes\n\n- None." in exported.files["decision.md"]
-    assert not exported.validated
-
-
 def test_unsupported_nodes_and_only_used_providers() -> None:
     graph = Graph.model_validate(
         {

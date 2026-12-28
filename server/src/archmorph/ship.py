@@ -7,7 +7,7 @@ from datetime import date
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from archmorph.catalog import AZURE_APPLICATION_GATEWAY, Cloud, resolve_terraform_type
+from archmorph.catalog import Cloud, resolve_terraform_type
 from archmorph.graph import Graph, Node
 
 router = APIRouter(prefix="/api/ship", tags=["ship"])
@@ -100,12 +100,12 @@ def ship_graph(graph: Graph) -> ShipResult:
         evidence = f"{node.evidence.status}, source: {_markdown(_decision_source(node))}"
         decisions.append(f"- Node: {details}. Evidence: {evidence}.")
 
-        if match is None and node.kind != AZURE_APPLICATION_GATEWAY:
+        if match is None:
             unsupported.append(f"- {_markdown(node.id)}: {_markdown(node.kind)}")
             open_decisions.append(f"- TODO: choose a supported resource for {_markdown(node.id)}.")
             continue
 
-        cloud: Cloud = match[1] if match is not None else "azure"
+        _, cloud = match
         providers.add(cloud)
         if node.provider != cloud:
             open_decisions.append(

@@ -102,6 +102,15 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
             scaling = capability.services[cloud].scaling
             mode: ScalingMode = scaling.mode
             note = scaling.note
+            if nodes[current].kind == "aws_rds_cluster":
+                mode = "unknown"
+                note = (
+                    "Check cluster instance classes. Aurora Serverless v2 instances scale "
+                    "automatically within configured ACU bounds; provisioned instance sizes "
+                    "are fixed."
+                )
+            elif nodes[current].kind == "google_compute_backend_service":
+                mode = "unknown"
         else:
             mode = "unknown"
             note = "Service type is not in the catalog."
