@@ -14,13 +14,18 @@ import {
 } from "@xyflow/react";
 import dagre from "dagre";
 import {
+  Archive,
+  Box,
   CircleHelp,
   Database,
+  GitFork,
+  Inbox,
   type LucideIcon,
   MessageSquare,
   Network,
   Server,
   Shield,
+  Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./GraphView.css";
@@ -73,6 +78,7 @@ type GraphNodeData = {
   region: string;
   status: EvidenceStatus;
   capability: CapabilityKind;
+  capabilityName?: string;
   serviceName: string | null;
   annotation?: NodeAnnotation;
 };
@@ -130,6 +136,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 type CatalogMatch = {
   capability: CapabilityKind;
+  capabilityName: string;
   serviceName?: string;
 };
 
@@ -140,18 +147,22 @@ function capabilityMap(value: unknown): Map<string, CatalogMatch> {
   for (const entry of value.capabilities) {
     if (!isRecord(entry) || typeof entry.name !== "string") continue;
     const category = capabilityGroups[entry.name] ?? "other";
-    map.set(entry.name, { capability: category });
+    map.set(entry.name, { capability: category, capabilityName: entry.name });
     if (!isRecord(entry.services)) continue;
     for (const service of Object.values(entry.services)) {
       if (!isRecord(service)) continue;
       const serviceName = typeof service.name === "string" ? service.name : undefined;
       if (typeof service.terraform_type === "string") {
-        map.set(service.terraform_type, { capability: category, serviceName });
+        map.set(service.terraform_type, {
+          capability: category,
+          capabilityName: entry.name,
+          serviceName,
+        });
       }
       if (Array.isArray(service.other_types)) {
         for (const kind of service.other_types) {
           if (typeof kind === "string") {
-            map.set(kind, { capability: category, serviceName });
+            map.set(kind, { capability: category, capabilityName: entry.name, serviceName });
           }
         }
       }
@@ -167,6 +178,18 @@ const capabilityIcons: Record<CapabilityKind, LucideIcon> = {
   connects: Network,
   protects: Shield,
   other: CircleHelp,
+};
+
+const specificIcons: Record<string, LucideIcon> = {
+  object_storage: Archive,
+  block_storage: Archive,
+  file_storage: Archive,
+  postgresql_database: Database,
+  key_value_database: Database,
+  queue: Inbox,
+  function: Zap,
+  serverless_container: Box,
+  load_balancer: GitFork,
 };
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: string[]) {
@@ -256,7 +279,7 @@ function readableProvider(provider: Provider) {
 }
 
 function ServiceNode({ data }: NodeProps<FlowNode>) {
-  const Icon = capabilityIcons[data.capability];
+  const Icon = specificIcons[data.capabilityName ?? ""] ?? capabilityIcons[data.capability];
   const notes: string[] = [];
   if (data.annotation?.status) {
     notes.push(
@@ -573,6 +596,7 @@ export function GraphView({
           data: {
             ...node.data,
             capability,
+            capabilityName: catalogMatch?.capabilityName,
             serviceName: catalogMatch?.serviceName ?? null,
             annotation: annotations[node.id],
           },
