@@ -291,3 +291,30 @@ def test_region_failure_keeps_the_written_location() -> None:
     analyze_failure(graph, Failure(type="region", value="westeurope"))
 
     assert graph.nodes[0].region == "West Europe"
+
+
+def test_zone_failure_ignores_capitals_and_spaces_in_zones() -> None:
+    graph = Graph(
+        nodes=[
+            node("lost", zones=["US-EAST-1A"]),
+            node("duplicate", zones=["us-east-1a", " US-East-1A "]),
+            node("partial", zones=["us-east-1a ", "us-east-1b"]),
+            node("safe", zones=["us-east-1b"]),
+        ]
+    )
+    result = analyze_failure(graph, Failure(type="zone", value="Us-East-1a"))
+
+    assert [(effect.node_id, effect.status) for effect in result.affected] == [
+        ("duplicate", "failed"),
+        ("lost", "failed"),
+        ("partial", "degraded"),
+    ]
+    assert result.unaffected_count == 1
+    assert graph.nodes[0].zones == ["US-EAST-1A"]
+
+
+def test_azure_zone_without_region_is_rejected_in_any_form() -> None:
+    graph = Graph(nodes=[node("vm", provider="azure", region="West Europe", zones=["Zone 1"])])
+
+    with pytest.raises(ValueError, match="Azure zone failures require a region"):
+        analyze_failure(graph, Failure(type="zone", value="zone1"))
