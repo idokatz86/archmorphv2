@@ -119,9 +119,9 @@ def test_agent_feature_parity_and_annotations() -> None:
             assert tool.annotations.open_world_hint
             assert "AI model" in tool.description
             assert "check" in tool.description
-            assert next(skill for skill in card.skills if skill.id == name).description == (
-                tool.description
-            )
+            a2a_description = next(skill for skill in card.skills if skill.id == name).description
+            assert tool.description.startswith(a2a_description)
+            assert "structuredContent" not in a2a_description
         for name in ("test_compromise", "test_traffic"):
             tool = tools[name]
             assert tool.annotations is not None
@@ -163,7 +163,19 @@ def test_new_features_share_operations_and_summaries(
             ):
                 failed, summary, data = await call(name, input_data)
                 assert not failed
-                assert data["nodes"][0]["kind"] == "aws_instance"
+                if protocol == "mcp":
+                    assert set(data) == {"graph", "warnings"}
+                    graph = data["graph"]
+                    moved, _, output = await call(
+                        "move_to_cloud", {"graph": graph, "target_cloud": "gcp"}
+                    )
+                    assert not moved
+                    assert output["graph"]["nodes"][0]["provider"] == "gcp"
+                    assert "1 warning" in summary
+                else:
+                    assert set(data) == {"nodes", "connections", "warnings"}
+                    graph = data
+                assert graph["nodes"][0]["kind"] == "aws_instance"
                 assert "check the result" in summary
                 assert all(warning in summary for warning in data["warnings"])
 

@@ -1,4 +1,3 @@
-from copy import deepcopy
 from pathlib import Path
 
 import anyio
@@ -59,18 +58,30 @@ def test_tools_share_operations_and_return_structured_results() -> None:
                 and "Do not use" in tool.description
                 for tool in tools.values()
             )
-
+            terraform = 'resource "aws_instance" "vm" {}\n' + "".join(
+                f'module "part{i}" {{ source = "./part{i}" }}\n' for i in range(4)
+            )
             captured = await client.call_tool(
-                "capture_terraform",
-                {"files": {"main.tf": 'resource "aws_instance" "vm" {}'}},
+                "capture_terraform", {"files": {"main.tf": terraform}}
             )
             assert not captured.is_error
-            assert captured.structured_content["nodes"][0]["kind"] == "aws_instance"
+            assert captured.structured_content is not None
+            before = captured.structured_content["graph"]
+            assert before["nodes"][0]["kind"] == "aws_instance"
             assert "Captured 1 resources" in tool_text(captured)
+            warnings = [f"main.tf:{line}: module block was not expanded" for line in range(2, 6)]
+            assert captured.structured_content["warnings"] == warnings
+            assert "4 warnings" in tool_text(captured)
+            assert all(warning in tool_text(captured) for warning in warnings[:3])
+            assert warnings[3] not in tool_text(captured)
 
-            moved = await client.call_tool("move_to_cloud", {"graph": GRAPH, "target_cloud": "gcp"})
+            moved = await client.call_tool(
+                "move_to_cloud", {"graph": before, "target_cloud": "gcp"}
+            )
             assert not moved.is_error
-            assert moved.structured_content["graph"]["nodes"][0]["provider"] == "gcp"
+            assert moved.structured_content is not None
+            after = moved.structured_content["graph"]
+            assert after["nodes"][0]["provider"] == "gcp"
 
             agent_ready = await client.call_tool(
                 "make_agent_ready",
@@ -86,23 +97,32 @@ def test_tools_share_operations_and_return_structured_results() -> None:
 
             failed = await client.call_tool(
                 "test_failure",
-                {"graph": GRAPH, "failure": {"type": "node", "value": "vm"}},
+                {"graph": after, "failure": {"type": "node", "value": after["nodes"][0]["id"]}},
             )
             assert not failed.is_error
             assert failed.structured_content["affected_count"] == 1
 
-            after = deepcopy(GRAPH)
-            after["nodes"][0]["name"] = "Updated VM"
-            compared = await client.call_tool("compare_graphs", {"before": GRAPH, "after": after})
+            compared = await client.call_tool("compare_graphs", {"before": before, "after": after})
             assert not compared.is_error
             assert len(compared.structured_content["nodes"]["changed"]) == 1
 
-            exported = await client.call_tool("export_terraform", {"graph": GRAPH})
+            exported = await client.call_tool("export_terraform", {"graph": after})
             assert not exported.is_error
-            expected = ship_graph(Graph.model_validate(GRAPH)).model_dump(mode="json")
+            expected = ship_graph(Graph.model_validate(after)).model_dump(mode="json")
             assert exported.structured_content == expected
             assert exported.structured_content["validated"] is False
             assert "not been checked by Terraform" in tool_text(exported)
+
+            for name in ("capture_terraform", "capture_diagram", "capture_description"):
+                tool = tools[name]
+                assert tool.output_schema is not None
+                assert set(tool.output_schema["required"]) == {"graph", "warnings"}
+                assert tool.description is not None
+                assert "structuredContent.graph" in tool.description
+                assert "warnings" in tool.description
+            for name in ("move_to_cloud", "make_agent_ready"):
+                schema = tools[name].output_schema
+                assert schema is not None and "graph" in schema["required"]
 
     anyio.run(exercise)
 
@@ -150,6 +170,12 @@ def test_tool_errors_explain_invalid_and_oversized_input() -> None:
             )
             assert invalid_graph.is_error
             assert "unique IDs" in tool_text(invalid_graph)
+
+            unknown_graph_field = await client.call_tool(
+                "move_to_cloud", {"graph": {**GRAPH, "warnings": []}, "target_cloud": "gcp"}
+            )
+            assert unknown_graph_field.is_error
+            assert "Provide a valid graph" in tool_text(unknown_graph_field)
 
     anyio.run(exercise)
 

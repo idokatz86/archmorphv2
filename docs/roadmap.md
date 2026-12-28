@@ -26,7 +26,6 @@ Known defects:
 4. `West Europe` and `westeurope` count as two places.
 5. A firewall rule that is opened to the internet is reported as "no change".
 6. A MySQL database becomes PostgreSQL.
-7. Over MCP, the result of reading Terraform cannot be used in the next step.
 
 ## Next, 1 February to 22 March
 
