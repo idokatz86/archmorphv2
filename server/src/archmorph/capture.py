@@ -254,32 +254,102 @@ def _address(tree: Tree[Any]) -> tuple[str, str] | None:
 
 
 def _single(tree: Tree[Any]) -> Tree[Any]:
-    if tree.data == "expr_term" and len(tree.children) == 1 and isinstance(tree.children[0], Tree):
-        return tree.children[0]
+    """Unwrap expr_term and parentheses around one expression."""
+    while tree.data == "expr_term":
+        inner = [
+            child
+            for child in tree.children
+            if isinstance(child, Tree) and child.data != "new_line_or_comment"
+        ]
+        if len(inner) != 1:
+            break
+        tree = inner[0]
     return tree
 
 
-def _local_access(tree: Tree[Any], bound: frozenset[str]) -> tuple[str, Tree[Any]] | None:
-    """Return local.NAME[key] for a literal key, or local.NAME.* when the key is unknown."""
-    bases = _children(tree, "expr_term")
-    if len(bases) != 1 or "local" in bound:
+def _number_key(tree: Tree[Any]) -> str | None:
+    """Return the map key Terraform uses for an integer literal."""
+    if tree.data != "int_lit" or not all(isinstance(child, Token) for child in tree.children):
         return None
-    parts = _address(_single(bases[0]))
-    if parts is None or parts[0] != "local":
+    try:
+        return str(int("".join(str(child) for child in tree.children)))
+    except ValueError:
         return None
+
+
+_TRAVERSALS = (
+    "get_attr_expr_term",
+    "index_expr_term",
+    "attr_splat_expr_term",
+    "full_splat_expr_term",
+)
+
+
+def _local_access(tree: Tree[Any], bound: frozenset[str]) -> tuple[str, list[Tree[Any]]] | None:
+    """Return the local a traversal starts from and the parts of the traversal to scan.
+
+    The target is local.NAME, local.NAME[key] for one literal key, local.NAME.*[key] when
+    more traversal follows the key, or local.NAME.* when the key is unknown.
+    """
+    if "local" in bound:
+        return None
+    steps: list[Tree[Any]] = []
+    node = tree
+    while node.data in _TRAVERSALS:
+        bases = _children(node, "expr_term")
+        if len(bases) != 1:
+            return None
+        steps.append(node)
+        node = _single(bases[0])
+    if node.data != "identifier" or _identifier(node) != "local":
+        return None
+    steps.reverse()
+    name = _get_attr_name(steps[0])
+    if name is None:
+        return None
+    rest = [
+        child
+        for step in steps
+        for child in step.children
+        if isinstance(child, Tree) and child.data != "expr_term"
+    ]
+    if len(steps) == 1:
+        return f"local.{name}", rest
     key: str | None = None
-    if tree.data == "get_attr_expr_term":
-        names = [_children(attr, "identifier") for attr in _children(tree, "get_attr")]
-        if len(names) == 1 and len(names[0]) == 1:
-            key = _identifier(names[0][0])
-    else:
-        indexes = _children(tree, "index")
-        expressions = [child for child in indexes[0].children if isinstance(child, Tree)]
-        expressions = [child for child in expressions if child.data != "new_line_or_comment"]
+    if steps[1].data == "get_attr_expr_term":
+        key = _get_attr_name(steps[1])
+    elif steps[1].data == "index_expr_term":
+        expressions = [
+            _single(child)
+            for child in _children(steps[1], "index")[0].children
+            if isinstance(child, Tree) and child.data != "new_line_or_comment"
+        ]
         if len(expressions) == 1:
             key = _literal_string(expressions[0])
-    target = f"local.{parts[1]}[{key}]" if key is not None else f"local.{parts[1]}.*"
-    return target, bases[0]
+            if key is None:
+                key = _number_key(expressions[0])
+    if key is None:
+        return f"local.{name}.*", rest
+    if len(steps) == 2:
+        return f"local.{name}[{key}]", rest
+    return f"local.{name}.*[{key}]", rest
+
+
+def _uncertain_local(target: str) -> str:
+    """Mark a local as not followed fully, because more traversal is applied to its value."""
+    if not target.startswith("local."):
+        return target
+    name, mode, key = _local_parts(target)
+    return f"local.{name}.*[{key}]" if mode in ("key", "partial") else f"local.{name}.*"
+
+
+def _get_attr_name(step: Tree[Any]) -> str | None:
+    if step.data != "get_attr_expr_term":
+        return None
+    names = [_children(attr, "identifier") for attr in _children(step, "get_attr")]
+    if len(names) != 1 or len(names[0]) != 1:
+        return None
+    return _identifier(names[0][0])
 
 
 def _plain_map(value: Tree[Any]) -> dict[str, Tree[Any]] | None:
@@ -294,7 +364,7 @@ def _plain_map(value: Tree[Any]) -> dict[str, Tree[Any]] | None:
         if len(keys) == 1 and keys[0].data == "identifier":
             key = _identifier(keys[0])
         elif len(keys) == 1 and keys[0].data == "int_lit":
-            key = str(keys[0].children[0])
+            key = _number_key(keys[0])
         elif len(keys) == 1:
             key = _literal_string(keys[0])
         if key is None or key in elements:
@@ -370,19 +440,25 @@ def _reference_lines(
             else:
                 references.extend(_reference_lines(child, filename, bound | bindings, line_offset))
         return references
-    if tree.data in ("get_attr_expr_term", "index_expr_term"):
+    if tree.data in _TRAVERSALS:
         local_access = _local_access(tree, bound)
         if local_access is not None:
-            target, base = local_access
+            target, rest = local_access
             references.append((target, line_offset + tree.meta.line))
-            for child in tree.children:
-                if isinstance(child, Tree) and child is not base:
-                    references.extend(_reference_lines(child, filename, bound, line_offset))
+            for child in rest:
+                references.extend(_reference_lines(child, filename, bound, line_offset))
             return references
-    if tree.data == "get_attr_expr_term":
-        parts = _address(tree)
-        if parts is not None and parts[0] not in bound:
-            references.append((".".join(parts), line_offset + tree.meta.line))
+        if tree.data == "get_attr_expr_term":
+            parts = _address(tree)
+            if parts is not None and parts[0] not in bound:
+                references.append((".".join(parts), line_offset + tree.meta.line))
+        for child in tree.children:
+            if isinstance(child, Tree):
+                found = _reference_lines(child, filename, bound, line_offset)
+                if child.data == "expr_term":
+                    found = [(_uncertain_local(target), line) for target, line in found]
+                references.extend(found)
+        return references
     if tree.data == "string":
         stack: list[dict[str, Any]] = []
         for part in _children(tree, "string_part"):
@@ -614,14 +690,19 @@ def _scan_template_text(
 _LOCAL_LINK_BUDGET = 100_000
 
 
-def _local_parts(target: str) -> tuple[str, Literal["whole", "key", "unknown"], str]:
+def _local_parts(
+    target: str,
+) -> tuple[str, Literal["whole", "key", "partial", "unknown"], str]:
     rest = target.removeprefix("local.")
-    if "[" in rest:
-        name, key = rest.split("[", 1)
-        return name, "key", key[:-1]
-    if rest.endswith(".*"):
-        return rest[:-2], "unknown", ""
-    return rest, "whole", ""
+    name = re.split(r"[.\[]", rest, maxsplit=1)[0]
+    tail = rest[len(name) :]
+    if not tail:
+        return name, "whole", ""
+    if tail == ".*":
+        return name, "unknown", ""
+    if tail.startswith(".*["):
+        return name, "partial", tail[3:-1]
+    return name, "key", tail[1:-1]
 
 
 def _components(graph: dict[str, list[str]]) -> list[list[str]]:
@@ -682,7 +763,7 @@ class _Locals:
         self.budget = budget
         self.reported: set[str] = set()
         self.whole: dict[str, dict[str, bool]] = {}
-        self.inferred: dict[str, dict[str, bool]] = {}
+        self.inferred: dict[tuple[str, str | None], dict[str, bool]] = {}
         self.elements: dict[str, dict[str, dict[str, bool]] | None] = {}
         references: dict[str, dict[str | None, list[tuple[str, int]]]] = {}
         graph: dict[str, list[str]] = {}
@@ -765,15 +846,19 @@ class _Locals:
         elements = self.elements[name]
         if mode == "whole":
             return self.whole[name]
-        if mode == "key" and elements is not None:
+        part = self.whole[name]
+        if mode in ("key", "partial") and elements is not None:
             if key not in elements:
                 self._warn(f"{location}: local.{name} has no key {key}")
                 return {}
-            return elements[key]
-        if name not in self.inferred:
-            self.charge(len(self.whole[name]), location)
-            self.inferred[name] = dict.fromkeys(self.whole[name], True)
-        return self.inferred[name]
+            if mode == "key":
+                return elements[key]
+            part = elements[key]
+        cache_key = (name, key if mode == "partial" and elements is not None else None)
+        if cache_key not in self.inferred:
+            self.charge(len(part), location)
+            self.inferred[cache_key] = dict.fromkeys(part, True)
+        return self.inferred[cache_key]
 
     def defined_at(self, name: str) -> str:
         filename, attribute = self.definitions[name]

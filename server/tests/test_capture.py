@@ -957,3 +957,114 @@ def test_too_many_links_through_locals_are_refused() -> None:
     text = resources + "locals { all = [" + ", ".join(f"aws_x.r{i}" for i in range(count)) + "] }\n"
     with pytest.raises(CaptureError, match="Too many links through locals"):
         capture_terraform({"main.tf": text})
+
+
+def test_parentheses_around_local_follow_only_the_key() -> None:
+    text = """locals { settings = { db = aws_x.db.id, cache = aws_x.cache.id } }
+resource "aws_x" "db" {}
+resource "aws_x" "cache" {}
+resource "aws_x" "app" { a = (local.settings).db }
+resource "aws_x" "nested" { a = ((local.settings)).cache }
+"""
+    edges, warnings = _links({"main.tf": text})
+    assert edges == {
+        ("aws_x.app", "aws_x.db"): {
+            "source": "main.tf:4 via local.settings at main.tf:1",
+            "status": "observed",
+        },
+        ("aws_x.nested", "aws_x.cache"): {
+            "source": "main.tf:5 via local.settings at main.tf:1",
+            "status": "observed",
+        },
+    }
+    assert warnings == []
+
+
+def test_number_keys_with_several_digits_and_signs() -> None:
+    text = """locals {
+  m = { 12 = aws_x.twelve.id, 1 = aws_x.one.id, -3 = aws_x.minus.id, 007 = aws_x.seven.id }
+}
+resource "aws_x" "twelve" {}
+resource "aws_x" "one" {}
+resource "aws_x" "minus" {}
+resource "aws_x" "seven" {}
+resource "aws_x" "by_string" { a = local.m["12"] }
+resource "aws_x" "by_number" { a = local.m[12] }
+resource "aws_x" "by_negative_string" { a = local.m["-3"] }
+resource "aws_x" "by_negative_number" { a = local.m[-3] }
+resource "aws_x" "by_leading_zero" { a = local.m["7"] }
+resource "aws_x" "missing" { a = local.m["-1"] }
+"""
+    edges, warnings = _links({"main.tf": text})
+    assert {key: value["status"] for key, value in edges.items()} == {
+        ("aws_x.by_string", "aws_x.twelve"): "observed",
+        ("aws_x.by_number", "aws_x.twelve"): "observed",
+        ("aws_x.by_negative_string", "aws_x.minus"): "observed",
+        ("aws_x.by_negative_number", "aws_x.minus"): "observed",
+        ("aws_x.by_leading_zero", "aws_x.seven"): "observed",
+    }
+    assert warnings == ["main.tf:13: local.m has no key -1"]
+
+
+def test_traversal_that_cannot_be_followed_fully_is_inferred() -> None:
+    text = """locals {
+  m = { pool = { a = aws_x.db.id, b = aws_x.cache.id }, other = aws_x.other.id }
+  items = [{ db = aws_x.db.id }, { db = aws_x.cache.id }]
+  chained = local.m.pool[var.i]
+  splat = local.items[*].db
+  further = local.chained
+}
+resource "aws_x" "db" {}
+resource "aws_x" "cache" {}
+resource "aws_x" "other" {}
+resource "aws_x" "by_variable" { a = local.m.pool[var.i] }
+resource "aws_x" "by_attribute" { a = local.m.pool.a }
+resource "aws_x" "full_splat" { a = local.items[*].db }
+resource "aws_x" "attr_splat" { a = local.items.*.db }
+resource "aws_x" "through_chain" { a = local.further }
+resource "aws_x" "through_splat" { a = "${local.splat}" }
+"""
+    edges, warnings = _links({"main.tf": text})
+    assert {key: value["status"] for key, value in edges.items()} == {
+        ("aws_x.by_variable", "aws_x.db"): "inferred",
+        ("aws_x.by_variable", "aws_x.cache"): "inferred",
+        ("aws_x.by_attribute", "aws_x.db"): "inferred",
+        ("aws_x.by_attribute", "aws_x.cache"): "inferred",
+        ("aws_x.full_splat", "aws_x.db"): "inferred",
+        ("aws_x.full_splat", "aws_x.cache"): "inferred",
+        ("aws_x.attr_splat", "aws_x.db"): "inferred",
+        ("aws_x.attr_splat", "aws_x.cache"): "inferred",
+        ("aws_x.through_chain", "aws_x.db"): "inferred",
+        ("aws_x.through_chain", "aws_x.cache"): "inferred",
+        ("aws_x.through_splat", "aws_x.db"): "inferred",
+        ("aws_x.through_splat", "aws_x.cache"): "inferred",
+    }
+    assert warnings == []
+
+
+def test_traversal_of_an_expression_built_from_locals_is_inferred() -> None:
+    text = """locals {
+  s = { db = aws_x.db.id, cache = aws_x.cache.id }
+  t = { db = aws_x.other.id }
+}
+resource "aws_x" "db" {}
+resource "aws_x" "cache" {}
+resource "aws_x" "other" {}
+resource "aws_x" "by_try" { a = try(local.s, {}).db }
+resource "aws_x" "by_condition" { a = (true ? local.s.db : local.t.db).id }
+resource "aws_x" "by_tuple" { a = [local.s][0].db }
+resource "aws_x" "by_key" { a = lookup(local.s, "db")[local.t.db] }
+"""
+    edges, warnings = _links({"main.tf": text})
+    assert {key: value["status"] for key, value in edges.items()} == {
+        ("aws_x.by_try", "aws_x.db"): "inferred",
+        ("aws_x.by_try", "aws_x.cache"): "inferred",
+        ("aws_x.by_condition", "aws_x.db"): "inferred",
+        ("aws_x.by_condition", "aws_x.other"): "inferred",
+        ("aws_x.by_tuple", "aws_x.db"): "inferred",
+        ("aws_x.by_tuple", "aws_x.cache"): "inferred",
+        ("aws_x.by_key", "aws_x.db"): "inferred",
+        ("aws_x.by_key", "aws_x.cache"): "inferred",
+        ("aws_x.by_key", "aws_x.other"): "observed",
+    }
+    assert warnings == []
