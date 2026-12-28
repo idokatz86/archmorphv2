@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 20
     environment: merge-conductor
     permissions:
-      actions: write # to start the next watch
+      actions: write # to start the next watch and the task queue
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,8 +45,14 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
           REPO: ${{ github.repository }}
+          TASK_QUEUE: ${{ vars.TASK_QUEUE }}
       - if: steps.watch.outputs.more == 'true'
         run: gh workflow run merge-conductor.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - if: always() && vars.TASK_QUEUE == 'on'
+        run: gh workflow run task-queue.yml --ref main
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
