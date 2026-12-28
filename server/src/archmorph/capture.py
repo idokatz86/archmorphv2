@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping
 from typing import Any, Literal
 
@@ -44,6 +45,97 @@ def _validate_files(files: Mapping[str, str]) -> None:
             raise CaptureError(f"{name}:1: Invalid Unicode in Terraform content") from exc
         if total > 1_000_000:
             raise CaptureError("Terraform files must total at most 1 MB")
+
+
+_CODE_TOKEN = re.compile(r'#|//|/\*|"|\{|\}|<<-?([a-zA-Z][a-zA-Z0-9._-]+)')
+_STRING_TOKEN = re.compile(r'\\[\s\S]|"|\$\$\{|\$\{')
+_BLANK_RUN = re.compile(r"\n[^\S\n]*\n\s*")
+_BLANK_RUN_BUDGET = 10_000_000
+_EMPTY_SCAN_BUDGET = 10_000_000
+_MARKER_LIMIT = 200
+
+
+def _check_heredocs(text: str, filename: str, first_line: int = 1) -> None:
+    """Refuse heredocs that would make the parser's heredoc pattern slow, in linear time."""
+    position = 0
+    line = first_line
+    line_position = 0
+    depth = 0
+    interpolations: list[int] = []
+    in_string = False
+    cost = 0
+    scanned = 0
+    while True:
+        if in_string:
+            match = _STRING_TOKEN.search(text, position)
+            if match is None:
+                return
+            piece = match.group()
+            position = match.end()
+            if piece == '"':
+                in_string = False
+            elif piece == "$${":
+                position = text.find("}", position) + 1
+                if position == 0:
+                    return
+            elif piece == "${":
+                interpolations.append(depth)
+                in_string = False
+            continue
+        match = _CODE_TOKEN.search(text, position)
+        if match is None:
+            return
+        piece = match.group()
+        position = match.end()
+        if piece in ("#", "//"):
+            position = text.find("\n", position)
+            if position < 0:
+                return
+        elif piece == "/*":
+            position = text.find("*/", position) + 2
+            if position == 1:
+                return
+        elif piece == '"':
+            in_string = True
+        elif piece == "{":
+            depth += 1
+        elif piece == "}":
+            if interpolations and interpolations[-1] == depth:
+                interpolations.pop()
+                in_string = True
+            else:
+                depth -= 1
+        else:
+            marker = match.group(1)
+            line += text.count("\n", line_position, match.start())
+            line_position = match.start()
+            if len(marker) > _MARKER_LIMIT:
+                raise CaptureError(
+                    f"{filename}:{line}: Heredoc marker is longer than {_MARKER_LIMIT} characters"
+                )
+            closing_line = re.compile(r"\n[^\S\n]*" + re.escape(marker) + r"\n")
+            closing = closing_line.search(text, position)
+            if closing is None:
+                raise CaptureError(f"{filename}:{line}: Heredoc {marker[:40]} is never closed")
+            scan_end = closing.start()
+            if scan_end == position:
+                # The pattern's optional newline first takes the closing line's own newline,
+                # so the parser looks for a later closing line before it settles for this one.
+                later = closing_line.search(text, position + 1)
+                if later is None:
+                    scan_end = len(text)
+                    scanned += scan_end - position
+                    if scanned > _EMPTY_SCAN_BUDGET:
+                        raise CaptureError(f"{filename}:{line}: Too many empty heredocs")
+                else:
+                    closing = later
+                    scan_end = later.start()
+            for run in _BLANK_RUN.finditer(text, position, scan_end):
+                if run.end() != closing.start():
+                    cost += run.group().count("\n") * len(run.group())
+            if cost > _BLANK_RUN_BUDGET:
+                raise CaptureError(f"{filename}:{line}: Heredoc has too many blank lines")
+            position = closing.end()
 
 
 def _children(tree: Tree[Any], kind: str) -> list[Tree[Any]]:
@@ -327,6 +419,7 @@ def _template_expression(
     line_offset = line + expression[:leading].count("\n") - 1
     expression = expression.strip()
     source = f"value = [for {expression}: 0]\n" if for_directive else f"value = {expression}\n"
+    _check_heredocs(source, filename, line_offset + 1)
     try:
         parsed = parses(source)
     except UnexpectedInput as exc:
@@ -352,6 +445,9 @@ def _template_expression(
                 )
                 break
     return _reference_lines(parsed, filename, bound, line_offset), bindings
+
+
+_MAX_TEMPLATE_DEPTH = 100
 
 
 def _finish_template(stack: list[dict[str, Any]], filename: str) -> None:
@@ -400,6 +496,8 @@ def _scan_template_text(
             leading = len(raw_expression) - len(raw_expression.lstrip())
             command = raw_expression[leading:].split(None, 1)
             keyword = command[0] if command else ""
+            if keyword in ("if", "for") and len(stack) >= _MAX_TEMPLATE_DEPTH:
+                raise CaptureError(f"{filename}:{line}: Terraform template nesting is too deep")
             if keyword == "if" and len(command) == 2:
                 body_start = leading + raw_expression[leading:].index(keyword) + len(keyword)
                 while body_start < len(raw_expression) and raw_expression[body_start].isspace():
@@ -468,8 +566,10 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
     _validate_files(files)
     blocks: list[tuple[str, Tree[Any]]] = []
     for filename, text in sorted(files.items()):
+        normalized = text.replace("\r\n", "\n") + "\n"
+        _check_heredocs(normalized, filename)
         try:
-            parsed = parses(text.replace("\r\n", "\n") + "\n")
+            parsed = parses(normalized)
             _reference_lines(parsed, filename)
         except UnexpectedInput as exc:
             raise CaptureError(f"{filename}:{exc.line or 1}: Invalid Terraform syntax") from exc

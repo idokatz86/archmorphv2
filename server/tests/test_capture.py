@@ -1,12 +1,22 @@
+import re
+import time
 from operator import index
 from pathlib import Path
 from typing import SupportsIndex
 
 import pytest
 from fastapi.testclient import TestClient
+from hcl2.api import parses
 
+from archmorph import capture
 from archmorph.app import create_app
-from archmorph.capture import CaptureError, _scan_template_text, capture_terraform
+from archmorph.capture import (
+    CaptureError,
+    _check_heredocs,
+    _scan_template_text,
+    capture_terraform,
+    capture_terraform_with_warnings,
+)
 
 
 @pytest.fixture
@@ -602,3 +612,152 @@ def test_rejects_bad_request_types_and_duplicates(client: TestClient) -> None:
     response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
     assert response.status_code == 422
     assert "main.tf:3" in response.json()["detail"]
+
+
+LONG_MARKER = "Heredoc marker is longer than 200 characters"
+
+
+def _timed_post(client: TestClient, text: str, limit: float) -> tuple[int, str]:
+    start = time.perf_counter()
+    response = client.post("/api/capture/terraform", json={"files": {"main.tf": text}})
+    assert time.perf_counter() - start < limit
+    return response.status_code, response.json().get("detail", "")
+
+
+@pytest.mark.parametrize("opener", ["<<", "<<-"])
+def test_unclosed_heredoc_at_one_megabyte_is_refused_quickly(
+    client: TestClient, opener: str
+) -> None:
+    text = f'resource "a" "b" {{\n x = {opener}' + "A" * 500_000 + "\n" + "line\n" * 99_990 + "}\n"
+    assert len(text) <= 1_000_000
+    assert _timed_post(client, text, 2) == (422, f"main.tf:2: {LONG_MARKER}")
+
+
+def test_many_different_unclosed_heredoc_markers(client: TestClient) -> None:
+    lines = "".join(f"  v{i} = <<{'M' * 40}{i}\n" for i in range(15_000))
+    status, detail = _timed_post(client, 'resource "a" "b" {\n' + lines + "}\n", 5)
+    assert status == 422
+    assert detail.startswith("main.tf:2: Heredoc ")
+    assert detail.endswith("is never closed")
+
+
+@pytest.mark.parametrize("blank", ["\n", "  \n", "\t \n"])
+def test_long_blank_runs_in_heredocs(client: TestClient, blank: str) -> None:
+    text = 'resource "a" "b" {\n x = <<EOF\n' + blank * 200_000 + "text\nEOF\n}\n"
+    assert _timed_post(client, text, 5) == (422, "main.tf:2: Heredoc has too many blank lines")
+    before_close = 'resource "a" "b" {\n x = <<EOF\ntext\n' + blank * 200_000 + "EOF\n}\n"
+    assert _timed_post(client, before_close, 5)[0] == 200
+    short_run = 'resource "a" "b" {\n x = <<EOF\n' + blank * 1_000 + "text\nEOF\n}\n"
+    assert _timed_post(client, short_run, 5)[0] == 200
+
+
+@pytest.mark.parametrize(
+    ("prefix", "line"),
+    [
+        ("# x = <<NEVER\n// y = <<NEVER\n/* <<NEVER\n */\n", 6),
+        ('  a = "<<NEVER \\" <<NEVER"\n', 3),
+        ("  a = <<EOF\n<<NEVER\nEOF\n", 5),
+        ('  a = "${ {k = "}"}.k }"\n', 3),
+        ('  a = "$${ <<NEVER }"\n', 3),
+        ('  a = "${<<EOF\nx\nEOF\n}"\n', 6),
+    ],
+)
+def test_heredoc_check_skips_comments_strings_and_bodies(
+    client: TestClient, prefix: str, line: int
+) -> None:
+    valid = 'resource "a" "b" {\n' + prefix + "}\n"
+    assert _timed_post(client, valid, 5)[0] == 200
+    unclosed = 'resource "a" "b" {\n' + prefix + "  z = <<" + "A" * 200_000 + "\n}\n"
+    assert _timed_post(client, unclosed, 2) == (422, f"main.tf:{line}: {LONG_MARKER}")
+
+
+def test_unclosed_heredoc_inside_template_expression(client: TestClient) -> None:
+    text = 'resource "a" "b" {\n x = <<EOF\nline\n${<<' + "A" * 200_000 + "\n}\nEOF\n}\n"
+    assert _timed_post(client, text, 2) == (422, f"main.tf:4: {LONG_MARKER}")
+
+
+def test_unclosed_heredoc_on_a_later_line_of_a_template_expression(client: TestClient) -> None:
+    text = 'resource "a" "b" {\n x = <<EOF\nline\n${\n\n <<' + "A" * 200_000 + "\n}\nEOF\n}\n"
+    assert _timed_post(client, text, 2) == (422, f"main.tf:6: {LONG_MARKER}")
+
+
+@pytest.mark.parametrize("opener", ["<<", "<<-"])
+def test_blank_lines_after_an_empty_heredoc(client: TestClient, opener: str) -> None:
+    head = f'resource "a" "b" {{\n x = {opener}EOF\nEOF\n}}\n'
+    text = head + "\n" * 990_000 + "# tail\n"
+    assert _timed_post(client, text, 2) == (422, "main.tf:2: Heredoc has too many blank lines")
+    assert _timed_post(client, head + "\n" * 300 + "# tail\n", 5)[0] == 200
+
+
+def test_many_different_empty_heredocs(client: TestClient) -> None:
+    text = (
+        'resource "a" "b" {\n' + "".join(f" v{i} = <<M{i}\nM{i}\n" for i in range(35_000)) + "}\n"
+    )
+    assert len(text) <= 1_000_000
+    status, detail = _timed_post(client, text, 2)
+    assert status == 422
+    assert detail.startswith("main.tf:")
+    assert detail.endswith(": Too many empty heredocs")
+    few = "".join(f" v{i} = <<M{i}\nM{i}\n" for i in range(20))
+    rest = "".join(f" x{i} = 1\n" for i in range(20_000))
+    assert _timed_post(client, 'resource "a" "b" {\n' + few + rest + "}\n", 5)[0] == 200
+
+
+def test_unclosed_heredoc_with_windows_line_endings(client: TestClient) -> None:
+    text = 'resource "a" "b" {\r\n x = 1\r\n y = <<' + "A" * 200_000 + "\r\nline\r\n}\r\n"
+    assert _timed_post(client, text, 2) == (422, f"main.tf:3: {LONG_MARKER}")
+
+
+def test_heredoc_marker_over_200_characters_is_refused_before_compiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def template(marker: str) -> str:
+        return f'resource "a" "b" {{\n x = 1\n y = <<{marker}\nline\n{marker}\n}}\n'
+
+    _check_heredocs(template("M" * 200), "main.tf")
+
+    def refuse_compile(*args: object) -> None:
+        raise AssertionError("compiled a pattern from the marker")
+
+    monkeypatch.setattr(re, "compile", refuse_compile)
+    with pytest.raises(CaptureError) as error:
+        _check_heredocs(template("M" * 201), "main.tf")
+    assert str(error.value) == f"main.tf:3: {LONG_MARKER}"
+
+
+VALID_HEREDOC_FILES = [
+    'resource "aws_a" "one" {\n  script = <<EOF\n${aws_b.target.id}\nEOF\n'
+    "  other = <<-EOT\n    ${aws_c.other.id}\n    EOT\n}\n"
+    'resource "aws_b" "target" {}\nresource "aws_c" "other" {}\n',
+    'resource "aws_a" "x" {\n  a = <<EOF\nEOF\n  b = <<my.marker-1\ntext\n\tmy.marker-1\n}\n',
+    "# a = <<NEVER\n// b = <<NEVER\n/* c = <<NEVER */\n"
+    'resource "aws_a" "x" {\n  a = "<<NEVER"\n  b = "\\"<<NEVER"\n  c = <<EOF\n<<NEVER\nEOF\n}\n',
+    'resource "aws_a" "x" {\n  a = "${ {k = "}"}.k }"\n  b = "$${ <<NEVER }"\n'
+    '  c = "${<<EOF\nx\nEOF\n}"\n  d = <<EOF\n$${aws_b.target.id}\nEOF\n}\n'
+    'resource "aws_b" "target" {}\n',
+    'resource "aws_a" "x" {\n  a = join("", [<<EOF\nfirst\n\n\n\nsecond\n'
+    + "\n" * 1_000
+    + "EOF\n  ])\n}\n",
+    'resource "aws_a" "x" {\n  a = <<EOFX\nEOF\nEOFXY\n  EOFX\n}\n',
+    'resource "aws_a" "x" {\r\n  a = <<EOF\r\n${aws_b.target.id}\r\nEOF\r\n}\r\n'
+    'resource "aws_b" "target" {}\r\n',
+    'resource "aws_a" "x" {\n  a = <<-EOT\n' + "    line\n" * 20_000 + "  EOT\n}\n",
+    'resource "aws_a" "x" {\n  a = <<EOF\n${"${<<INNER\nx\n  INNER\n}"}\nEOF\n}\n',
+    'resource "aws_a" "x" {\n  a = <<EOF\nEOF\n  b = <<NEVER\n  c = <<EOF\nx\nEOF\n}\n',
+    'resource "aws_a" "x" {\n  a = <<-EOF\n  EOF\n  b = "${aws_b.target.id}"\n}\n'
+    'resource "aws_b" "target" {}\n' + "\n" * 300 + "# tail\n",
+    *(
+        path.read_text()
+        for path in sorted((Path(__file__).parents[2] / "evals" / "cases").glob("*/*.tf"))
+    ),
+]
+
+
+@pytest.mark.parametrize("text", VALID_HEREDOC_FILES)
+def test_heredoc_check_agrees_with_parser(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    normalized = text.replace("\r\n", "\n") + "\n"
+    parses(normalized)
+    _check_heredocs(normalized, "main.tf")
+    result = capture_terraform_with_warnings({"main.tf": text})
+    monkeypatch.setattr(capture, "_check_heredocs", lambda *args: None)
+    assert capture_terraform_with_warnings({"main.tf": text}) == result
