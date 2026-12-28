@@ -150,7 +150,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 type CatalogMatch = {
   capability: CapabilityKind;
-  capabilityName: string;
+  capabilityName?: string;
   serviceName?: string;
   productIcon?: string;
 };
@@ -182,6 +182,16 @@ function capabilityMap(value: unknown): Map<string, CatalogMatch> {
           }
         }
       }
+    }
+  }
+  for (const product of Array.isArray(value.products) ? value.products : []) {
+    if (!isRecord(product) || !Array.isArray(product.terraform_types)) continue;
+    for (const kind of product.terraform_types) {
+      map.set(kind, {
+        capability: product.kind as CapabilityKind,
+        serviceName: product.name as string,
+        productIcon: `/icons/${product.cloud}/${product.icon}.svg`,
+      });
     }
   }
   return map;

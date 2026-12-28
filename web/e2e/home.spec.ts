@@ -716,6 +716,10 @@ test("the page is light on a dark system, and dark only when chosen", async ({
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   expect(await background()).toBe(light);
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
+  const canvas = page.locator(".react-flow");
+  await expect(canvas).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.goto("/");
   await page.locator("html").evaluate((html) => html.setAttribute("data-theme", "dark"));
   expect(await background()).toBeLessThan(3 * 64);
   await page.screenshot({ path: testInfo.outputPath("home-dark.png"), fullPage: true });
@@ -1054,13 +1058,20 @@ test("services show their real product icons and unknown parts a neutral one", a
   await page.goto("/");
   await page
     .getByRole("textbox")
-    .fill('resource "aws_sqs_queue" "orders" {}\nresource "aws_glue_job" "report" {}');
+    .fill(
+      'resource "aws_sqs_queue" "orders" {}\nresource "aws_glue_job" "report" {}\nresource "random_id" "suffix" {}',
+    );
   await page.getByRole("button", { name: "Show my system" }).click();
   const icon = node(page, "aws_sqs_queue.orders").locator("img");
   await expect(icon).toHaveAttribute("src", "/icons/aws/queue.svg");
   await expect
     .poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBeGreaterThan(0);
-  await expect(node(page, "aws_glue_job.report").locator("img")).toHaveCount(0);
-  await expect(node(page, "aws_glue_job.report").locator(".capability-tile svg")).toBeVisible();
+  await expect(node(page, "aws_glue_job.report").locator("img")).toHaveAttribute(
+    "src",
+    "/icons/aws/glue.svg",
+  );
+  await expect(node(page, "aws_glue_job.report")).toContainText("AWS Glue");
+  await expect(node(page, "random_id.suffix").locator("img")).toHaveCount(0);
+  await expect(node(page, "random_id.suffix").locator(".capability-tile svg")).toBeVisible();
 });
