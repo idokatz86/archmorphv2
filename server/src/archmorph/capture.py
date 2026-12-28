@@ -67,36 +67,36 @@ def _check_heredocs(text: str, filename: str, first_line: int = 1) -> None:
             match = _STRING_TOKEN.search(text, position)
             if match is None:
                 return
-            token = match.group()
+            piece = match.group()
             position = match.end()
-            if token == '"':
+            if piece == '"':
                 in_string = False
-            elif token == "$${":
+            elif piece == "$${":
                 position = text.find("}", position) + 1
                 if position == 0:
                     return
-            elif token == "${":
+            elif piece == "${":
                 interpolations.append(depth)
                 in_string = False
             continue
         match = _CODE_TOKEN.search(text, position)
         if match is None:
             return
-        token = match.group()
+        piece = match.group()
         position = match.end()
-        if token in ("#", "//"):
+        if piece in ("#", "//"):
             position = text.find("\n", position)
             if position < 0:
                 return
-        elif token == "/*":
+        elif piece == "/*":
             position = text.find("*/", position) + 2
             if position == 1:
                 return
-        elif token == '"':
+        elif piece == '"':
             in_string = True
-        elif token == "{":
+        elif piece == "{":
             depth += 1
-        elif token == "}":
+        elif piece == "}":
             if interpolations and interpolations[-1] == depth:
                 interpolations.pop()
                 in_string = True
