@@ -673,6 +673,25 @@ test("the Studio workflow fits 320px in dark mode", async ({ page }, testInfo) =
   });
 });
 
+test("a long picture name does not scroll sideways at 320 pixels", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/");
+  const name = `${"architecture_diagram_".repeat(11)}final.png`;
+  expect(name.length).toBeLessThanOrEqual(255);
+  await page.getByLabel("Add a picture").setInputFiles({
+    name,
+    mimeType: "image/png",
+    buffer: await readFile("../evals/live/cases/azure-claims.png"),
+  });
+  await expect(page.getByText("Reading this as a picture.")).toBeVisible();
+  await expect(page.locator(".capture-preview figcaption")).toHaveText(name);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  const box = page.locator(".capture-box");
+  expect(await box.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 test("the homepage fits a 320px viewport", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
@@ -844,6 +863,39 @@ test("a long part name takes one line and ends with an ellipsis", async ({ page 
   expect(style).toEqual({ lines: 1, clipped: true, overflow: "ellipsis" });
   await part.click();
   await expect(page.getByRole("heading", { level: 3, name })).toBeVisible();
+});
+
+test("the saved message does not cover the zoom controls and can be closed", async ({ page }) => {
+  await showWebShop(page);
+  const message = page.locator(".design-file-message");
+  for (const width of [1280, 760, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Archmorph menu" }).click();
+    await page.locator(".menu-popover").getByRole("button", { name: "Save" }).click();
+    await download;
+    await expect(page.getByRole("status").filter({ hasText: "Design downloaded." })).toBeVisible();
+    const box = await message.boundingBox();
+    if (!box) throw new Error("Message has no bounds");
+    for (const covered of [
+      page.locator(".react-flow__controls"),
+      tools(page),
+      page.getByRole("button", { name: "Archmorph menu" }),
+      page.locator(".workspace-actions"),
+    ]) {
+      const other = await covered.boundingBox();
+      if (!other) continue;
+      const overlaps =
+        box.x < other.x + other.width &&
+        other.x < box.x + box.width &&
+        box.y < other.y + other.height &&
+        other.y < box.y + box.height;
+      expect(overlaps, `${width}px`).toBe(false);
+    }
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await page.getByRole("button", { name: "Close message" }).click();
+    await expect(message).toHaveCount(0);
+  }
 });
 
 test("the graph fits a narrow canvas initially and after zooming", async ({ page }) => {

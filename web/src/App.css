@@ -146,19 +146,27 @@ p {
 .capture-step {
   text-align: left;
 }
-.design-file-controls .studio-step > :not([role]) {
+.design-file-controls .studio-step > :not(.design-file-message) {
   display: none;
 }
-.design-file-controls [role] {
+.design-file-message {
   position: fixed;
-  z-index: 20;
-  bottom: 12px;
-  left: 12px;
-  margin: 0;
-  padding: 12px;
+  z-index: 4;
+  top: 88px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(360px, calc(100% - 432px));
+  padding: 0 0 0 12px;
   border: 1px solid var(--color-rule);
   border-radius: 12px;
   background: var(--color-surface);
+}
+.design-file-message p {
+  margin: 0;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
 }
 
 .workspace-shell {
@@ -449,6 +457,17 @@ p {
   overflow-wrap: anywhere;
 }
 
+.studio-step .design-file-message button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 44px;
+  margin: 0;
+  padding: 0;
+  color: var(--color-muted);
+  border: 0;
+}
+
 @media (max-width: 700px) {
   .start-screen {
     padding: 20px 16px;
@@ -522,6 +541,11 @@ p {
   }
   .workspace-shell.has-panel .react-flow__controls {
     display: none;
+  }
+  .design-file-message {
+    top: 204px;
+    left: 12px;
+    max-width: calc(100% - 24px);
   }
 }
 
