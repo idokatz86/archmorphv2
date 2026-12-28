@@ -60,6 +60,38 @@ REVERT = replace(
 )
 
 
+def pull_node(**changes: Any) -> dict[str, Any]:
+    empty: dict[str, Any] = {"nodes": []}
+    node: dict[str, Any] = {
+        "id": "PR_7",
+        "databaseId": 700,
+        "number": 7,
+        "commits": {"nodes": [{"commit": {"committedDate": "2026-12-27T10:00:00Z"}}]},
+        "isDraft": True,
+        "isCrossRepository": False,
+        "baseRefName": "main",
+        "headRefName": "copilot/x",
+        "headRefOid": "abc",
+        "mergeable": "MERGEABLE",
+        "author": {"login": "copilot-swe-agent", "__typename": "Bot"},
+        "labels": empty,
+        "closingIssuesReferences": empty,
+        "reviews": empty,
+        "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+    }
+    return node | changes
+
+
+def answer(path: str, events: list[dict[str, Any]] | None = None) -> Any:
+    if "/timeline" in path:
+        return [events or []]
+    if "/files" in path:
+        return [[]]
+    if "check-runs" in path:
+        return {"total_count": 0, "check_runs": []}
+    return {"changed_files": 0, "total_count": 2}
+
+
 def test_finished_green_agent_pull_request_is_ready() -> None:
     assert blockers(GOOD, PROTECTED, APP, main_healthy=True) == []
 
@@ -277,6 +309,24 @@ def test_another_merge_error_is_tried_again_later() -> None:
     assert not any("labels" in " ".join(call) for call in github.writes)
 
 
+@pytest.mark.parametrize(("switch", "queued"), [("on", True), ("off", False), ("", False)])
+def test_a_pull_request_counts_as_queued_only_while_the_queue_runs(
+    monkeypatch: pytest.MonkeyPatch, switch: str, queued: bool
+) -> None:
+    monkeypatch.setenv("TASK_QUEUE", switch)
+    labels = {"nodes": [{"name": "autopilot"}, {"name": "lane:web"}]}
+    task = {"number": 5, "author": {"login": "idokatz86"}, "labels": labels}
+    node = pull_node(closingIssuesReferences={"nodes": [task]})
+    loaded = Conductor("idokatz86/archmorphv2", APP, True, lambda path, *_: answer(path)).load(node)
+    assert loaded.queued is queued
+    assert loaded.closes == {5}
+
+
+def test_the_task_queue_has_its_own_limit_for_failed_runs() -> None:
+    stuck = replace(GOOD, failed_runs=9, checks=[{**CI_OK, "conclusion": "failure"}], queued=True)
+    assert "needs-human" not in conduct(FakeGitHub("success"), stuck)
+
+
 def test_failures_are_counted_from_the_last_time_a_person_resumed() -> None:
     label = {"name": "needs-human"}
     events = [
@@ -288,30 +338,9 @@ def test_failures_are_counted_from_the_last_time_a_person_resumed() -> None:
 
     def call(path: str, *_: str) -> Any:
         asked.append(path)
-        if "/timeline" in path:
-            return [events]
-        if "/files" in path:
-            return [[]]
-        if "check-runs" in path:
-            return {"total_count": 0, "check_runs": []}
-        return {"changed_files": 0, "total_count": 2}
+        return answer(path, events)
 
-    empty: dict[str, Any] = {"nodes": []}
-    node = {
-        "id": "PR_7",
-        "number": 7,
-        "isDraft": True,
-        "isCrossRepository": False,
-        "baseRefName": "main",
-        "headRefName": "copilot/x",
-        "headRefOid": "abc",
-        "mergeable": "MERGEABLE",
-        "author": {"login": "copilot-swe-agent", "__typename": "Bot"},
-        "labels": empty,
-        "closingIssuesReferences": empty,
-        "reviews": empty,
-        "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}},
-    }
+    node = pull_node()
     assert Conductor("idokatz86/archmorphv2", APP, True, call).load(node).failed_runs == 2
     failures = next(path for path in asked if "status=failure" in path)
     assert failures.endswith("&created=>2026-12-27T11:00:00Z")

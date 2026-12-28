@@ -23,10 +23,23 @@ All of these must be true:
 
 It starts when a task is assigned and watches while agent pull requests are open. It merges one pull request at a time, then waits for `main` to pass.
 
+## The task queue
+
+The queue starts work when nobody is there. The owner adds `lane:web` or `lane:server` to an `autopilot` issue whose text names the agent as ``**Agent:** `fe-master` ``. [scripts/task_queue.py](../scripts/task_queue.py) then does this:
+
+- Each lane works on one issue at a time, lowest number first. The next one starts after the merge, when `main` is healthy.
+- It sends the same agent back to its branch when checks fail, comments are open, the branch conflicts or the session ran out of time. After five sessions it adds `needs-human` and that lane stops.
+- It closes a Copilot review comment when the agent answered it or changed those lines, **and** Copilot has reviewed a newer commit. A comment from a person stays open.
+- It starts at most 24 sessions in 24 hours. The issue **Autopilot status** shows where each lane is.
+
+**Off switch:** set the repository variable `TASK_QUEUE` to `off`. Running sessions finish; no new ones start.
+
+Setup: an environment `task-queue` that only `main` can use, with the secret `AGENT_TASKS_TOKEN`. This is a fine-grained personal token for this repository with one permission, **Agent tasks: read and write**. GitHub accepts no app token for starting agents. The token expires, and the status issue says so when it is refused.
+
 ## When it stops
 
 - **`main` breaks:** it opens a pull request that reverts the last automatic merge, opens an issue for the owner and pauses.
-- **CI fails three times on one pull request:** it adds `needs-human` and asks for help. Remove the label to resume. It asks again after three more failures.
+- **CI fails three times on one pull request outside the task queue:** it adds `needs-human` and asks for help. Remove the label to resume. It asks again after three more failures.
 - **Off switch:** set the repository variable `AUTOPILOT_MERGE` to `off`. A running watch stops within about ten minutes. To stop at once, also cancel the running **Merge conductor** workflow.
 
 The conductor always runs from `main`, so a pull request cannot change the rules that judge it. A second required check, `protected-files`, also runs from `main` and fails when a protected file changes. Only the owner can merge such a pull request, by deliberately bypassing the rule. GitHub's code owner rule is on too, but a test showed that it does not block merging here, so nothing relies on it.
@@ -49,4 +62,5 @@ The conductor needs its own GitHub App, because a merge made with the standard A
 - Agent Merge does not reliably fix conflicts. Asking `@copilot` in a comment does. A comment runs the default agent, though. Larger follow-up work starts as a task that names the agent and the branch.
 - Automated checks can miss a bad design. Read the merged changes regularly.
 - An agent can still write weak tests in unprotected test files. Code review and the evaluation set are the defence.
+- The queue trusts the agent's answer to a review comment once a newer commit has been reviewed. A wrong answer can slip through. Read the merged changes.
 - Two changes can pass separately and fail together. CI on `main` catches that, and the conductor reverts it.

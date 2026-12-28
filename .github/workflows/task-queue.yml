@@ -1,0 +1,46 @@
+name: Task queue
+
+# Starts the next task for the cloud agents and sends them back to unfinished work.
+# Always runs the version on main. The conductor starts it about every ten minutes; the schedule
+# is for when no pull request is open.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+
+permissions: {}
+
+concurrency:
+  group: task-queue
+
+jobs:
+  queue:
+    # Repository variable TASK_QUEUE: "on", "dry-run", or anything else for off.
+    if: vars.TASK_QUEUE == 'on' || vars.TASK_QUEUE == 'dry-run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: task-queue
+    permissions:
+      actions: write # to start the merge conductor
+      checks: read
+      contents: write # GitHub asks for this to close a review comment; main has its own protection
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - id: queue
+        run: python3 scripts/task_queue.py ${{ vars.TASK_QUEUE == 'dry-run' && '--dry-run' || '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The owner's token. It can only manage agent tasks in this repository.
+          AGENT_TASKS_TOKEN: ${{ secrets.AGENT_TASKS_TOKEN }}
+          APP_SLUG: archmorph-conductor
+          REPO: ${{ github.repository }}
+      - if: steps.queue.outputs.started == 'true'
+        run: gh workflow run merge-conductor.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
