@@ -247,8 +247,8 @@
   font-size: 1rem;
   line-height: 1.25;
   overflow: hidden;
-  overflow-wrap: anywhere;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .graph-node span {

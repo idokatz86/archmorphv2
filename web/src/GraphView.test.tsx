@@ -108,6 +108,9 @@ test("shows readable part names while retaining the exact name in details", () =
   const { container } = render(<GraphView graph={graph} initialSelectedId="queue" />);
   expect(container.querySelector(".graph-node-name")?.textContent).toBe("Paid orders");
   expect(container.querySelector(".node-details")?.textContent).toContain("paid_orders");
+  expect(
+    container.querySelector('.react-flow__node[data-id="queue"]')?.getAttribute("aria-label"),
+  ).toMatch(/^paid_orders, /);
 });
 
 test("places dependents and dependencies in two columns on narrow screens", () => {

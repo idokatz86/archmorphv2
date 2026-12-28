@@ -81,6 +81,7 @@ export type NodeAnnotation = {
 
 type GraphNodeData = {
   label: string;
+  name: string;
   kind: string;
   provider: string;
   region: string;
@@ -461,6 +462,7 @@ function layoutNodes(
       height: nodeHeight,
       data: {
         label: readableName(node.name),
+        name: node.name,
         kind: node.kind,
         provider: readableProvider(node.provider),
         region: node.region ?? "Region not specified",
@@ -888,7 +890,7 @@ export function GraphView({
             annotation: annotations[node.id],
             dimmed: failureHighlight && !annotations[node.id]?.status,
           },
-          ariaLabel: `${node.data.label}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}`,
+          ariaLabel: `${node.data.name}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}`,
         };
       }),
     [layout, selectedId, annotations, capabilities, failureHighlight],
@@ -1058,7 +1060,7 @@ export function GraphView({
       )}
 
       {visibleGraphNodes.length > 0 ? (
-        <ReactFlowProvider>
+        <ReactFlowProvider key={vertical ? "narrow" : "wide"}>
           <GraphCanvas
             nodes={flowNodes}
             edges={flowEdges}

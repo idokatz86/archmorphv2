@@ -793,6 +793,59 @@ test("Escape after opening a part from a test result returns to the Test button"
   await expect(testButton).toBeFocused();
 });
 
+test("crossing 700 pixels shows the first or the selected part again", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await showWebShop(page);
+  const canvas = page.locator(".graph-canvas");
+  const expectInside = async (id: string) => {
+    await expect(async () => {
+      const bounds = await canvas.boundingBox();
+      const box = await node(page, id).boundingBox();
+      if (!bounds || !box) throw new Error("Missing bounds");
+      expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+      expect(box.y).toBeGreaterThanOrEqual(bounds.y);
+      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+    }).toPass();
+  };
+  const first = await page.locator(".react-flow__node").first().getAttribute("data-id");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectInside(first as string);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expectInside(first as string);
+  await node(page, "aws_db_instance.orders").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectInside("aws_db_instance.orders");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expectInside("aws_db_instance.orders");
+});
+
+test("a long part name takes one line and ends with an ellipsis", async ({ page }) => {
+  const name = `orders_${"very_long_name_".repeat(8)}end`;
+  await page.goto("/");
+  await page
+    .getByRole("textbox", { name: "Terraform" })
+    .fill(`resource "aws_sqs_queue" "${name}" {}\nresource "aws_lambda_function" "worker" {}\n`);
+  await page.getByRole("button", { name: "Show my system" }).click();
+  await expect(tools(page)).toBeVisible();
+  const part = node(page, `aws_sqs_queue.${name}`);
+  await expect(part).toHaveAttribute("aria-label", new RegExp(`^${name}, `));
+  const title = part.locator(".graph-node-name");
+  const style = await title.evaluate((element) => {
+    const computed = getComputedStyle(element);
+    return {
+      lines: Math.round(
+        element.getBoundingClientRect().height / Number.parseFloat(computed.lineHeight),
+      ),
+      clipped: element.scrollWidth > element.clientWidth,
+      overflow: computed.textOverflow,
+    };
+  });
+  expect(style).toEqual({ lines: 1, clipped: true, overflow: "ellipsis" });
+  await part.click();
+  await expect(page.getByRole("heading", { level: 3, name })).toBeVisible();
+});
+
 test("the graph fits a narrow canvas initially and after zooming", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await showWebShop(page);
