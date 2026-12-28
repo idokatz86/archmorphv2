@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { cloudNames, namer, plural, readableName } from "./answers";
 import type { GraphConnection, GraphData, GraphNode } from "./GraphView";
 
 type FieldChange = { before: unknown; after: unknown };
@@ -21,19 +22,46 @@ function Values({ fields }: { fields: Record<string, FieldChange> }) {
   );
 }
 
-function Snapshot({ value, label }: { value: GraphNode; label: string }) {
-  return (
-    <div>
-      {label}:
-      <ul>
-        {Object.entries(value).map(([field, content]) => (
-          <li key={field}>
-            {field}: {JSON.stringify(content)}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+function cloud(value: unknown) {
+  return typeof value === "string" ? (cloudNames[value] ?? value) : "no cloud";
+}
+
+function describe(field: string, { before, after }: FieldChange) {
+  if (field === "provider") return `Moves from ${cloud(before)} to ${cloud(after)}`;
+  if (field === "region") {
+    if (!after)
+      return before ? `Its location ${String(before)} is cleared` : "Its location is cleared";
+    return before
+      ? `Its location changes from ${String(before)} to ${String(after)}`
+      : `Its location becomes ${String(after)}`;
+  }
+  if (field === "zones") {
+    return Array.isArray(after) && after.length ? "Its zones change" : "Its zones are cleared";
+  }
+  if (field === "kind") return "Uses a different service";
+  if (field === "name" && typeof before === "string") return `Renamed from ${readableName(before)}`;
+  if (field === "evidence") {
+    return typeof after === "object" && after && "status" in after && after.status === "inferred"
+      ? "Now inferred, not read"
+      : "Where this comes from changes";
+  }
+  return `Its ${field} changes`;
+}
+
+function sentence(added: number, removed: number, changed: number) {
+  const counts = [
+    ["adds", added],
+    ["removes", removed],
+    ["changes", changed],
+  ] as const;
+  const clauses = counts
+    .filter(([, count]) => count)
+    .map(([verb, count], index) =>
+      index ? `${verb} ${count}` : `${verb} ${count} ${plural(count, "part", "parts")}`,
+    );
+  if (!clauses.length) return "The two versions have the same parts.";
+  const last = clauses.pop();
+  return `The new version ${clauses.length ? `${clauses.join(", ")} and ${last}` : last}.`;
 }
 
 export function CompareDesigns({
@@ -57,6 +85,25 @@ export function CompareDesigns({
       sequence.current += 1;
     };
   }, []);
+
+  const afterName = namer(variant);
+  const beforeName = namer(original);
+  const inVariant = new Set(variant.nodes.map((node) => node.id));
+  const changedFields = new Map<string, Record<string, FieldChange>>();
+  for (const change of result?.nodes.changed ?? [])
+    changedFields.set(change.id, { ...change.fields });
+  for (const change of result?.evidence_changes ?? []) {
+    if (change.item_type !== "node") continue;
+    changedFields.set(change.id, {
+      ...changedFields.get(change.id),
+      evidence: { before: change.before, after: change.after },
+    });
+  }
+  const changed = [...changedFields].map(([id, fields]) => ({ id, fields }));
+  const connectionCount =
+    (result?.connections.added.length ?? 0) +
+    (result?.connections.removed.length ?? 0) +
+    (result?.connections.changed.length ?? 0);
 
   async function compare() {
     const current = ++sequence.current;
@@ -109,116 +156,108 @@ export function CompareDesigns({
       )}
       {result && (
         <div className="comparison-results">
-          <h4>Added components</h4>
-          {result.nodes.added.length ? (
-            <ul>
-              {result.nodes.added.map((node) => (
-                <li key={node.id}>
-                  <button type="button" onClick={() => onSelect(node.id, "variant")}>
-                    {node.name} ({node.id})
-                  </button>
-                  <Snapshot label="New values" value={node} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>None</p>
+          <h4 className="answer-sentence">
+            {sentence(result.nodes.added.length, result.nodes.removed.length, changed.length)}
+          </h4>
+          {result.nodes.added.length > 0 && (
+            <section aria-label="Added">
+              <h4>Added</h4>
+              <ul className="answer-list">
+                {result.nodes.added.map((node) => (
+                  <li key={node.id} className="answer-line">
+                    <button type="button" onClick={() => onSelect(node.id, "variant")}>
+                      {readableName(node.name)}
+                    </button>
+                    <details>
+                      <summary>Details</summary>
+                      <Values
+                        fields={{
+                          id: { before: null, after: node.id },
+                          kind: { before: null, after: node.kind },
+                        }}
+                      />
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
-          <h4>Removed components</h4>
-          {result.nodes.removed.length ? (
-            <ul>
-              {result.nodes.removed.map((node) => (
-                <li key={node.id}>
-                  <button type="button" onClick={() => onSelect(node.id, "original")}>
-                    {node.name} ({node.id})
-                  </button>
-                  <Snapshot label="Old values" value={node} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>None</p>
+          {result.nodes.removed.length > 0 && (
+            <section aria-label="Removed">
+              <h4>Removed</h4>
+              <ul className="answer-list">
+                {result.nodes.removed.map((node) => (
+                  <li key={node.id} className="answer-line">
+                    <button type="button" onClick={() => onSelect(node.id, "original")}>
+                      {readableName(node.name)}
+                    </button>
+                    <details>
+                      <summary>Details</summary>
+                      <Values
+                        fields={{
+                          id: { before: node.id, after: null },
+                          kind: { before: node.kind, after: null },
+                        }}
+                      />
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
-          <h4>Changed components</h4>
-          {result.nodes.changed.length ? (
-            <ul>
-              {result.nodes.changed.map((node) => (
-                <li key={node.id}>
-                  <button type="button" onClick={() => onSelect(node.id, "variant")}>
-                    {variant.nodes.find((item) => item.id === node.id)?.name ?? node.id} ({node.id})
-                  </button>
-                  <Values fields={node.fields} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>None</p>
-          )}
-          <h4>Added connections</h4>
-          {result.connections.added.length ? (
-            <ul>
-              {result.connections.added.map((connection) => (
-                <li key={connection.id}>
-                  {connection.id}: {connection.source} → {connection.target}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>None</p>
-          )}
-          <h4>Removed connections</h4>
-          {result.connections.removed.length ? (
-            <ul>
-              {result.connections.removed.map((connection) => (
-                <li key={connection.id}>
-                  {connection.id}: {connection.source} → {connection.target}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>None</p>
-          )}
-          <h4>Changed connections</h4>
-          {result.connections.changed.length ? (
-            <ul>
-              {result.connections.changed.map((connection) => (
-                <li key={connection.id}>
-                  {connection.id}
-                  <Values fields={connection.fields} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>None</p>
-          )}
-          <h4>Evidence changes</h4>
-          {result.evidence_changes.length ? (
-            <ul>
-              {result.evidence_changes.map((change) => (
-                <li key={`${change.item_type}-${change.id}`}>
-                  {change.item_type === "node" ? (
+          {changed.length > 0 && (
+            <section aria-label="Changed">
+              <h4>Changed</h4>
+              <ul className="answer-list">
+                {changed.map(({ id, fields }) => (
+                  <li key={id} className="answer-line">
                     <button
                       type="button"
-                      onClick={() =>
-                        onSelect(
-                          change.id,
-                          variant.nodes.some((node) => node.id === change.id)
-                            ? "variant"
-                            : "original",
-                        )
-                      }
+                      onClick={() => onSelect(id, inVariant.has(id) ? "variant" : "original")}
                     >
-                      Component {change.id}
+                      {afterName(id)}
                     </button>
-                  ) : (
-                    <>Connection {change.id}</>
-                  )}
-                  <Values fields={{ evidence: change }} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>None</p>
+                    <ul>
+                      {Object.entries(fields).map(([field, value]) => (
+                        <li key={field}>{describe(field, value)}</li>
+                      ))}
+                    </ul>
+                    <details>
+                      <summary>Details</summary>
+                      <p>ID: {id}</p>
+                      <Values fields={fields} />
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {connectionCount > 0 && (
+            <section aria-label="Connections">
+              <h4>Connections</h4>
+              <ul className="answer-list">
+                {result.connections.added.map((connection) => (
+                  <li key={`added-${connection.id}`}>
+                    Added: {afterName(connection.source)} needs {afterName(connection.target)}
+                  </li>
+                ))}
+                {result.connections.removed.map((connection) => (
+                  <li key={`removed-${connection.id}`}>
+                    Removed: {beforeName(connection.source)} needs {beforeName(connection.target)}
+                  </li>
+                ))}
+                {result.connections.changed.map((connection) => (
+                  <li key={`changed-${connection.id}`}>
+                    Changed: a connection
+                    <details>
+                      <summary>Details</summary>
+                      <p>ID: {connection.id}</p>
+                      <Values fields={connection.fields} />
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
         </div>
       )}

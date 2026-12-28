@@ -88,7 +88,7 @@ afterEach(cleanup);
 test("explains when a graph has no components", () => {
   render(<GraphView graph={{ nodes: [], connections: [] }} />);
 
-  expect(screen.getByText(/This graph is empty/)).toBeTruthy();
+  expect(screen.getByText(/This design has no parts yet/)).toBeTruthy();
 });
 
 test("shows readable part names while retaining the exact name in details", () => {
@@ -107,10 +107,11 @@ test("shows readable part names while retaining the exact name in details", () =
   };
   const { container } = render(<GraphView graph={graph} initialSelectedId="queue" />);
   expect(container.querySelector(".graph-node-name")?.textContent).toBe("Paid orders");
-  expect(container.querySelector(".node-details")?.textContent).toContain("paid_orders");
+  expect(container.querySelector(".node-details h3")?.textContent).toBe("Paid orders");
+  expect(container.querySelector(".node-details details")?.textContent).toContain("paid_orders");
   expect(
     container.querySelector('.react-flow__node[data-id="queue"]')?.getAttribute("aria-label"),
-  ).toMatch(/^paid_orders, /);
+  ).toMatch(/^Paid orders, /);
 });
 
 test("places dependents and dependencies in two columns on narrow screens", () => {
@@ -165,7 +166,7 @@ test("places dependents and dependencies in two columns on narrow screens", () =
 test("explains when graph data does not match the graph format", () => {
   render(<GraphView graph={{ nodes: [{ id: "orphan" }], connections: [] }} />);
 
-  expect(screen.getByRole("alert").textContent).toContain("This graph is invalid");
+  expect(screen.getByRole("alert").textContent).toContain("This design cannot be shown");
 });
 
 test("layouts graph IDs that are special JavaScript property names", () => {
@@ -197,7 +198,7 @@ test("layouts graph IDs that are special JavaScript property names", () => {
   unmount();
 });
 
-test("shows degraded and unknown impact and the unambiguous failure path", () => {
+test("tags affected parts in words and explains why in the part panel", () => {
   const graph = {
     nodes: [
       {
@@ -222,14 +223,14 @@ test("shows degraded and unknown impact and the unambiguous failure path", () =>
   const { container, unmount } = render(
     <GraphView
       graph={graph}
-      annotations={{ second: { status: "degraded", unknown: true, path: ["first", "second"] } }}
+      annotations={{ second: { tag: "weakened", reason: "Needs Service" } }}
+      paths={[{ path: ["first", "second"], tone: "warn" }]}
     />,
   );
-  expect(container.querySelector(".impact-degraded")?.textContent).toContain("△ Degraded");
-  expect(container.querySelector(".impact-degraded")?.textContent).toContain("? Unknown location");
+  expect(container.querySelector(".part-tag.tag-warn")?.textContent).toBe("Weakened");
+  expect(container.querySelector(".impact-warn")).toBeTruthy();
   fireEvent.click(screen.getAllByRole("button", { name: /^Service/ })[1] as HTMLElement);
-  expect(screen.getByText("Failure path: Service (first) → Service (second)")).toBeTruthy();
-  expect(screen.getByText(/Location unknown:/)).toBeTruthy();
+  expect(screen.getByText(": Needs Service.")).toBeTruthy();
   unmount();
 });
 
@@ -250,9 +251,9 @@ test("updates annotations without recomputing graph layout", () => {
   };
   const { rerender, container, unmount } = render(<GraphView graph={graph} annotations={{}} />);
   const count = layout.mock.calls.length;
-  rerender(<GraphView graph={graph} annotations={{ service: { status: "failed" } }} />);
+  rerender(<GraphView graph={graph} annotations={{ service: { tag: "stops" } }} />);
   expect(layout).toHaveBeenCalledTimes(count);
-  expect(container.querySelector(".impact-failed")?.textContent).toContain("Stops");
+  expect(container.querySelector(".impact-bad")?.textContent).toContain("Stops");
   unmount();
   layout.mockRestore();
 });
@@ -278,16 +279,16 @@ test("keeps a 200-component graph available to search and inspect", () => {
   render(<GraphView graph={graph} />);
 
   expect(screen.getByText("200 of 200 components")).toBeTruthy();
-  expect(screen.getByText("View the same graph as a list")).toBeTruthy();
+  expect(screen.getByText("View the same system as a list")).toBeTruthy();
   const bounds = getNodesBounds(canvas.nodes);
   const viewport = getViewportForBounds(bounds, 250, 420, 0.00001, 1, 0.2);
   expect(bounds.width * viewport.zoom).toBeLessThanOrEqual(250);
   expect(bounds.height * viewport.zoom).toBeLessThanOrEqual(420);
   const layoutCount = layout.mock.calls.length;
-  fireEvent.click(screen.getByText("View the same graph as a list"));
+  fireEvent.click(screen.getByText("View the same system as a list"));
   fireEvent.click(screen.getByRole("button", { name: /^Service 199/ }));
   expect(screen.getByRole("heading", { name: "Service 199" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Close component details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close part details" }));
   expect(layout).toHaveBeenCalledTimes(layoutCount);
   fireEvent.change(screen.getByLabelText("Search by name or kind"), {
     target: { value: "database" },
@@ -405,7 +406,7 @@ test("provides controlled panel modes and reports node selection and panel close
     />,
   );
   expect(screen.getByRole("complementary", { name: "Application" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Close component details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close part details" }));
   expect(onNodeSelect).toHaveBeenLastCalledWith(null);
   expect(onPanelClose).toHaveBeenCalledOnce();
 
@@ -492,5 +493,5 @@ test("arrow keys move the focus to the nearest part in that direction and Enter 
   expect(element("end").getAttribute("aria-describedby")).toBeTruthy();
 
   fireEvent.keyDown(element("end"), { key: "Enter" });
-  expect(screen.getByRole("heading", { level: 3, name: "end" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 3, name: "End" })).toBeTruthy();
 });

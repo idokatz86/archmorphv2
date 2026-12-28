@@ -1,0 +1,305 @@
+import { expect, test } from "vitest";
+import {
+  changeSummary,
+  compromiseSummary,
+  failureSummary,
+  readableName,
+  trafficSummary,
+} from "./answers";
+import type { GraphData } from "./GraphView";
+
+const read = { source: "main.tf", status: "observed" as const };
+const part = (id: string, name: string, region: string | null = "eu") => ({
+  id,
+  name,
+  kind: `aws_${id}`,
+  provider: "aws" as const,
+  region,
+  evidence: read,
+});
+const graph: GraphData = {
+  nodes: [
+    part("front", "front_door"),
+    part("shop", "shop"),
+    part("orders", "orders"),
+    part("receipts", "receipts"),
+    part("mail", "mail", null),
+    part("paid", "paid_orders"),
+  ],
+  connections: [
+    { id: "c1", source: "front", target: "shop", evidence: read },
+    { id: "c2", source: "shop", target: "orders", evidence: read },
+    { id: "c3", source: "shop", target: "receipts", evidence: read },
+  ],
+};
+
+test("names are written as on the canvas", () => {
+  expect(readableName("front_door")).toBe("Front door");
+});
+
+test("failure: several parts stop, with reasons in order of distance", () => {
+  const summary = failureSummary(
+    graph,
+    { type: "node", value: "orders" },
+    {
+      affected: [
+        { node_id: "front", status: "failed", path: ["orders", "shop", "front"] },
+        { node_id: "orders", status: "failed", path: ["orders"] },
+        { node_id: "shop", status: "failed", path: ["orders", "shop"] },
+      ],
+      unknown: [],
+      total: 6,
+      affected_count: 3,
+      unaffected_count: 3,
+    },
+  );
+  expect(summary.sentence).toBe("If Orders goes down, 3 of 6 parts stop.");
+  expect(summary.bar).toEqual(["stops", "stops", "stops", "fine", "fine", "fine"]);
+  expect(summary.groups[0]?.lines.map((line) => [line.name, line.reason, line.tag])).toEqual([
+    ["Orders", "You switched this off", "off"],
+    ["Shop", "Needs Orders", "stops"],
+    ["Front door", "Needs Shop, which needs Orders", "stops"],
+  ]);
+  expect(summary.limits[0]).toContain("Backups, copies and retries");
+});
+
+test("failure: one part stops", () => {
+  const summary = failureSummary(
+    graph,
+    { type: "node", value: "paid" },
+    {
+      affected: [{ node_id: "paid", status: "failed", path: ["paid"] }],
+      unknown: [],
+      total: 6,
+      affected_count: 1,
+      unaffected_count: 5,
+    },
+  );
+  expect(summary.sentence).toBe("If Paid orders goes down, 1 of 6 parts stops.");
+});
+
+test("failure: weakened and unknown-location parts are separate and named as such", () => {
+  const summary = failureSummary(
+    graph,
+    { type: "region", value: "eu" },
+    {
+      affected: [
+        { node_id: "orders", status: "failed", path: ["orders"] },
+        { node_id: "receipts", status: "degraded", path: ["receipts"] },
+      ],
+      unknown: ["mail"],
+      total: 6,
+      affected_count: 2,
+      unaffected_count: 3,
+    },
+  );
+  expect(summary.sentence).toBe(
+    "If region eu goes down, 1 of 6 parts stops, and 1 is weakened. 1 more part has an unknown location, so it might stop too.",
+  );
+  expect(summary.groups.map((group) => group.title)).toEqual([
+    "Stops",
+    "Weakened",
+    "Unknown location",
+  ]);
+  expect(summary.groups[2]?.lines[0]?.reason).toBe(
+    "Its region is not recorded, so it might stop too",
+  );
+  expect(summary.bar).toEqual(["stops", "weakened", "unknown", "fine", "fine", "fine"]);
+});
+
+test("failure: none affected", () => {
+  const summary = failureSummary(
+    graph,
+    { type: "zone", value: "a" },
+    { affected: [], unknown: [], total: 6, affected_count: 0, unaffected_count: 6 },
+  );
+  expect(summary.sentence).toBe("If zone a goes down, no part stops.");
+  expect(summary.groups).toEqual([]);
+});
+
+const limits = ["Reach is based on dependencies only."];
+const reach = (node_id: string, path: string[], sensitivity: string) => ({
+  node_id,
+  path,
+  steps: path.length - 1,
+  sensitivity,
+  crosses_tool_gateway: false,
+  crosses_approval_step: false,
+});
+
+test("attack: counts parts in reach and puts sensitive parts first", () => {
+  const summary = compromiseSummary(graph, "front", {
+    reachable: [
+      reach("front", ["front"], "not_sensitive"),
+      reach("shop", ["front", "shop"], "not_sensitive"),
+      reach("orders", ["front", "shop", "orders"], "sensitive"),
+      reach("receipts", ["front", "shop", "receipts"], "unknown"),
+    ],
+    limits,
+  });
+  expect(summary.sentence).toBe(
+    "If Front door is taken over, an attacker could reach 3 other parts, and 1 of them holds something sensitive. 1 is of unknown type, so it might too.",
+  );
+  expect(summary.groups.map((group) => group.title)).toEqual([
+    "Taken over",
+    "Holds something sensitive",
+    "Unknown type",
+    "Nothing sensitive found",
+  ]);
+  const orders = summary.groups[1]?.lines[0];
+  expect(orders?.reason).toBe("Reached from Front door through Shop");
+  expect(summary.groups[2]?.lines[0]?.tag).toBe("unknownType");
+  expect(summary.limits).toEqual(limits);
+});
+
+test("attack: one part and none in reach", () => {
+  const one = compromiseSummary(graph, "shop", {
+    reachable: [
+      reach("shop", ["shop"], "not_sensitive"),
+      reach("orders", ["shop", "orders"], "sensitive"),
+    ],
+    limits,
+  });
+  expect(one.sentence).toBe(
+    "If Shop is taken over, an attacker could reach 1 other part, and 1 of them holds something sensitive.",
+  );
+  expect(one.groups[1]?.lines[0]?.reason).toBe("Reached directly from Shop");
+  const none = compromiseSummary(graph, "orders", {
+    reachable: [reach("orders", ["orders"], "sensitive")],
+    limits,
+  });
+  expect(none.sentence).toBe("If Orders is taken over, an attacker could reach no other part.");
+});
+
+const effect = (node_id: string, path: string[], status: string, receivers = [] as string[]) => ({
+  node_id,
+  path,
+  status,
+  note: `Note for ${node_id}.`,
+  scaling_mode: "fixed",
+  buffer_warning: null,
+  possible_receivers: receivers.map((id) => ({ node_id: id, depends_on: node_id })),
+});
+
+test("traffic: names the first likely bottleneck and groups the rest", () => {
+  const summary = trafficSummary(graph, "front", {
+    multiplier: 5,
+    assumption: "The multiplier is passed on unchanged.",
+    affected: [
+      effect("orders", ["front", "shop", "orders"], "likely_bottleneck"),
+      effect("front", ["front"], "check_limits", ["paid"]),
+      effect("shop", ["front", "shop"], "needs_configuration"),
+      effect("receipts", ["front", "shop", "receipts"], "unknown"),
+    ],
+  });
+  expect(summary.sentence).toBe(
+    "If traffic to Front door grows 5 times, Orders is the first likely bottleneck. 1 part is of unknown type and was not checked.",
+  );
+  expect(summary.groups.map((group) => group.title)).toEqual([
+    "Will not keep up",
+    "Needs a setting",
+    "Should cope within its limits",
+    "Unknown",
+  ]);
+  expect(summary.groups[0]?.lines[0]?.reason).toBe(
+    "Gets traffic from Shop, which gets it from Front door",
+  );
+  expect(summary.groups[0]?.lines[0]?.notes).toEqual(["Note for orders."]);
+  expect(summary.receivers).toEqual([
+    { id: "paid", name: "Paid orders", reason: "Needs Front door" },
+  ]);
+  expect(summary.limits).toEqual(["The multiplier is passed on unchanged."]);
+});
+
+test("traffic: one part, settings only, and nothing affected", () => {
+  const one = trafficSummary(graph, "paid", {
+    multiplier: 2,
+    assumption: "a",
+    affected: [effect("paid", ["paid"], "needs_configuration")],
+  });
+  expect(one.sentence).toBe(
+    "If traffic to Paid orders grows 2 times, no part is a likely bottleneck, but 1 needs a setting to keep up.",
+  );
+  const fine = trafficSummary(graph, "paid", {
+    multiplier: 10,
+    assumption: "a",
+    affected: [effect("paid", ["paid"], "check_limits")],
+  });
+  expect(fine.sentence).toBe(
+    "If traffic to Paid orders grows 10 times, every part should cope within its limits.",
+  );
+  const unknown = trafficSummary(graph, "mail", {
+    multiplier: 2,
+    assumption: "a",
+    affected: [effect("mail", ["mail"], "unknown")],
+  });
+  expect(unknown.sentence).toBe(
+    "If traffic to Mail grows 2 times, no known part is a bottleneck. 1 part is of unknown type and was not checked.",
+  );
+});
+
+test("change: says how many parts move and lists no match first", () => {
+  const moved = {
+    ...graph,
+    nodes: graph.nodes.map((node) =>
+      node.id === "mail" ? node : { ...node, provider: "azure" as const },
+    ),
+  };
+  const entry = (node_id: string, verdict: string, differences: string[] = []) => ({
+    node_id,
+    original_kind: "a",
+    new_kind: "b",
+    verdict,
+    differences,
+    location_required: verdict !== "unsupported",
+  });
+  const summary = changeSummary(
+    {
+      graph: moved,
+      report: {
+        entries: [
+          entry("front", "equivalent"),
+          entry("shop", "works_with_changes", ["Scaling differs."]),
+          entry("orders", "equivalent"),
+          entry("receipts", "equivalent"),
+          entry("mail", "unsupported"),
+          entry("paid", "equivalent"),
+        ],
+      },
+    },
+    "gcp",
+  );
+  expect(summary.sentence).toBe("5 of 6 parts move to Azure. 1 has no match.");
+  expect(summary.groups.map((group) => group.title)).toEqual([
+    "No match",
+    "Needs changes",
+    "Stays the same",
+  ]);
+  expect(summary.groups[1]?.lines[0]?.notes).toEqual(["Scaling differs."]);
+});
+
+test("change: explains each part added for AI agents in one sentence", () => {
+  const summary = changeSummary(
+    {
+      graph: {
+        nodes: [
+          {
+            ...part("agent_runtime", "Agent runtime"),
+            evidence: { source: "Run agents in a dedicated runtime.", status: "inferred" },
+          },
+        ],
+        connections: [],
+      },
+      added: [{ node_id: "agent_runtime" }],
+    },
+    "azure",
+  );
+  expect(summary.sentence).toBe("1 part is added to make it ready for AI agents.");
+  expect(summary.groups[0]?.lines[0]?.reason).toBe("Run agents in a dedicated runtime.");
+});
+
+test("change: does not claim what changed when the reply has no details", () => {
+  expect(changeSummary({ graph }, "azure").sentence).toBe(
+    "The new version has 6 parts. No details about the change were returned.",
+  );
+});

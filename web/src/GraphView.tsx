@@ -36,6 +36,7 @@ import {
   Zap,
 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { readableName, type TagKind, type Tone, tagIcons, tagInfo } from "./answers";
 import "./GraphView.css";
 import "@xyflow/react/dist/style.css";
 
@@ -72,12 +73,20 @@ export type GraphData = {
 export type NodeAnnotation = {
   verdict?: string;
   differences?: string[];
-  status?: "failed" | "degraded";
-  unknown?: boolean;
-  path?: string[];
-  result?: string;
-  note?: string;
+  originalKind?: string;
+  newKind?: string;
+  locationRequired?: boolean;
+  tag?: TagKind;
+  reason?: string;
 };
+
+const evidenceWords: Record<EvidenceStatus, string> = {
+  observed: "Read from your input.",
+  inferred: "Inferred, not read. Check it.",
+  stated: "Stated by you.",
+};
+
+export type HighlightPath = { path: string[]; tone: Tone };
 
 type GraphNodeData = {
   label: string;
@@ -210,7 +219,7 @@ const verdictBadges: Record<
   { label: string; tone: "warn" | "danger" | "accent"; icon: LucideIcon }
 > = {
   "works with changes": { label: "Check", tone: "warn", icon: TriangleAlert },
-  unsupported: { label: "Unsupported", tone: "danger", icon: Ban },
+  unsupported: { label: "No match", tone: "danger", icon: Ban },
   added: { label: "Added", tone: "accent", icon: Plus },
 };
 
@@ -300,24 +309,15 @@ function readableProvider(provider: Provider) {
   return readable(provider);
 }
 
-function readableName(name: string) {
-  return name.replaceAll("_", " ").replace(/^./, (letter) => letter.toLocaleUpperCase());
-}
-
 function ServiceNode({ data }: NodeProps<FlowNode>) {
   const Icon = specificIcons[data.capabilityName ?? ""] ?? capabilityIcons[data.capability];
-  const notes: string[] = [];
-  if (data.annotation?.status === "degraded") {
-    notes.push("△ Degraded");
-  }
-  if (data.annotation?.unknown) notes.push("? Unknown location");
-  if (!notes.length && data.annotation?.result) notes.push(`◆ ${readable(data.annotation.result)}`);
-  const note = notes.join(" · ");
+  const tag = data.annotation?.tag ? tagInfo[data.annotation.tag] : undefined;
+  const TagIcon = data.annotation?.tag ? tagIcons[data.annotation.tag] : undefined;
   const verdict = data.annotation?.verdict;
   const VerdictIcon = verdict ? verdictBadges[verdict]?.icon : undefined;
   return (
     <div
-      className={`graph-node capability-${data.capability} impact-${data.annotation?.status ?? (data.annotation?.unknown ? "unknown" : data.annotation?.result ? "result" : "none")}${data.dimmed ? " impact-dimmed" : ""}`}
+      className={`graph-node capability-${data.capability}${tag ? ` impact-${tag.tone}` : ""}${data.dimmed ? " impact-dimmed" : ""}`}
     >
       <Handle
         id="left-target"
@@ -340,13 +340,11 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
           <span className="graph-node-kind">{data.serviceName ?? data.kind}</span>
         </span>
       </div>
-      {note && (
-        <span className="result-label" title={note}>
-          {note}
+      {tag && TagIcon ? (
+        <span className={`part-tag tag-${tag.tone}`}>
+          <TagIcon size={14} aria-hidden="true" focusable="false" />
+          {tag.label}
         </span>
-      )}
-      {data.annotation?.status === "failed" ? (
-        <span className="failure-badge">× Stops</span>
       ) : (
         verdict &&
         VerdictIcon && (
@@ -470,7 +468,7 @@ function layoutNodes(
         capability: "other",
         serviceName: null,
       },
-      ariaLabel: `${node.name}, ${readable(node.kind)}, ${capabilityLabels.other}${node.evidence.status === "observed" ? "" : `, ${readable(node.evidence.status)}`}`,
+      ariaLabel: `${readableName(node.name)}, ${readable(node.kind)}, ${capabilityLabels.other}${node.evidence.status === "observed" ? "" : `, ${readable(node.evidence.status)}`}`,
       className: `evidence-${node.evidence.status}`,
     };
   });
@@ -479,6 +477,9 @@ function layoutNodes(
 const ariaLabels = {
   "node.a11yDescription.default":
     "Press Enter or Space to open this part. Use the arrow keys to move to the nearest part in that direction.",
+  "node.a11yDescription.keyboardDisabled": "Press Enter or Space to open this part.",
+  "node.a11yDescription.ariaLiveMessage": () => "",
+  "edge.a11yDescription.default": "A connection between two parts.",
 };
 
 const arrowDirections: Record<string, { x: number; y: number }> = {
@@ -521,11 +522,13 @@ function GraphCanvas({
   edges,
   onSelect,
   vertical,
+  focusPath,
 }: {
   nodes: FlowNode[];
   edges: BuiltInEdge[];
   onSelect: (id: string | null) => void;
   vertical: boolean;
+  focusPath?: string[] | null;
 }) {
   const { fitView, getViewport, setViewport } = useReactFlow();
   const canvasRef = useRef<HTMLElement>(null);
@@ -590,8 +593,25 @@ function GraphCanvas({
     };
   }, [getViewport, nodes, setViewport]);
 
+  const focusKey = focusPath?.join("\n") ?? "";
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!focusKey || !canvas) return;
+    const prefersReducedMotion =
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    void fitView({
+      nodes: focusKey.split("\n").map((id) => ({ id })),
+      padding: vertical
+        ? { top: `${topInset(canvas) + 16}px`, right: "16px", bottom: "16px", left: "16px" }
+        : { top: "96px", right: "420px", bottom: "120px", left: "48px" },
+      minZoom: 0.00001,
+      maxZoom: 1,
+      duration: prefersReducedMotion ? 0 : 200,
+    });
+  }, [fitView, focusKey, vertical]);
+
   const highlighted = nodes
-    .filter((node) => node.data.annotation?.status || node.data.annotation?.result)
+    .filter((node) => node.data.annotation?.tag)
     .map((node) => node.id)
     .join("\n");
   const shownHighlight = useRef("");
@@ -651,7 +671,7 @@ function GraphCanvas({
       <section
         ref={canvasRef}
         className="graph-canvas"
-        aria-label="Architecture graph"
+        aria-label="Your system"
         onKeyDown={onKeyDown}
       >
         <ReactFlow
@@ -754,7 +774,9 @@ export function GraphView({
   panelMode,
   onNodeSelect,
   onPanelClose,
-  failureHighlight = false,
+  paths,
+  focusPath,
+  onPick,
 }: {
   graph: unknown;
   annotations?: Record<string, NodeAnnotation>;
@@ -762,7 +784,12 @@ export function GraphView({
   panelMode?: GraphPanelMode;
   onNodeSelect?: (node: GraphNode | null) => void;
   onPanelClose?: () => void;
-  failureHighlight?: boolean;
+  /** Paths of a shown answer. Parts and lines outside them are quieter. */
+  paths?: HighlightPath[];
+  /** One path chosen from an answer. The canvas shows only it and moves to it. */
+  focusPath?: HighlightPath | null;
+  /** When set, choosing a part picks it for a test instead of opening it. */
+  onPick?: (id: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -816,7 +843,19 @@ export function GraphView({
     };
   }, []);
 
+  const viewRef = useRef<HTMLElement>(null);
+  const returnTo = useRef<string | null>(null);
+  const focusPanel = useRef(false);
+
   function selectNode(id: string | null) {
+    if (id && onPick) {
+      onPick(id);
+      return;
+    }
+    if (id) {
+      returnTo.current = id;
+      focusPanel.current = true;
+    }
     if (selectedIdRef.current === id) {
       if (id) onNodeSelect?.(graphData.nodes.find((node) => node.id === id) ?? null);
       return;
@@ -867,6 +906,35 @@ export function GraphView({
     ? graphData.connections.filter((connection) => connection.source === selectedNode.id)
     : [];
   const nodeById = new Map(graphData.nodes.map((node) => [node.id, node]));
+  const openId =
+    (panelMode === undefined || panelMode === "details") && selectedNode ? selectedNode.id : null;
+  const otherPanel = panelMode === "search" || panelMode === "list";
+
+  // Enter on a part moves the focus into its panel. Closing the panel returns the focus to that
+  // part, unless another panel took its place. React Flow blurs a part on Escape in the next
+  // frame, so the focus is set again then.
+  useEffect(() => {
+    if (openId && focusPanel.current) {
+      focusPanel.current = false;
+      detailsHeadingRef.current?.focus();
+      return;
+    }
+    if (openId || !returnTo.current) return;
+    const id = returnTo.current;
+    returnTo.current = null;
+    if (otherPanel) return;
+    const focusPart = () => {
+      for (const element of viewRef.current?.querySelectorAll<HTMLElement>(".react-flow__node") ??
+        []) {
+        if (element.getAttribute("data-id") === id) element.focus();
+      }
+    };
+    focusPart();
+    const frame = requestAnimationFrame(() => {
+      if (!document.activeElement || document.activeElement === document.body) focusPart();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [openId, otherPanel]);
 
   const layout = useMemo(
     () => layoutNodes(visibleGraphNodes, visibleConnections, vertical),
@@ -878,7 +946,9 @@ export function GraphView({
         const catalogMatch = capabilities.get(node.data.kind);
         const capability = catalogMatch?.capability ?? "other";
         const subtitle = catalogMatch?.serviceName ?? node.data.kind;
-        const badge = verdictBadges[annotations[node.id]?.verdict ?? ""];
+        const badge = annotations[node.id]?.tag
+          ? tagInfo[annotations[node.id]?.tag as TagKind]
+          : verdictBadges[annotations[node.id]?.verdict ?? ""];
         return {
           ...node,
           selected: node.id === selectedId,
@@ -888,15 +958,40 @@ export function GraphView({
             capabilityName: catalogMatch?.capabilityName,
             serviceName: catalogMatch?.serviceName ?? null,
             annotation: annotations[node.id],
-            dimmed: failureHighlight && !annotations[node.id]?.status,
+            dimmed: focusPath
+              ? !focusPath.path.includes(node.id)
+              : !!paths && !annotations[node.id]?.tag,
           },
-          ariaLabel: `${node.data.name}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}`,
+          ariaLabel: `${readableName(node.data.name)}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}`,
         };
       }),
-    [layout, selectedId, annotations, capabilities, failureHighlight],
+    [layout, selectedId, annotations, capabilities, paths, focusPath],
   );
   const columnOf = new Map(layout.map((node) => [node.id, node.position.x]));
   const sideLanes = { left: 0, right: 0 };
+  const severity: Record<Tone, number> = { good: 0, info: 1, warn: 2, bad: 3 };
+  const hot = new Map<string, Tone>();
+  for (const { path, tone } of focusPath ? [focusPath] : (paths ?? [])) {
+    path.slice(1).forEach((id, index) => {
+      const previous = path[index];
+      for (const connection of visibleConnections) {
+        if (
+          (connection.source === id && connection.target === previous) ||
+          (connection.source === previous && connection.target === id)
+        ) {
+          const current = hot.get(connection.id);
+          if (!current || severity[tone] > severity[current]) hot.set(connection.id, tone);
+        }
+      }
+    });
+  }
+  const toneColors: Record<Tone, string> = {
+    bad: "var(--color-danger)",
+    warn: "var(--color-warning)",
+    good: "var(--color-good)",
+    info: "var(--color-accent)",
+  };
+  const quiet = !!paths || !!focusPath;
   const flowEdges: BuiltInEdge[] = visibleConnections.map((connection) => ({
     id: connection.id,
     source: connection.source,
@@ -909,16 +1004,136 @@ export function GraphView({
     ),
     markerEnd: {
       type: MarkerType.ArrowClosed,
-      color: "var(--color-connection)",
+      color: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
       width: 20,
       height: 20,
     },
+    className: hot.has(connection.id) ? `edge-hot edge-${hot.get(connection.id)}` : undefined,
     style: {
-      stroke: "var(--color-connection)",
+      stroke: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
+      strokeWidth: hot.has(connection.id) ? 2.5 : undefined,
+      opacity: quiet && !hot.has(connection.id) ? 0.35 : undefined,
       strokeDasharray: connection.evidence.status === "inferred" ? "5 4" : undefined,
     },
-    ariaLabel: `${readable(connection.evidence.status)} connection from ${nodeById.get(connection.source)?.name ?? connection.source} to ${nodeById.get(connection.target)?.name ?? connection.target}`,
+    ariaLabel: `${readable(connection.evidence.status)} connection from ${readableName(nodeById.get(connection.source)?.name ?? connection.source)} to ${readableName(nodeById.get(connection.target)?.name ?? connection.target)}`,
   }));
+
+  const serviceOf = (kind: string) => capabilities.get(kind)?.serviceName;
+  function partDetails(node: GraphNode) {
+    const annotation = annotations[node.id];
+    const match = capabilities.get(node.kind);
+    const service = match?.serviceName ?? (match ? readable(match.capabilityName) : undefined);
+    const newService = serviceOf(annotation?.newKind ?? "") ?? "a matching service";
+    const needs = dependencies.map((connection) => connection.target);
+    const neededBy = dependents.map((connection) => connection.source);
+    const matched =
+      node.evidence.status === "inferred" &&
+      !!annotation?.originalKind &&
+      annotation.newKind === node.kind &&
+      annotation.originalKind !== node.kind;
+    const name = (id: string) => readableName(nodeById.get(id)?.name ?? id);
+    return (
+      <>
+        <p>
+          {service ?? "Unknown type"}
+          {match ? ` · ${capabilityLabels[capabilityGroups[match.capabilityName] ?? "other"]}` : ""}
+          {" · "}
+          {readableProvider(node.provider)}
+          {node.region ? `, ${node.region}` : ", location not recorded"}
+        </p>
+        {annotation?.tag && (
+          <p className="part-test">
+            <strong>{tagInfo[annotation.tag].label}</strong>
+            {annotation.reason ? `: ${annotation.reason}.` : ""}
+          </p>
+        )}
+        {annotation?.verdict && (
+          <div>
+            <h4>{annotation.verdict === "added" ? "Why it was added" : "When it moves"}</h4>
+            <p>
+              {annotation.verdict === "unsupported"
+                ? "No matching service was found, so it stays as it is until you decide."
+                : annotation.verdict === "works with changes"
+                  ? `It becomes ${newService}, which works with these differences:`
+                  : annotation.verdict === "equivalent"
+                    ? `It becomes ${newService} and works the same way.`
+                    : annotation.verdict === "added"
+                      ? node.evidence.source
+                      : "Nothing changes."}
+            </p>
+            {!!annotation.differences?.length && (
+              <ul>
+                {annotation.differences.map((difference) => (
+                  <li key={difference}>{difference}</li>
+                ))}
+              </ul>
+            )}
+            {annotation.locationRequired && <p>Choose a location before you build.</p>}
+          </div>
+        )}
+        <div className="dependency-lists">
+          <div>
+            <h4>Needs</h4>
+            {needs.length ? (
+              <ul>
+                {needs.map((id) => (
+                  <li key={id}>{name(id)}</li>
+                ))}
+              </ul>
+            ) : (
+              <p>Nothing</p>
+            )}
+          </div>
+          <div>
+            <h4>Needed by</h4>
+            {neededBy.length ? (
+              <ul>
+                {neededBy.map((id) => (
+                  <li key={id}>{name(id)}</li>
+                ))}
+              </ul>
+            ) : (
+              <p>Nothing</p>
+            )}
+          </div>
+        </div>
+        <h4>Where this comes from</h4>
+        <p>
+          <strong>{evidenceWords[node.evidence.status]}</strong>
+          {matched ? " It was matched from the original part." : ` ${node.evidence.source}`}
+        </p>
+        <details>
+          <summary>Details</summary>
+          <dl className="part-facts">
+            <dt>Name</dt>
+            <dd>{node.name}</dd>
+            <dt>Type</dt>
+            <dd>{node.kind}</dd>
+            <dt>ID</dt>
+            <dd>{node.id}</dd>
+            {annotation?.originalKind && annotation.originalKind !== node.kind && (
+              <>
+                <dt>Type before the move</dt>
+                <dd>{annotation.originalKind}</dd>
+              </>
+            )}
+            <dt>Cloud</dt>
+            <dd>{readableProvider(node.provider)}</dd>
+            <dt>Region</dt>
+            <dd>{node.region ?? "Not recorded"}</dd>
+            {!!node.zones?.length && (
+              <>
+                <dt>Zones</dt>
+                <dd>{node.zones.join(", ")}</dd>
+              </>
+            )}
+            <dt>Source</dt>
+            <dd>{node.evidence.source}</dd>
+          </dl>
+        </details>
+      </>
+    );
+  }
 
   const standalone = panelMode === undefined;
   const showSearch = standalone || panelMode === "search";
@@ -931,11 +1146,8 @@ export function GraphView({
         {visibleGraphNodes.map((node) => {
           const annotation = annotations[node.id];
           const status = [
-            annotation?.status === "failed" ? "Stops" : "",
-            annotation?.status === "degraded" ? "Degraded" : "",
-            annotation?.unknown ? "Unknown location" : "",
+            annotation?.tag ? tagInfo[annotation.tag].label : "",
             verdictBadges[annotation?.verdict ?? ""]?.label ?? "",
-            annotation?.result ? readable(annotation.result) : "",
           ].filter(Boolean);
           return (
             <li key={node.id}>
@@ -952,7 +1164,6 @@ export function GraphView({
               </span>
               <small>
                 {[
-                  node.kind,
                   readableProvider(node.provider),
                   node.region ?? "Region not specified",
                   ...status,
@@ -981,10 +1192,10 @@ export function GraphView({
 
   if (!valid) {
     return (
-      <section className="graph-view" aria-label="Architecture graph">
+      <section className="graph-view" aria-label="Your system">
         <p className="graph-message" role="alert">
-          This graph is invalid. Check that nodes, evidence, and connection endpoints match the
-          graph format.
+          This design cannot be shown. Check that every part, its source and every connection match
+          the design format.
         </p>
       </section>
     );
@@ -992,9 +1203,9 @@ export function GraphView({
 
   if (graphData.nodes.length === 0) {
     return (
-      <section className="graph-view" aria-label="Architecture graph">
+      <section className="graph-view" aria-label="Your system">
         <p className="graph-message">
-          This graph is empty. Add components and connections to explore it.
+          This design has no parts yet. Add parts and connections to explore it.
         </p>
       </section>
     );
@@ -1002,8 +1213,9 @@ export function GraphView({
 
   return (
     <section
+      ref={viewRef}
       className={`graph-view${standalone ? "" : " graph-view-integrated"}`}
-      aria-label="Architecture graph explorer"
+      aria-label="Explore your system"
     >
       {showSearch && standalone && (
         <div className="graph-toolbar">
@@ -1066,6 +1278,7 @@ export function GraphView({
             edges={flowEdges}
             onSelect={selectNode}
             vertical={vertical}
+            focusPath={focusPath?.path}
           />
         </ReactFlowProvider>
       ) : (
@@ -1080,117 +1293,42 @@ export function GraphView({
         >
           <div className="details-heading">
             <h3 id="selected-node-title" ref={detailsHeadingRef} tabIndex={-1}>
-              {selectedNode.name}
+              {readableName(selectedNode.name)}
             </h3>
             <button
               className="panel-close"
               type="button"
               onClick={closePanel}
-              aria-label="Close component details"
+              aria-label="Close part details"
             >
               <X size={20} aria-hidden="true" />
             </button>
           </div>
-          <p>
-            {selectedNode.kind} · {readableProvider(selectedNode.provider)} ·{" "}
-            {selectedNode.region ?? "Region not specified"}
-          </p>
-          <p>
-            Evidence: <strong>{readable(selectedNode.evidence.status)}</strong> —{" "}
-            {selectedNode.evidence.source}
-          </p>
-          {annotations[selectedNode.id]?.verdict && (
-            <p>
-              Verdict: <strong>{readable(annotations[selectedNode.id]?.verdict ?? "")}</strong>
-            </p>
-          )}
-          {!!annotations[selectedNode.id]?.differences?.length && (
-            <div>
-              <h4>Differences</h4>
-              <ul>
-                {annotations[selectedNode.id]?.differences?.map((difference) => (
-                  <li key={difference}>{difference}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {annotations[selectedNode.id]?.status && (
-            <p>
-              Failure impact:{" "}
-              <strong>{readable(annotations[selectedNode.id]?.status ?? "")}</strong>
-            </p>
-          )}
-          {annotations[selectedNode.id]?.unknown && (
-            <p>Location unknown: the impact of a location failure cannot be fully determined.</p>
-          )}
-          {!!annotations[selectedNode.id]?.path?.length && (
-            <p>
-              {annotations[selectedNode.id]?.result ? "Path: " : "Failure path: "}
-              {annotations[selectedNode.id]?.path
-                ?.map((id) => {
-                  const node = nodeById.get(id);
-                  return node ? `${node.name} (${id})` : id;
-                })
-                .join(" → ")}
-            </p>
-          )}
-          {annotations[selectedNode.id]?.result && (
-            <p>Result: {readable(annotations[selectedNode.id]?.result ?? "")}</p>
-          )}
-          {annotations[selectedNode.id]?.note && <p>Note: {annotations[selectedNode.id]?.note}</p>}
-          <div className="dependency-lists">
-            <div>
-              <h4>Depends on</h4>
-              {dependencies.length ? (
-                <ul>
-                  {dependencies.map((connection) => (
-                    <li key={connection.id}>{nodeById.get(connection.target)?.name}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p>None</p>
-              )}
-            </div>
-            <div>
-              <h4>Used by</h4>
-              {dependents.length ? (
-                <ul>
-                  {dependents.map((connection) => (
-                    <li key={connection.id}>{nodeById.get(connection.source)?.name}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p>None</p>
-              )}
-            </div>
-          </div>
+          {partDetails(selectedNode)}
         </aside>
       ) : showDetails && !selectedNode && standalone ? (
-        <p className="selection-hint">Select a component to see its evidence and dependencies.</p>
+        <p className="selection-hint">Select a part to see what it is and what it needs.</p>
       ) : null}
       {showDetails && !selectedNode && !standalone && (
-        <aside
-          className="graph-integrated-panel details-empty-panel"
-          aria-label="Component details"
-        >
+        <aside className="graph-integrated-panel details-empty-panel" aria-label="Part details">
           <div className="integrated-panel-heading">
-            <h2>Component details</h2>
+            <h2>Part details</h2>
             <button
               type="button"
               className="panel-close"
-              aria-label="Close component details"
+              aria-label="Close part details"
               onClick={closePanel}
             >
               <X size={20} aria-hidden="true" />
             </button>
           </div>
-          <p className="selection-hint">Select a component to see its evidence and dependencies.</p>
+          <p className="selection-hint">Select a part to see what it is and what it needs.</p>
         </aside>
       )}
 
       {showList && standalone && (
         <details className="graph-table-details">
-          <summary>View the same graph as a list</summary>
+          <summary>View the same system as a list</summary>
           {graphTables}
         </details>
       )}

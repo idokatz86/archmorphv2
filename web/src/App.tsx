@@ -1,17 +1,20 @@
 import { useRef, useState } from "react";
+import {
+  type Answer,
+  type CompromiseData,
+  type FailureData,
+  type FailureType,
+  type Line,
+  summarize,
+  type TrafficData,
+  tagInfo,
+} from "./answers";
 import { type CaptureKind, type CaptureMode, CaptureStep, detectKind } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
-import { type GraphData, GraphView, type NodeAnnotation } from "./GraphView";
-import { type Answer, type Question, StressStep } from "./StressStep";
-import {
-  type Cloud,
-  MorphStep,
-  type RequestState,
-  type ShipResult,
-  ShipStep,
-  type StressResult,
-} from "./StudioSteps";
+import { type GraphData, GraphView, type HighlightPath, type NodeAnnotation } from "./GraphView";
+import { type Question, StressStep, type TestStage, validMultiplier } from "./StressStep";
+import { type Cloud, MorphStep, type RequestState, type ShipResult, ShipStep } from "./StudioSteps";
 import { type Panel, Workspace } from "./Workspace";
 
 type Capture = GraphData & { warnings: string[] };
@@ -37,6 +40,8 @@ export function App() {
   const [question, setQuestion] = useState<Question>("failure");
   const [multiplier, setMultiplier] = useState("2");
   const [stress, setStress] = useState<Answer | null>(null);
+  const [testStage, setTestStage] = useState<TestStage>("choose");
+  const [focusLine, setFocusLine] = useState<Line | null>(null);
   const [ship, setShip] = useState<ShipResult | null>(null);
   const [graphRevision, setGraphRevision] = useState(0);
   const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
@@ -159,52 +164,59 @@ export function App() {
       morphType === "cloud"
         ? { graph: original, target_cloud: cloud }
         : { graph: original, cloud, access: [] };
-    void post<MorphResult>("morph", `/api/morph/${morphType}`, body, "Morph complete.", (data) => {
+    void post<MorphResult>("morph", `/api/morph/${morphType}`, body, "", (data) => {
       invalidate("stress", "ship");
       setVariant(data);
       setGraphRevision((revision) => revision + 1);
       setSelection(null);
       setVariantDescription(
-        `${morphType === "cloud" ? "Cloud morph" : "Agent-ready"} · ${cloud.toUpperCase()}`,
+        `${morphType === "cloud" ? "Moved to another cloud" : "Ready for AI agents"} · ${cloud.toUpperCase()}`,
       );
       setVersion("variant");
-      setStress(null);
+      clearTest();
       setFailureValue("");
       if (!data.graph.nodes.some((node) => node.zones?.length)) setFailureType("node");
     });
   }
 
-  function runStress(receiver?: string) {
-    if (!graph) return;
-    const value =
-      receiver ??
-      (question !== "failure" || failureType === "node"
-        ? failureValue || graph.nodes[0]?.id || ""
-        : failureValue);
+  function clearTest(stage: TestStage = "choose") {
+    invalidate("stress");
     setStress(null);
+    setFocusLine(null);
+    setTestStage(stage);
+  }
+
+  function runStress(value: string, type: FailureType = "node") {
+    if (!graph) return;
+    if (question === "traffic" && !validMultiplier(multiplier)) return;
+    setStress(null);
+    setFocusLine(null);
+    setFailureType(question === "failure" ? type : "node");
+    setFailureValue(value);
+    setTestStage("result");
     if (question === "failure") {
-      void post<StressResult>(
+      void post<FailureData>(
         "stress",
         "/api/stress/failure",
-        { graph, failure: { type: failureType, value } },
-        "Stress test complete.",
-        (data) => setStress({ kind: "failure", data }),
+        { graph, failure: { type, value } },
+        "",
+        (data) => setStress({ kind: "failure", data, failure: { type, value } }),
       );
     } else if (question === "compromise") {
-      void post<Extract<Answer, { kind: "compromise" }>["data"]>(
+      void post<CompromiseData>(
         "stress",
         "/api/stress/compromise",
         { graph, node_id: value },
-        "Stress test complete.",
-        (data) => setStress({ kind: "compromise", data }),
+        "",
+        (data) => setStress({ kind: "compromise", data, start: value }),
       );
     } else {
-      void post<Extract<Answer, { kind: "traffic" }>["data"]>(
+      void post<TrafficData>(
         "stress",
         "/api/stress/traffic",
         { graph, node_id: value, multiplier: Number(multiplier) },
-        "Stress test complete.",
-        (data) => setStress({ kind: "traffic", data }),
+        "",
+        (data) => setStress({ kind: "traffic", data, start: value }),
       );
     }
   }
@@ -212,7 +224,7 @@ export function App() {
   function runShip() {
     if (!graph) return;
     setShip(null);
-    void post<ShipResult>("ship", "/api/ship", { graph }, "Export complete.", setShip);
+    void post<ShipResult>("ship", "/api/ship", { graph }, "", setShip);
   }
 
   function openDesign(design: Design) {
@@ -242,6 +254,8 @@ export function App() {
     setCloud(design.cloud);
     setMorphType(design.morphType);
     setStress(null);
+    setFocusLine(null);
+    setTestStage("choose");
     setQuestion(design.question ?? "failure");
     setMultiplier(design.multiplier ?? "2");
     setFailureType(design.failureType);
@@ -255,7 +269,7 @@ export function App() {
     if (version === next) return;
     invalidate("stress", "ship");
     setVersion(next);
-    setStress(null);
+    clearTest();
     setFailureValue("");
     if (
       !(next === "original" ? original : variant?.graph)?.nodes.some((node) => node.zones?.length)
@@ -268,61 +282,43 @@ export function App() {
     for (const entry of variant.report?.entries ?? []) {
       annotations[entry.node_id] = {
         verdict: entry.verdict.replaceAll("_", " "),
-        differences: [
-          `${entry.original_kind} → ${entry.new_kind}`,
-          ...entry.differences,
-          ...(entry.location_required ? ["Choose a new location before deployment."] : []),
-        ],
+        differences: entry.differences,
+        originalKind: entry.original_kind,
+        newKind: entry.new_kind,
+        locationRequired: entry.location_required,
       };
     }
     for (const node of original?.nodes ?? []) {
       if (!annotations[node.id]) annotations[node.id] = { verdict: "unchanged", differences: [] };
     }
     for (const part of variant.added ?? []) {
-      annotations[part.node_id] = { verdict: "added", differences: [part.risk, part.control] };
+      annotations[part.node_id] = {
+        verdict: "added",
+        differences: [`Guards against: ${part.risk}.`, part.control],
+      };
     }
   }
-  const failure =
-    (panel === "test" || panel === "details" || panel === "list") && stress?.kind === "failure"
-      ? stress.data
+  const summary =
+    graph && stress && (panel === "test" || panel === "details" || panel === "list")
+      ? summarize(graph, stress)
       : null;
-  for (const id of failure?.unknown ?? []) {
-    annotations[id] = { ...annotations[id], unknown: true };
+  const paths: HighlightPath[] = [];
+  for (const line of summary?.groups.flatMap((group) => group.lines) ?? []) {
+    if (!line.tag) continue;
+    annotations[line.id] = { ...annotations[line.id], tag: line.tag, reason: line.reason };
+    paths.push({ path: line.path, tone: tagInfo[line.tag].tone });
   }
-  for (const effect of failure?.affected ?? []) {
-    annotations[effect.node_id] = {
-      ...annotations[effect.node_id],
-      status: effect.status,
-      path: effect.path,
-    };
-  }
-  if (stress?.kind === "compromise") {
-    for (const entry of stress.data.reachable) {
-      annotations[entry.node_id] = {
-        ...annotations[entry.node_id],
-        result: `Reachable: ${entry.sensitivity}`,
-        path: entry.path,
-        note: `Steps: ${entry.steps}; tool gateway: ${entry.crosses_tool_gateway ? "yes" : "no"}; approval step: ${entry.crosses_approval_step ? "yes" : "no"}.`,
-      };
-    }
-  }
-  if (stress?.kind === "traffic") {
-    for (const entry of stress.data.affected) {
-      annotations[entry.node_id] = {
-        ...annotations[entry.node_id],
-        result: entry.status,
-        path: entry.path,
-        note: [entry.note, entry.buffer_warning].filter(Boolean).join(" "),
-      };
-    }
-  }
+  const focusPath =
+    summary && focusLine
+      ? { path: focusLine.path, tone: focusLine.tag ? tagInfo[focusLine.tag].tone : "info" }
+      : null;
 
   function startOver(clearInput: boolean) {
     if (original && !window.confirm("Start again? Unsaved work will be lost.")) return;
     invalidate("capture", "morph", "stress", "ship");
     setOriginal(null);
     setVariant(null);
-    setStress(null);
+    clearTest();
     setWarnings([]);
     setSelection(null);
     setPanel(null);
@@ -439,7 +435,7 @@ export function App() {
               <div hidden={panel !== "change"}>
                 <MorphStep
                   original={original}
-                  variantDescription={variant ? variantDescription : ""}
+                  variant={variant}
                   morphType={morphType}
                   cloud={cloud}
                   onMorphType={(value) => {
@@ -457,46 +453,27 @@ export function App() {
               <div hidden={panel !== "test"}>
                 <StressStep
                   graph={graph}
+                  stage={testStage}
                   question={question}
-                  onQuestion={(value) => {
+                  onChoose={(value) => {
+                    clearTest("pick");
                     if (value !== question) {
-                      invalidate("stress");
-                      setStress(null);
                       setFailureType("node");
                       setFailureValue("");
                     }
                     setQuestion(value);
                   }}
+                  onBack={() => clearTest()}
                   multiplier={multiplier}
-                  onMultiplier={(value) => {
-                    if (value !== multiplier) {
-                      invalidate("stress");
-                      setStress(null);
-                    }
-                    setMultiplier(value);
-                  }}
-                  failureType={failureType}
-                  failureValue={failureValue}
-                  onFailureType={(value) => {
-                    if (value !== failureType) invalidate("stress");
-                    setFailureType(value);
-                    setFailureValue("");
-                    setStress(null);
-                  }}
-                  onFailureValue={(value) => {
-                    if (value !== failureValue) invalidate("stress");
-                    setFailureValue(value);
-                    setStress(null);
-                  }}
-                  onStress={() => runStress()}
-                  onReceiver={(id) => {
-                    setFailureValue(id);
-                    runStress(id);
-                  }}
-                  onSelect={(id) => {
-                    setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
-                    setPanel("details");
-                  }}
+                  onMultiplier={setMultiplier}
+                  onPick={runStress}
+                  onReceiver={(id) => runStress(id)}
+                  onTryAnother={() => clearTest("pick")}
+                  onClear={() => clearTest()}
+                  focus={focusLine?.id ?? null}
+                  onFocusLine={(line) =>
+                    setFocusLine((current) => (current?.id === line.id ? null : line))
+                  }
                   stress={stress}
                   request={requests.stress}
                 />
@@ -546,7 +523,11 @@ export function App() {
             key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
             graph={graph}
             annotations={annotations}
-            failureHighlight={panel === "test" && stress?.kind === "failure"}
+            paths={summary ? paths : undefined}
+            focusPath={focusPath}
+            onPick={
+              panel === "test" && testStage === "pick" && graph ? (id) => runStress(id) : undefined
+            }
             initialSelectedId={selection?.id}
             panelMode={
               panel === "details" || panel === "list" || panel === "search" ? panel : "none"

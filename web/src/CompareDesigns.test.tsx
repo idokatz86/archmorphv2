@@ -44,7 +44,8 @@ test("compares when opened, displays values, and selects the new version", async
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("button", { name: "What changed" })).toBeNull();
   expect(await screen.findByText(/kind: "old" → "new"/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Service (a)" }));
+  expect(screen.getByText("The new version changes 1 part.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Service/ }));
   expect(select).toHaveBeenCalledWith("a", "variant");
 });
 

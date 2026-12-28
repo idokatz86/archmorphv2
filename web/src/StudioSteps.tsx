@@ -1,4 +1,7 @@
+import { Bot, Download, Shuffle } from "lucide-react";
 import { useState } from "react";
+import { changeSummary } from "./answers";
+import type { MorphResult } from "./DesignFiles";
 import type { GraphData } from "./GraphView";
 
 export type Cloud = "aws" | "azure" | "gcp";
@@ -7,12 +10,6 @@ export type RequestState = {
   message: string;
   requestId?: string;
   error?: boolean;
-};
-export type StressResult = {
-  affected: { node_id: string; status: "failed" | "degraded"; path: string[] }[];
-  unknown: string[];
-  affected_count: number;
-  unaffected_count: number;
 };
 export type ShipResult = { files: Record<string, string>; message: string; validated: boolean };
 
@@ -32,16 +29,16 @@ export function RequestMessage({ request }: { request: RequestState }) {
 
 export function MorphStep({
   original,
+  variant,
   morphType,
   cloud,
   onMorphType,
   onCloud,
   onMorph,
   request,
-  variantDescription,
 }: {
   original: GraphData | null;
-  variantDescription: string;
+  variant: MorphResult | null;
   morphType: "cloud" | "agent-ready";
   cloud: Cloud;
   onMorphType: (value: "cloud" | "agent-ready") => void;
@@ -49,24 +46,47 @@ export function MorphStep({
   onMorph: () => void;
   request: RequestState;
 }) {
+  const summary = variant ? changeSummary(variant, cloud) : null;
+  const options = [
+    {
+      value: "cloud",
+      title: "Move to another cloud",
+      hint: "See what each part becomes",
+      icon: Shuffle,
+    },
+    {
+      value: "agent-ready",
+      title: "Make it ready for AI agents",
+      hint: "Add the parts agents need to act safely",
+      icon: Bot,
+    },
+  ] as const;
   return (
     <section className="studio-step" aria-labelledby="morph-title">
       <h3 id="morph-title">Change your system</h3>
-      {!original?.nodes.length && <p>Capture a graph with components first.</p>}
-      <label htmlFor="morph-type">Change</label>
-      <select
-        id="morph-type"
-        value={morphType}
-        onChange={(e) => onMorphType(e.target.value as typeof morphType)}
-      >
-        <option value="cloud">Move to another cloud</option>
-        <option value="agent-ready">Make agent-ready</option>
-      </select>
-      <label htmlFor="cloud">Cloud</label>
+      {!original?.nodes.length && <p>Show your system first. It has no parts yet.</p>}
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          className="choice-card"
+          aria-pressed={morphType === option.value}
+          onClick={() => onMorphType(option.value)}
+        >
+          <span className="choice-tile tile-accent">
+            <option.icon size={22} aria-hidden="true" />
+          </span>
+          <span className="choice-copy">
+            <b>{option.title}</b>
+            <small>{option.hint}</small>
+          </span>
+        </button>
+      ))}
+      <label htmlFor="cloud">{morphType === "cloud" ? "Cloud" : "Cloud for the new parts"}</label>
       <select id="cloud" value={cloud} onChange={(e) => onCloud(e.target.value as Cloud)}>
         <option value="aws">AWS</option>
         <option value="azure">Azure</option>
-        <option value="gcp">GCP</option>
+        <option value="gcp">Google Cloud</option>
       </select>
       <button
         className="primary-action"
@@ -77,9 +97,58 @@ export function MorphStep({
         Create new version
       </button>
       <RequestMessage request={request} />
-      {variantDescription && <p>New version: {variantDescription}</p>}
+      {summary && (
+        <div className="change-summary">
+          <h4 className="answer-sentence">{summary.sentence}</h4>
+          {summary.groups.map((group) => (
+            <section key={group.title} className="answer-group" aria-label={group.title}>
+              <h4>{group.title}</h4>
+              <ul className="answer-list">
+                {group.lines.map((line) => (
+                  <li key={line.id} className="answer-line">
+                    <b>{line.name}</b>
+                    <span className="answer-reason">{line.reason}</span>
+                    {line.notes.length > 0 && (
+                      <ul>
+                        {line.notes.map((note) => (
+                          <li key={note}>{note}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+          {summary.notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
+      )}
     </section>
   );
+}
+
+function download(name: string, content: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+const fileDescriptions: Record<string, string> = {
+  "main.tf": "The parts, as Terraform",
+  "versions.tf": "Terraform and provider versions",
+  "decision.md": "What was decided and what is still open",
+};
+
+export function openDecisions(decisionRecord: string | undefined) {
+  const section = decisionRecord
+    ?.split(/(?=^## )/m)
+    .find((part) => /^## Open decisions/.test(part));
+  return section?.split("\n").filter((line) => line.startsWith("- TODO")).length ?? 0;
 }
 
 export function ShipStep({
@@ -94,46 +163,47 @@ export function ShipStep({
   request: RequestState;
 }) {
   const [copyMessage, setCopyMessage] = useState("");
-  const findings = result?.files["decision.md"]
-    ?.split(/(?=^## )/m)
-    .filter((section) => /^## (Unsupported nodes|Open decisions)\s*$/m.test(section))
-    .join("\n");
-  const terraformFindings = result?.files["main.tf"]
-    ?.split("\n")
-    .filter((line) => /^\s*#/.test(line) && /TODO|not configured/i.test(line))
-    .join("\n");
-
-  function download(name: string, content: string) {
-    const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
+  const open = openDecisions(result?.files["decision.md"]);
 
   return (
     <section className="studio-step" aria-labelledby="ship-title">
       <h3 id="ship-title">Export</h3>
-      <p>This is a starting point to review, not ready to deploy.</p>
-      {!graph?.nodes.length && <p>Capture a graph with components first.</p>}
-      <button type="button" disabled={!graph?.nodes.length} onClick={onShip}>
-        Export shown graph
+      <p>These files are a starting point to review, not ready to deploy.</p>
+      {!graph?.nodes.length && <p>Show your system first. It has no parts yet.</p>}
+      <button
+        className={result ? undefined : "primary-action"}
+        type="button"
+        disabled={!graph?.nodes.length}
+        onClick={onShip}
+      >
+        {result ? "Create the files again" : "Create files"}
       </button>
       <RequestMessage request={request} />
       {result && (
         <div className="ship-result">
           <p>{result.message}</p>
-          <h4>Incomplete, unsupported and open decisions</h4>
-          <pre>
-            {" "}
-            {[terraformFindings, findings].filter(Boolean).join("\n\n") ||
-              "See the decision record for details."}
-          </pre>
+          <p className="answer-sentence">
+            {open
+              ? `${open} ${open === 1 ? "decision is" : "decisions are"} open.`
+              : "No decisions are open."}{" "}
+            {open > 0 && "They are listed in decision.md."}
+          </p>
+          <button
+            className="primary-action"
+            type="button"
+            onClick={() => {
+              for (const [name, content] of Object.entries(result.files)) download(name, content);
+            }}
+          >
+            <Download size={18} aria-hidden="true" /> Download all
+          </button>
           <p role="status">{copyMessage}</p>
           {Object.entries(result.files).map(([name, content]) => (
-            <section key={name} className="export-file" aria-label={name}>
-              <h4>{name}</h4>
+            <details key={name} className="export-file">
+              <summary>
+                {name}
+                {fileDescriptions[name] && <small> — {fileDescriptions[name]}</small>}
+              </summary>
               <div className="button-row">
                 <button
                   type="button"
@@ -157,7 +227,7 @@ export function ShipStep({
               <pre>
                 <code>{content}</code>
               </pre>
-            </section>
+            </details>
           ))}
         </div>
       )}

@@ -174,7 +174,7 @@ export function DesignFiles({
       } else if (!isRecord(data) || data.formatVersion !== 1) {
         fail("Unsupported design format version.");
       } else if (!isDesign(data)) {
-        fail("This design contains invalid data or an invalid graph.");
+        fail("This design contains invalid data or an invalid system.");
       } else {
         saved.current = JSON.stringify({
           formatVersion: data.formatVersion,
