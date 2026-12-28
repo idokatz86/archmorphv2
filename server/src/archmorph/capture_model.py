@@ -2,7 +2,6 @@ import base64
 import binascii
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
-from uuid import uuid4
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -130,6 +129,31 @@ def evidence(item: ModelEvidence, *, name: str | None, text: str | None) -> Evid
     )
 
 
+def component_id(name: str) -> str:
+    characters: list[str] = []
+    for character in name.lower():
+        if character.isalnum():
+            characters.append(character)
+        elif characters and characters[-1] != "-":
+            characters.append("-")
+    return "".join(characters).strip("-")[:60].rstrip("-") or "component"
+
+
+def unique_component_id(base: str, used: set[str], next_suffix: dict[str, int]) -> str:
+    suffix = next_suffix.get(base, 1)
+    while True:
+        if suffix == 1:
+            candidate = base
+        else:
+            number = str(suffix)
+            candidate = f"{base[: 59 - len(number)].rstrip('-')}-{number}"
+        if candidate not in used:
+            used.add(candidate)
+            next_suffix[base] = suffix + 1
+            return candidate
+        suffix += 1
+
+
 def graph_from_answer(answer: str, *, name: str | None, text: str | None) -> dict[str, Any]:
     try:
         data = ModelGraph.model_validate_json(answer)
@@ -139,13 +163,16 @@ def graph_from_answer(answer: str, *, name: str | None, text: str | None) -> dic
         raise ValueError("No components were found in the input.")
     ids: dict[str, str] = {}
     nodes: list[Node] = []
+    used_ids: set[str] = set()
+    next_node_suffix: dict[str, int] = {}
     for node in data.nodes:
         if node.id in ids:
             raise models.ModelError("The reading service returned an invalid answer.")
         match = resolve_terraform_type(node.kind) if node.kind is not None else None
         if node.kind is not None and match is None:
             raise models.ModelError("The reading service returned an invalid answer.")
-        node_id = uuid4().hex
+        base_id = component_id(node.name)
+        node_id = unique_component_id(base_id, used_ids, next_node_suffix)
         ids[node.id] = node_id
         nodes.append(
             Node(
@@ -157,16 +184,29 @@ def graph_from_answer(answer: str, *, name: str | None, text: str | None) -> dic
             )
         )
     connections = []
+    next_connection_suffix: dict[tuple[str, str], int] = {}
     warnings = list(data.warnings)
     for connection in data.connections:
         if connection.source not in ids or connection.target not in ids:
             warnings.append("A connection to a missing component was removed.")
             continue
+        source_id = ids[connection.source]
+        target_id = ids[connection.target]
+        pair = (source_id, target_id)
+        suffix = next_connection_suffix.get(pair, 1)
+        connection_id = f"{source_id}->{target_id}"
+        if suffix > 1:
+            connection_id = f"{connection_id}-{suffix}"
+        while connection_id in used_ids:
+            suffix += 1
+            connection_id = f"{source_id}->{target_id}-{suffix}"
+        next_connection_suffix[pair] = suffix + 1
+        used_ids.add(connection_id)
         connections.append(
             Connection(
-                id=uuid4().hex,
-                source=ids[connection.source],
-                target=ids[connection.target],
+                id=connection_id,
+                source=source_id,
+                target=target_id,
                 evidence=evidence(connection, name=name, text=text),
             )
         )
