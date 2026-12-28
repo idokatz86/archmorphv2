@@ -2,15 +2,17 @@
 name: azure-postgres
 description: "Design, secure and run Azure Database for PostgreSQL flexible server. Use for sizing, Entra ID sign-in, managed identity, migrations, pgvector, connection limits, upgrades and slow queries."
 metadata:
-  last-verified: "2026-12-27"
+  last-verified: "2026-12-28"
 ---
 
 # Azure Database for PostgreSQL
 
 ## Starting choices
 
-- **Version 18** for new servers. 19 was in preview when checked. Versions 11 to 13 are in extended support, so plan upgrades.
+- **Version 18** for new servers. 19 is in preview in some regions. Versions 14 to 18 have standard support; 14 only until 31 January 2027. Versions 11 to 13 are in extended support, which costs extra until you upgrade.
 - **Burstable** for development and light use. **General Purpose** for steady production load.
+- **Storage:** Premium SSD v2 lets you choose size, IOPS and throughput separately, on General Purpose and Memory Optimized only.
+- **Very large data:** elastic clusters split tables across servers with Citus. Azure HorizonDB is a separate product, not a larger flexible server.
 - **Zone-redundant high availability** when the recovery target needs it. It is a second server, so expect roughly double the compute cost.
 
 ## Sign in without passwords
@@ -23,6 +25,8 @@ metadata:
 SELECT * FROM pgaadauth_create_principal('<identity-name>', false, false);
 ```
 
+   If the name is not unique, use `pgaadauth_create_principal_with_oid(role, object_id, 'service', false, false)`.
+
 4. Grant only what it needs, in the application database.
 5. The application requests a token for `https://ossrdbms-aad.database.windows.net/.default` and uses it as the password.
 
@@ -34,7 +38,7 @@ Small servers allow few connections. Total = pool size x processes x instances, 
 
 ## Schema changes
 
-Expand, migrate, contract: add the new structure, move the data in batches, switch the code, remove the old structure later. Create indexes with `CONCURRENTLY`. Set `lock_timeout` so that a migration fails instead of blocking everyone.
+Expand, migrate, contract: add the new structure, move the data in batches, switch the code, remove the old structure later. Create indexes on live tables with `CONCURRENTLY`, outside a transaction, and remove the invalid index if it fails. Set `lock_timeout` so that a migration fails instead of blocking everyone.
 
 ## One database for more
 
@@ -55,4 +59,6 @@ Set backup retention and **practise a restore**. Point-in-time restore creates a
 
 - [Supported versions](https://learn.microsoft.com/en-us/azure/postgresql/configure-maintain/concepts-supported-versions)
 - [Version policy](https://learn.microsoft.com/en-us/azure/postgresql/configure-maintain/concepts-version-policy)
+- [Extended support](https://learn.microsoft.com/en-us/azure/postgresql/configure-maintain/extended-support)
+- [Elastic clusters](https://learn.microsoft.com/en-us/azure/postgresql/elastic-clusters/concepts-elastic-clusters)
 - [Microsoft Entra authentication](https://learn.microsoft.com/en-us/azure/postgresql/security/security-entra-configure)

@@ -1,6 +1,7 @@
 ---
 name: Performance Master
 description: "Measures and improves speed, scale and cost across frontend, backend, data and AI calls. Use for bottlenecks, load tests, capacity planning, latency budgets and token cost."
+model: gpt-6.2-sol
 tools: [read, search, edit, execute, web]
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: CISO Security Agent
 description: "Performs hands-on security work: incident response, vulnerability triage, hardening reviews and control checks for cloud, code and AI agents. Use for suspected incidents, findings and security audits."
+model: gemini-4-carbon
 tools: [read, search, execute, web]
 ---
 

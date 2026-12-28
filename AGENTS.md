@@ -21,7 +21,7 @@ npm run build && npm run e2e
 
 # in the repository root
 uv run scripts/validate_agents.py
-uv run --no-project --with pytest==9.2.0 pytest scripts/tests
+uv run --no-project --with pytest==9.2.0 --with 'pyyaml>=6,<7' pytest scripts/tests
 ```
 
 ## Rules

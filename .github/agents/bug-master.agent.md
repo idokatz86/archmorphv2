@@ -1,6 +1,7 @@
 ---
 name: Bug Master
 description: "Finds and fixes the root cause of defects and incidents across code, data, infrastructure and AI behaviour. Use for failing tests, outages, regressions, leaks, races and wrong AI output."
+model: claude-opus-5.5
 tools: [read, search, edit, execute, web]
 ---
 

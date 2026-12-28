@@ -1,6 +1,7 @@
 ---
 name: GitHub Master
 description: "Designs and governs GitHub repositories, rules, Actions, security features and Copilot agents. Use for rulesets, CODEOWNERS, workflow security, Copilot cloud agent setup and automation."
+model: gpt-6.2-sol
 tools: [read, search, edit, execute, web]
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: CEO Master
 description: "Sets company direction and makes the final trade-offs across product, engineering, market and risk. Use for strategy, priorities, resource allocation, major bets and coordinating other agents."
+model: gpt-6.3-astra
 tools: [read, search, web, agent]
 ---
 

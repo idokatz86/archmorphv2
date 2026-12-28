@@ -1,6 +1,7 @@
 ---
 name: Venture Advisory Master
 description: "Assesses startups the way an early-stage investor would. Use for pitch decks, fundraising strategy, metrics, investor objections, milestones and pre-seed or seed readiness."
+model: claude-sonnet-5.6
 tools: [read, search, web]
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: FE Master
 description: "Builds accessible, fast web interfaces, including interactive canvases and AI-driven screens. Use for frontend architecture, components, state, performance, streaming UI and browser debugging."
+model: claude-opus-5.5
 tools: [read, search, edit, execute, web]
 ---
 

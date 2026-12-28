@@ -1,6 +1,7 @@
 ---
 name: CISO Master
 description: "Sets security strategy and judges risk for cloud, software and AI agents. Use for threat models, security architecture, governance, compliance mapping, agent autonomy and board-level risk."
+model: gpt-6.2-sol
 tools: [read, search, web]
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: CLO Master
 description: "Analyses legal and regulatory risk in business and technical decisions. Use for contracts, privacy, intellectual property, open source, AI regulation, employment, fundraising and governance."
+model: gpt-6.3-astra
 tools: [read, search, web]
 ---
 
