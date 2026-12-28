@@ -42,6 +42,7 @@ ACTIVE = {"queued", "in_progress"}
 MARKER = re.compile(r"<!-- task-queue (\S+) -->")
 AGENT_LINE = re.compile(r"\*\*Agent:\*\* `([a-z0-9-]+)`")
 STARTED = "Started an agent session."
+PAGE = 100
 
 THREADS_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -50,7 +51,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       reviewThreads(first: 100) {
         nodes {
           id isResolved isOutdated
-          comments(first: 50) {
+          comments(first: 100) {
             nodes { author { login __typename } originalCommit { oid } }
           }
         }
@@ -128,6 +129,7 @@ def may_resolve(thread: dict[str, Any], head: str) -> bool:
     authors = [login(c["author"]) for c in comments]
     return (
         not thread["isResolved"]
+        and len(comments) < PAGE  # a full page may hide a person's answer
         and authors[:1] == [f"{REVIEWER}[bot]"]
         and set(authors) <= {f"{REVIEWER}[bot]", f"{AGENT}[bot]"}
         and (comments[0]["originalCommit"] or {}).get("oid") not in (None, head)
@@ -184,6 +186,7 @@ class TaskQueue:
         self.github, self.agents, self.now = conductor, agents, now
         self.repo, self.owner = conductor.repo, conductor.owner
         self.started = 0
+        self.busy: set[str | int] = set()  # branches that got a session in this run
 
     def starts(self, issue: int) -> list[Start]:
         """Sessions this queue started for an issue, from its own comments there."""
@@ -240,6 +243,7 @@ class TaskQueue:
             f"body={STARTED} <!-- task-queue pending -->",
         )
         self.started += 1
+        self.busy.add(branch)
         comment = f"repos/{self.repo}/issues/comments/{note['id']}"
         try:
             task = self.agents("POST", "tasks", payload)
@@ -255,25 +259,13 @@ class TaskQueue:
         self.github.write(comment, "-X", "PATCH", "-f", f"body={body}")
         return f"`{agent}` has started"
 
-    def task_of(self, start: Start, agent: str, tasks: list[dict[str, Any]]) -> dict[str, Any]:
-        """Find the session of a start, also when its ID was never written down."""
-        for task in tasks:
-            if start.task == "pending":
-                age = when(task["created_at"]) - start.at
-                same = (task.get("custom_agent") or {}).get("id") == agent
-                if same and timedelta(0) <= age + timedelta(seconds=5) <= timedelta(minutes=5):
-                    return task
-            elif task["id"] == start.task:
-                return task
-        return {}
-
     def settle_comments(self, pr: PullRequest) -> bool:
         """Close settled review comments. Return whether any comment is still open."""
         variables = ["-f", f"query={THREADS_QUERY}", "-f", f"owner={self.owner}"]
         variables += ["-f", f"name={self.github.name}", "-F", f"number={pr.number}"]
         data = self.github.call("graphql", *variables)
         threads = data["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
-        still_open = False
+        still_open = len(threads) >= PAGE  # there may be more
         for thread in threads:
             if thread["isResolved"]:
                 continue
@@ -305,19 +297,14 @@ class TaskQueue:
         agent = match[1]
         starts = self.starts(number)
         last = starts[-1] if starts else None
-        task = self.task_of(last, agent, tasks) if last else {}
+        task = next((t for t in tasks if last and t["id"] == last.task), {})
 
         ours = {a["data"].get("id") for a in task.get("artifacts", []) if a["type"] == "pull"}
         pr = next(
             (p for p in pulls if p.by_agent and (number in p.closes or p.database_id in ours)), None
         )
-        branches = {
-            a["data"]["head_ref"]
-            for t in tasks
-            if t["state"] in ACTIVE
-            for a in t.get("artifacts", [])
-            if a["type"] == "branch"
-        }
+        active = [a for t in tasks if t["state"] in ACTIVE for a in t.get("artifacts", [])]
+        busy = {a["data"].get("head_ref") or a["data"].get("id") for a in active} | self.busy
         if pr and HUMAN_LABEL in pr.labels:
             return f"**needs you** (#{pr.number})"
         if pr and number not in pr.closes:
@@ -329,12 +316,12 @@ class TaskQueue:
                 "-f",
                 f"body={text}\n\nFixes #{number}",
             )
-        if task.get("state") in ACTIVE or (pr and pr.branch in branches):
+        if task.get("state") in ACTIVE or (pr and busy & {pr.branch, pr.database_id}):
             return f"`{agent}` is working" + (f" on #{pr.number}" if pr else "")
         if last and last.task == "pending" and not task and self.now() - last.at < STUCK:
             return "waiting: GitHub did not confirm the last session"
 
-        since = self.resumed_at(pr.number if pr else number)
+        since = max(self.resumed_at(n) for n in {number, pr.number if pr else number})
         used = [s for s in starts if s.at > since]
         if not pr:
             if main != "success":
@@ -390,6 +377,7 @@ class TaskQueue:
             for name in (x["name"] for x in issue["labels"]):
                 if name.startswith(LANE):
                     found.setdefault(name.removeprefix(LANE), []).append(issue)
+                    break  # an issue belongs to one lane
         return found
 
     def report(self, lines: list[str]) -> None:
@@ -419,7 +407,7 @@ class TaskQueue:
             raise RuntimeError(str(error)) from error
         main, _ = self.github.main_status()
         pulls = self.github.pull_requests()
-        lines = [f"`main`: {main}. Sessions in the last 24 hours: COUNT of {STARTS_PER_DAY}.", ""]
+        lines: list[str] = []
         for lane, issues in sorted(lanes.items()):
             try:
                 state = self.work_on(issues[0], pulls, tasks, main)
@@ -431,7 +419,8 @@ class TaskQueue:
             lines.append("")
         if not lanes:
             lines += ["All tasks are done.", ""]
-        self.report([line.replace("COUNT", str(self.starts_today())) for line in lines])
+        count = f"Sessions in the last 24 hours: {self.starts_today()} of {STARTS_PER_DAY}."
+        self.report([f"`main`: {main}. {count}", "", *lines])
 
 
 if __name__ == "__main__":

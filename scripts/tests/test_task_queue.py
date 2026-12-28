@@ -202,13 +202,35 @@ def test_leaves_a_pull_request_alone(monkeypatch: pytest.MonkeyPatch, changes: d
     assert not world.started
 
 
-def test_waits_for_another_session_on_the_same_branch(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "artifact",
+    [
+        {"type": "branch", "data": {"head_ref": "copilot/x"}},
+        {"type": "pull", "data": {"id": 700}},
+    ],
+)
+def test_waits_for_another_session_on_the_same_branch(
+    monkeypatch: pytest.MonkeyPatch, artifact: dict
+) -> None:
     other = task("in_progress", "other")
-    other["artifacts"] = [{"type": "branch", "data": {"head_ref": "copilot/x"}}]
+    other["artifacts"] = [artifact]
     broken = replace(PR, mergeable="CONFLICTING")
     world = World(monkeypatch, notes=[note("t1")], tasks=[task(), other], pulls=[broken])
     world.run()
     assert not world.started
+
+
+def test_two_lanes_never_start_twice_on_one_issue_or_branch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = World(monkeypatch, issues=[issue(labels=["lane:web"])])
+    world.run()
+    assert len(world.started) == 1
+
+    broken = replace(PR, mergeable="CONFLICTING", closes={5, 6})
+    world = World(monkeypatch, issues=[issue(5), issue(6, "web")], pulls=[broken])
+    world.run()
+    assert len(world.started) == 1
 
 
 def test_stops_after_the_last_round_until_a_person_resumes(
@@ -245,6 +267,7 @@ def test_links_the_pull_request_to_its_issue(monkeypatch: pytest.MonkeyPatch) ->
         ({"replies": [("copilot-swe-agent",), ("owner", "User")]}, False),
         ({"replies": [("copilot-swe-agent", "User")]}, False),
         ({"isResolved": True}, False),
+        ({"replies": [("copilot-swe-agent",)] * 99}, False),
     ],
 )
 def test_which_comments_are_settled(changes: dict, settled: bool) -> None:
