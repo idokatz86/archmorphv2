@@ -194,10 +194,7 @@
 }
 
 .graph-node .react-flow__handle {
-  width: 8px;
-  height: 8px;
-  background: var(--color-connection);
-  border: 1px solid var(--color-surface);
+  visibility: hidden;
 }
 
 .graph-view .react-flow__edge-path {
