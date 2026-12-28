@@ -10,6 +10,7 @@ from starlette.routing import Match, Mount
 from starlette.types import Scope
 
 from archmorph.a2a_server import create_a2a_routes
+from archmorph.access import AllowedUsers
 from archmorph.errors import configure_error_handling, is_api
 from archmorph.mcp_server import create_mcp_app
 
@@ -42,6 +43,7 @@ def create_app(web_dist: Path = WEB_DIST) -> FastAPI:
 
     app = FastAPI(title="Archmorph", version="0.1.0", lifespan=lifespan)
     configure_error_handling(app)
+    app.add_middleware(AllowedUsers)  # Added last, so it runs first.
 
     include_features(app)
     app.router.routes.extend(create_a2a_routes())
