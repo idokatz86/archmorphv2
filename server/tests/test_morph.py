@@ -9,6 +9,7 @@ from archmorph.capture import capture_terraform
 from archmorph.catalog import Capability, Cloud, catalog
 from archmorph.graph import Connection, Evidence, Graph, Node
 from archmorph.morph import morph_cloud
+from archmorph.ship import ship_graph
 
 
 def node(node_id: str, kind: str, provider: str) -> Node:
@@ -157,6 +158,48 @@ def test_ambiguous_aws_load_balancer_warns_about_the_http_target(kind: str) -> N
     assert entry.verdict == "works_with_changes"
     for detail in ("HTTP/HTTPS at layer 7", "layer 4", "Azure Application Gateway", "provisional"):
         assert detail in entry.differences[0]
+
+
+def test_explicit_load_balancer_evidence_selects_azure_target() -> None:
+    graph = Graph(
+        nodes=[
+            node("http", "aws_lb", "aws"),
+            node("tcp", "aws_alb", "aws"),
+            node("appliance", "aws_lb", "aws"),
+            node("unknown", "aws_lb", "aws"),
+        ]
+    )
+    for part, subtype in zip(graph.nodes[:3], ("application", "network", "gateway"), strict=True):
+        part.evidence.source = f"network.tf:2; Terraform load_balancer_type={subtype}"
+    graph.nodes[3].evidence = Evidence(
+        source="guess; Terraform load_balancer_type=application", status="inferred"
+    )
+
+    moved = morph_cloud(Graph.model_validate_json(graph.model_dump_json()), "azure")
+    http, tcp, appliance, unknown = moved.report.entries
+    assert http.new_kind == "azurerm_application_gateway"
+    assert "layer 7" in http.differences[0]
+    assert "provisional" not in http.differences[0]
+    assert tcp.new_kind == "azurerm_lb"
+    assert "inbound layer 4" in tcp.differences[0]
+    assert appliance.verdict == "unsupported"
+    assert moved.graph.nodes[2] == graph.nodes[2]
+    assert unknown.new_kind == "azurerm_lb"
+    assert "provisional" in unknown.differences[0]
+    for entry in (http, tcp, unknown):
+        assert "backend egress separately" in entry.differences[1]
+    exported = ship_graph(moved.graph)
+    assert 'resource "azurerm_application_gateway" "r_Name_http"' in exported.files["main.tf"]
+
+
+@pytest.mark.parametrize("target", ["aws", "gcp"])
+def test_azure_load_balancer_match_preserves_outbound_snat_decision(target: Cloud) -> None:
+    graph = Graph(nodes=[node("lb", "azurerm_lb", "azure")])
+
+    entry = morph_cloud(graph, target).report.entries[0]
+
+    assert "inbound" in entry.differences[0]
+    assert "outbound SNAT rules" in entry.differences[1]
 
 
 @pytest.mark.parametrize("target", ["aws", "azure"])

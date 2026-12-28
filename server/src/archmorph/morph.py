@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from archmorph.catalog import Cloud, resolve_terraform_type
+from archmorph.catalog import AZURE_APPLICATION_GATEWAY, Cloud, resolve_terraform_type
 from archmorph.graph import Evidence, Graph
 
 router = APIRouter(prefix="/api/morph", tags=["morph"])
@@ -57,6 +57,9 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
         verdict: Verdict
         differences: list[str] = []
         location_required = False
+        _, marker, observed_setting = node.evidence.source.rpartition("; Terraform ")
+        setting = observed_setting if marker and node.evidence.status == "observed" else ""
+        aws_to_azure_lb = original_kind in {"aws_lb", "aws_alb"} and target_cloud == "azure"
 
         if node.provider == target_cloud:
             verdict = "unchanged"
@@ -64,13 +67,12 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             verdict = "unsupported"
         elif match[1] == target_cloud:
             verdict = "unchanged"
-        elif (
-            original_kind == "google_compute_backend_service"
-            and node.evidence.status == "observed"
-            and node.evidence.source.endswith("; Terraform enable_cdn=false")
-        ):
+        elif original_kind == "google_compute_backend_service" and setting == "enable_cdn=false":
             verdict = "unsupported"
             differences = ["Cloud CDN is disabled on this backend, so it has no CDN match."]
+        elif aws_to_azure_lb and setting == "load_balancer_type=gateway":
+            verdict = "unsupported"
+            differences = ["Azure Load Balancer does not replace AWS Gateway Load Balancer."]
         else:
             capability, source_cloud = match
             comparison = next(
@@ -81,6 +83,18 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             verdict = comparison.verdict
             differences = list(comparison.differences)
             node.kind = capability.services[target_cloud].terraform_type
+            if aws_to_azure_lb and setting == "load_balancer_type=application":
+                node.kind = AZURE_APPLICATION_GATEWAY
+                differences[0] = (
+                    "An AWS Application Load Balancer routes HTTP/HTTPS at layer 7; "
+                    "Azure Application Gateway is the closer regional HTTP match. "
+                    "Azure Load Balancer operates at layer 4 and cannot route by HTTP host or path."
+                )
+            elif aws_to_azure_lb and setting == "load_balancer_type=network":
+                differences[0] = (
+                    "AWS Network Load Balancer and Azure Load Balancer both support inbound "
+                    "layer 4. Check listener protocols, TLS termination and health probes."
+                )
             node.provider = target_cloud
             node.region = None
             node.zones = []
