@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 test("saves, validates and restores stress questions and inputs", async ({ page }) => {
   await page.goto("/");
@@ -157,6 +157,27 @@ test("asks both new stress questions against the server", async ({ page }, testI
   });
 });
 
+const tools = (page: Page) => page.getByRole("navigation", { name: "System tools" });
+const versions = (page: Page) => page.getByRole("group", { name: "System version" });
+const node = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+
+async function showWebShop(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
+  await expect(tools(page)).toBeVisible();
+}
+
+async function openMenuItem(page: Page, name: string) {
+  await page.getByRole("button", { name: "Archmorph menu" }).click();
+  await page.getByRole("button", { name, exact: true }).click();
+}
+
+async function createNewVersion(page: Page) {
+  await tools(page).getByRole("button", { name: "Change" }).click();
+  await page.getByRole("button", { name: "Create new version" }).click();
+  await expect(page.getByText("Morph complete.")).toBeVisible();
+}
+
 test("reads descriptions and diagrams, handles 503 and cancellation, and saves without images", async ({
   page,
 }, testInfo) => {
@@ -201,44 +222,32 @@ test("reads descriptions and diagrams, handles 503 and cancellation, and saves w
       });
     await route.fulfill({ json: graph }).catch(() => {});
   });
+  page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/");
-  await page.getByLabel("Start from").selectOption("description");
-  await page.getByLabel("Description").fill("A small system");
-  await expect(page.getByText("14 / 20,000 characters")).toBeVisible();
-  await page.getByRole("button", { name: "Capture description" }).click();
+  await page.getByRole("textbox", { name: "Terraform" }).fill("A small system");
+  await expect(page.getByText("Reading this as a description.")).toBeVisible();
+  await page.getByRole("button", { name: "Show my system" }).click();
   await expect(page.getByRole("alert")).toContainText("Model is not set up.");
-  await page.getByRole("button", { name: "Capture description" }).click();
+  await expect(page.getByLabel("Description")).toHaveValue("A small system");
+  await page.getByRole("button", { name: "Show my system" }).click();
+  await page.getByRole("button", { name: "2 things to check" }).click();
   await expect(page.getByText("Check the connection.")).toBeVisible();
-  await page.getByLabel("Start from").selectOption("diagram");
-  await page.getByLabel(/Choose or drop one/).setInputFiles({
+  await expect(page.getByText("Mystery: inferred, unknown kind")).toBeVisible();
+
+  await openMenuItem(page, "Start from other text");
+  await expect(page.getByLabel("Description")).toHaveValue("A small system");
+  await page.getByLabel("Add a picture").setInputFiles({
     name: "large.png",
     mimeType: "image/png",
     buffer: Buffer.alloc(5 * 1024 * 1024 + 1),
   });
   await expect(page.getByRole("alert")).toContainText("at most 5 MB");
-  await page.getByLabel(/Choose or drop one/).setInputFiles({
+  await page.getByLabel("Add a picture").setInputFiles({
     name: "system.png",
     mimeType: "image/png",
     buffer: image,
   });
-  await page.getByRole("button", { name: "Capture diagram" }).click();
-  await expect(page.getByRole("button", { name: "Cancel capture" })).toBeVisible();
-  await expect.poll(() => diagramCalls).toBe(1);
-  await page.getByRole("button", { name: "Cancel capture" }).click();
-  release?.();
-  await expect(page.getByText("Capture cancelled.")).toBeVisible();
-  await page.getByRole("button", { name: "Capture diagram" }).click();
-  await expect(page.getByText(/Capture complete/)).toBeVisible();
-  await expect(page.getByText("system.png")).toBeVisible();
-  await expect(page.getByText("Mystery: inferred, unknown kind")).toBeVisible();
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Save design" }).click();
-  const saved = JSON.parse(
-    (await readFile((await (await downloadPromise).path()) as string)).toString(),
-  );
-  expect(saved.captureKind).toBe("diagram");
-  expect(saved.description).toBe("A small system");
-  expect(JSON.stringify(saved)).not.toContain(image.toString("base64"));
+  await expect(page.getByText("Reading this as a picture.")).toBeVisible();
   await expect(page.getByAltText("Selected architecture diagram")).toHaveJSProperty(
     "naturalWidth",
     1300,
@@ -246,17 +255,32 @@ test("reads descriptions and diagrams, handles 503 and cancellation, and saves w
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  await page
-    .getByRole("region", { name: "Capture" })
-    .screenshot({ path: testInfo.outputPath("capture-dark-mobile.png") });
+  await page.screenshot({ path: testInfo.outputPath("capture-dark-mobile.png") });
   await testInfo.attach("capture-dark-mobile", {
     path: testInfo.outputPath("capture-dark-mobile.png"),
     contentType: "image/png",
   });
-  await page.getByLabel("Start from").selectOption("terraform");
-  await page.getByRole("button", { name: "Load example" }).click();
-  await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByText(/Capture complete/)).toBeVisible();
+  await page.getByRole("button", { name: "Show my system" }).click();
+  await expect(page.getByRole("button", { name: "Cancel capture" })).toBeVisible();
+  await expect.poll(() => diagramCalls).toBe(1);
+  await page.getByRole("button", { name: "Cancel capture" }).click();
+  release?.();
+  await expect(page.getByText("Capture cancelled.")).toBeVisible();
+  await expect(tools(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Show my system" }).click();
+  await expect(tools(page)).toBeVisible();
+  await expect(node(page, "n")).toContainText("Mystery");
+  const downloadPromise = page.waitForEvent("download");
+  await openMenuItem(page, "Save");
+  const saved = JSON.parse(
+    (await readFile((await (await downloadPromise).path()) as string)).toString(),
+  );
+  expect(saved.captureKind).toBe("diagram");
+  expect(saved.description).toBe("A small system");
+  expect(JSON.stringify(saved)).not.toContain(image.toString("base64"));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
 });
 
 test("the homepage starts with an architecture input", async ({ page }) => {
@@ -280,43 +304,48 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   page.on("request", (request) => {
     if (request.url().endsWith("/api/compare")) comparisons += 1;
   });
-  await page.goto("/");
-  await page.getByRole("button", { name: "Load example" }).click();
-  const terraform = await page.getByLabel("Terraform").inputValue();
-  await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByText(/Capture complete/)).toBeVisible();
-  await page.getByRole("button", { name: "Morph graph" }).click();
-  await expect(page.getByText(/Morph complete/)).toBeVisible();
+  await showWebShop(page);
+  await createNewVersion(page);
   expect(comparisons).toBe(0);
+  await tools(page).getByRole("button", { name: "Compare" }).click();
   await page.getByRole("button", { name: "What changed" }).click();
   await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
   await expect(
     page.getByRole("region", { name: "What changed" }).getByText(/aws_ecs_service.*azurerm/),
   ).toBeVisible();
   expect(comparisons).toBe(1);
-  await page.getByLabel("Original", { exact: true }).check();
-  await page.getByRole("button", { name: /shop \(aws_ecs_service.shop\)/ }).click();
-  await expect(page.getByLabel("New version")).toBeChecked();
-  await expect(page.getByRole("complementary")).toContainText("shop");
+  await versions(page).getByRole("button", { name: "Original" }).click();
+  await expect(versions(page).getByRole("button", { name: "Original" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("button", { name: /\(aws_ecs_service.shop\)/ }).click();
+  await expect(versions(page).getByRole("button", { name: "New version" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator("#selected-node-title")).toContainText("shop");
+  await tools(page).getByRole("button", { name: "Test" }).click();
   await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
   await page.getByRole("button", { name: "Test failure" }).click();
-  await expect(page.getByText(/Stress test complete/)).toBeVisible();
+  await expect(page.getByText("Stress test complete.")).toBeVisible();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
   await page.getByRole("button", { name: "Export shown graph" }).click();
-  await expect(page.getByText(/Export complete/)).toBeVisible();
-  await page.getByRole("heading", { name: "Changed components" }).scrollIntoViewIfNeeded();
+  await expect(page.getByText("Export complete.")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("studio-compare.png") });
   await testInfo.attach("studio-compare", {
     path: testInfo.outputPath("studio-compare.png"),
     contentType: "image/png",
   });
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Save design" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe("archmorph-design.json");
   const data = await readFile((await download.path()) as string);
   const saved = JSON.parse(data.toString());
-  expect(saved.terraform).toBe(terraform);
+  expect(saved.terraform).toContain('resource "aws_ecs_service" "shop"');
   expect(saved.formatVersion).toBe(1);
+  expect(saved.version).toBe("variant");
   expect(saved.stress).toBeUndefined();
   expect(saved.ship).toBeUndefined();
   expect(saved.failureType).toBe("node");
@@ -324,38 +353,53 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);
 
   await page.reload();
-  await page.getByLabel("Terraform").fill("unsaved changes");
+  await page.getByRole("textbox", { name: "Terraform" }).fill("unsaved changes");
+  const input = page.getByRole("textbox", { name: "Description" });
+  const open = () =>
+    page
+      .getByLabel("Open design")
+      .setInputFiles({ name: "design.json", mimeType: "application/json", buffer: data });
   page.once("dialog", (dialog) => dialog.dismiss());
-  await page
-    .getByLabel("Open design")
-    .setInputFiles({ name: "design.json", mimeType: "application/json", buffer: data });
-  await expect(page.getByLabel("Terraform")).toHaveValue("unsaved changes");
+  await open();
+  await expect(input).toHaveValue("unsaved changes");
+  await expect(tools(page)).toHaveCount(0);
   page.once("dialog", (dialog) => dialog.accept());
-  await page
-    .getByLabel("Open design")
-    .setInputFiles({ name: "design.json", mimeType: "application/json", buffer: data });
+  await open();
   await expect(page.getByText("Design opened.")).toBeVisible();
-  await expect(page.getByLabel("Terraform")).toHaveValue(terraform);
-  await expect(page.getByLabel("New version")).toBeChecked();
+  await expect(versions(page).getByRole("button", { name: "New version" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await tools(page).getByRole("button", { name: "Test" }).click();
   await expect(page.getByLabel("Fail a")).toHaveValue("node");
   await expect(page.getByLabel("Component", { exact: true })).toHaveValue("aws_ecs_service.shop");
-  await expect(page.getByText(/Stress test complete/)).toHaveCount(0);
-  await expect(page.getByText(/Export complete/)).toHaveCount(0);
-  await expect(page.getByText(/New version: Cloud morph · AZURE/)).toBeVisible();
+  await expect(page.getByText("Stress test complete.")).toHaveCount(0);
+  await expect(page.getByText("Export complete.")).toHaveCount(0);
+  await tools(page).getByRole("button", { name: "Change" }).click();
+  await expect(page.getByText("New version: Cloud morph · AZURE")).toBeVisible();
+  await tools(page).getByRole("button", { name: "Compare" }).click();
   await expect(page.getByRole("heading", { name: "Changed components" })).toHaveCount(0);
   await page.getByRole("button", { name: "What changed" }).click();
   await expect(page.getByRole("heading", { name: "Changed components" })).toBeVisible();
-  await page.getByRole("button", { name: "Morph graph" }).click();
+  await createNewVersion(page);
+  await tools(page).getByRole("button", { name: "Compare" }).click();
   await expect(page.getByRole("heading", { name: "Changed components" })).toHaveCount(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await openMenuItem(page, "Start from other text");
+  await expect(page.getByRole("textbox", { name: "Terraform" })).toHaveValue(saved.terraform);
 });
 
 test("refuses hostile files without losing work and asks before replacing it", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("Terraform").fill("unsaved work");
+  await page.getByRole("textbox", { name: "Terraform" }).fill("unsaved work");
   const input = page.getByLabel("Open design");
   const upload = (buffer: Buffer) =>
     input.setInputFiles({ name: "design.json", mimeType: "application/json", buffer });
-  page.on("dialog", (dialog) => dialog.accept());
+  const dialogs: string[] = [];
+  page.on("dialog", (dialog) => {
+    dialogs.push(dialog.message());
+    void dialog.accept();
+  });
   await upload(Buffer.from("{"));
   await expect(page.getByRole("alert")).toContainText("valid JSON");
   await upload(Buffer.from('{"formatVersion":2}'));
@@ -390,7 +434,7 @@ test("refuses hostile files without losing work and asks before replacing it", a
   await expect(page.getByRole("alert")).toContainText("invalid graph");
   await upload(Buffer.alloc(5 * 1024 * 1024 + 1));
   await expect(page.getByRole("alert")).toContainText("larger than 5 MB");
-  await expect(page.getByLabel("Terraform")).toHaveValue("unsaved work");
+  await expect(page.getByRole("textbox", { name: "Description" })).toHaveValue("unsaved work");
   const hostile = '<img src=x onerror="window.injected=true">';
   await upload(
     Buffer.from(
@@ -425,6 +469,8 @@ test("refuses hostile files without losing work and asks before replacing it", a
   await expect(page.getByText(hostile).first()).toBeVisible();
   expect(await page.locator("img").count()).toBe(0);
   expect(await page.evaluate(() => "injected" in window)).toBe(false);
+  expect(dialogs).toContain("Discard unsaved work and open this design?");
+  await expect(tools(page)).toBeVisible();
 });
 
 test("captures Terraform, compares a cloud morph and explains a failure", async ({

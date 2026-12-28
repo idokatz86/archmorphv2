@@ -38,8 +38,10 @@ export function MorphStep({
   onCloud,
   onMorph,
   request,
+  variantDescription,
 }: {
   original: GraphData | null;
+  variantDescription: string;
   morphType: "cloud" | "agent-ready";
   cloud: Cloud;
   onMorphType: (value: "cloud" | "agent-ready") => void;
@@ -75,6 +77,7 @@ export function MorphStep({
         Create new version
       </button>
       <RequestMessage request={request} />
+      {variantDescription && <p>New version: {variantDescription}</p>}
     </section>
   );
 }

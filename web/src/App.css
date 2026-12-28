@@ -504,7 +504,27 @@ p {
   }
 }
 
+.workspace-actions .warnings-action {
+  gap: 0;
+}
+.warnings-action svg {
+  display: none;
+}
+.warnings-action span {
+  white-space: pre;
+}
+
 @media (max-width: 360px) {
+  .workspace-actions {
+    gap: 6px;
+  }
+  .warnings-action svg {
+    display: block;
+    margin-right: 6px;
+  }
+  .warnings-action span {
+    display: none;
+  }
   .workspace-dock {
     gap: 0;
   }

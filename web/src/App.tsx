@@ -277,10 +277,14 @@ export function App() {
       annotations[part.node_id] = { verdict: "added", differences: [part.risk, part.control] };
     }
   }
-  for (const id of panel === "test" && stress?.kind === "failure" ? stress.data.unknown : []) {
+  const failure =
+    (panel === "test" || panel === "details" || panel === "list") && stress?.kind === "failure"
+      ? stress.data
+      : null;
+  for (const id of failure?.unknown ?? []) {
     annotations[id] = { ...annotations[id], unknown: true };
   }
-  for (const effect of panel === "test" && stress?.kind === "failure" ? stress.data.affected : []) {
+  for (const effect of failure?.affected ?? []) {
     annotations[effect.node_id] = {
       ...annotations[effect.node_id],
       status: effect.status,
@@ -430,6 +434,7 @@ export function App() {
               <div hidden={panel !== "change"}>
                 <MorphStep
                   original={original}
+                  variantDescription={variant ? variantDescription : ""}
                   morphType={morphType}
                   cloud={cloud}
                   onMorphType={(value) => {

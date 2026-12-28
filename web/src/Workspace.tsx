@@ -5,6 +5,7 @@ import {
   GitCompare,
   Save,
   Search,
+  TriangleAlert,
   WandSparkles,
   X,
 } from "lucide-react";
@@ -159,8 +160,15 @@ export function Workspace({
       )}
       <div className="workspace-actions">
         {warningCount > 0 && (
-          <button type="button" onClick={() => show("warnings")}>
-            {warningCount} {warningCount === 1 ? "thing" : "things"} to check
+          <button
+            className="warnings-action"
+            type="button"
+            aria-label={`${warningCount} ${warningCount === 1 ? "thing" : "things"} to check`}
+            onClick={() => show("warnings")}
+          >
+            <TriangleAlert size={18} aria-hidden="true" />
+            {warningCount}
+            <span> {warningCount === 1 ? "thing" : "things"} to check</span>
           </button>
         )}
         <button className="save-action" type="button" onClick={onSave}>
