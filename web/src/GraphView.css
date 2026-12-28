@@ -237,7 +237,7 @@
   z-index: 6;
   top: 88px;
   right: -380px;
-  bottom: 96px;
+  max-height: calc(100% - 184px);
   display: flex;
   width: 372px;
   flex-direction: column;
@@ -253,7 +253,7 @@
 
 .integrated-panel-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
@@ -270,7 +270,7 @@
   padding: 0 8px;
   color: var(--color-muted);
   background: var(--color-surface);
-  border: 1px solid var(--color-rule);
+  border: 0;
   border-radius: 10px;
   font: inherit;
   cursor: pointer;

@@ -182,16 +182,6 @@ export function Workspace({
           <Search size={19} aria-hidden="true" />
         </button>
       </nav>
-      {(panel === "list" || panel === "search") && (
-        <button
-          className="graph-panel-close"
-          type="button"
-          aria-label="Close panel"
-          onClick={close}
-        >
-          <X size={20} aria-hidden="true" />
-        </button>
-      )}
       <aside
         className="workspace-panel"
         aria-label={`${panel} panel`}

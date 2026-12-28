@@ -27,6 +27,7 @@ import {
   Network,
   Server,
   Shield,
+  X,
   Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -766,7 +767,7 @@ export function GraphView({
               aria-label="Close search panel"
               onClick={closePanel}
             >
-              Close
+              <X size={20} aria-hidden="true" />
             </button>
           </div>
           <label htmlFor="graph-search">Search by name or kind</label>
@@ -810,8 +811,13 @@ export function GraphView({
         >
           <div className="details-heading">
             <h3 id="selected-node-title">{selectedNode.name}</h3>
-            <button type="button" onClick={closePanel} aria-label="Close component details">
-              Close
+            <button
+              className="panel-close"
+              type="button"
+              onClick={closePanel}
+              aria-label="Close component details"
+            >
+              <X size={20} aria-hidden="true" />
             </button>
           </div>
           <p>
@@ -904,7 +910,7 @@ export function GraphView({
               aria-label="Close component details"
               onClick={closePanel}
             >
-              Close
+              <X size={20} aria-hidden="true" />
             </button>
           </div>
           <p className="selection-hint">Select a component to see its evidence and dependencies.</p>
@@ -930,7 +936,7 @@ export function GraphView({
               aria-label="Close list panel"
               onClick={closePanel}
             >
-              Close
+              <X size={20} aria-hidden="true" />
             </button>
           </div>
           {graphTables}
