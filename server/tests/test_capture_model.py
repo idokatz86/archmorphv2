@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from archmorph import models
 from archmorph.app import create_app
-from archmorph.capture_model import MAX_IMAGE, model_schema
+from archmorph.capture_model import MAX_IMAGE, graph_from_answer, model_schema
 from archmorph.catalog import catalog
 
 PNG = b"\x89PNG\r\n\x1a\nexample"
@@ -111,6 +111,85 @@ def test_schema_contains_exact_catalog_types() -> None:
     }
     assert set(allowed[0]["enum"]) == expected
     assert allowed[1] == {"type": "null"}
+
+
+def test_readable_ids_are_deterministic_and_unique() -> None:
+    answer = {
+        "nodes": [
+            {"id": "orders", "name": "Orders DB", "kind": None, "quote": "", "status": "inferred"},
+            {
+                "id": "orders->duplicate",
+                "name": "Orders DB",
+                "kind": None,
+                "quote": "",
+                "status": "inferred",
+            },
+            {"id": "hebrew", "name": "שלום עולם", "kind": None, "quote": "", "status": "inferred"},
+            {"id": "symbols", "name": "!!!", "kind": None, "quote": "", "status": "inferred"},
+            {
+                "id": "connection-like",
+                "name": "Orders DB -> Database",
+                "kind": None,
+                "quote": "",
+                "status": "inferred",
+            },
+            {
+                "id": "database",
+                "name": "Database",
+                "kind": None,
+                "quote": "",
+                "status": "inferred",
+            },
+        ],
+        "connections": [
+            {"source": "orders", "target": "database", "quote": "", "status": "inferred"},
+            {"source": "orders", "target": "database", "quote": "", "status": "inferred"},
+        ],
+        "warnings": [],
+    }
+
+    graph = graph_from_answer(json.dumps(answer), name=None, text=None)
+    node_ids = [node["id"] for node in graph["nodes"]]
+    connection_ids = [connection["id"] for connection in graph["connections"]]
+
+    assert node_ids == [
+        "orders-db",
+        "orders-db-2",
+        "שלום-עולם",
+        "component",
+        "orders-db-database",
+        "database",
+    ]
+    assert connection_ids == ["orders-db->database", "orders-db->database-2"]
+    assert len(set(node_ids + connection_ids)) == len(node_ids) + len(connection_ids)
+    assert graph == graph_from_answer(json.dumps(answer), name=None, text=None)
+
+
+def test_readable_ids_handle_many_duplicate_names_and_long_names() -> None:
+    answer = {
+        "nodes": [
+            {
+                "id": str(index),
+                "name": "x" * 100,
+                "kind": None,
+                "quote": "",
+                "status": "inferred",
+            }
+            for index in range(200)
+        ],
+        "connections": [],
+        "warnings": [],
+    }
+
+    node_ids = [
+        node["id"] for node in graph_from_answer(json.dumps(answer), name=None, text=None)["nodes"]
+    ]
+
+    assert node_ids[0] == "x" * 60
+    assert node_ids[1] == f"{'x' * 58}-2"
+    assert node_ids[-1] == f"{'x' * 56}-200"
+    assert all(len(node_id) <= 60 for node_id in node_ids)
+    assert len(set(node_ids)) == 200
 
 
 def test_instructions_offer_catalog_services_and_main_types(
