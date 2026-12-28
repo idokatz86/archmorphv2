@@ -1,10 +1,11 @@
 import { ArrowRight, ImagePlus } from "lucide-react";
-import { type ClipboardEvent, useEffect, useRef, useState } from "react";
+import { type ClipboardEvent, useEffect, useState } from "react";
 import type { GraphData } from "./GraphView";
 import { RequestMessage, type RequestState } from "./StudioSteps";
 import "./CaptureStep.css";
 
 export type CaptureKind = "terraform" | "diagram" | "description";
+export type CaptureMode = "auto" | CaptureKind;
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
@@ -68,7 +69,7 @@ resource "azurerm_servicebus_queue" "pending_claims" {
 }
 `;
 
-function detectKind(value: string, fallback: CaptureKind): CaptureKind {
+export function detectKind(value: string, fallback: CaptureKind): CaptureKind {
   if (!value.trim()) return fallback;
   return /^\s*(?:terraform|provider|resource|module|data|variable|locals|output)\s*["{]/m.test(
     value,
@@ -80,9 +81,11 @@ function detectKind(value: string, fallback: CaptureKind): CaptureKind {
 export function CaptureStep({
   kind,
   onKind,
-  terraform,
+  draft,
+  onDraft,
+  mode,
+  onMode,
   onChange,
-  description,
   onDescription,
   file,
   onFile,
@@ -94,9 +97,11 @@ export function CaptureStep({
 }: {
   kind: CaptureKind;
   onKind: (value: CaptureKind) => void;
-  terraform: string;
+  draft: string;
+  onDraft: (value: string) => void;
+  mode: CaptureMode;
+  onMode: (value: CaptureMode) => void;
   onChange: (value: string) => void;
-  description: string;
   onDescription: (value: string) => void;
   file: File | null;
   onFile: (value: File | null) => void;
@@ -108,20 +113,7 @@ export function CaptureStep({
 }) {
   const [preview, setPreview] = useState("");
   const [fileError, setFileError] = useState("");
-  const [draft, setDraft] = useState(kind === "description" ? description : terraform);
   const [showChoices, setShowChoices] = useState(false);
-  const [mode, setMode] = useState<"auto" | CaptureKind>(
-    kind === "terraform" && !terraform.trim() && !description.trim() ? "auto" : kind,
-  );
-  const lastSeenKind = useRef(kind);
-  const expectedKind = useRef<CaptureKind | null>(null);
-
-  useEffect(() => {
-    if (kind === lastSeenKind.current) return;
-    if (kind !== expectedKind.current) setMode(kind);
-    expectedKind.current = null;
-    lastSeenKind.current = kind;
-  }, [kind]);
 
   useEffect(() => {
     if (!file) {
@@ -139,22 +131,21 @@ export function CaptureStep({
 
   function setKind(next: CaptureKind) {
     if (kind !== next) {
-      expectedKind.current = next;
       onKind(next);
     }
   }
 
   function updateText(value: string) {
-    setDraft(value);
+    onDraft(value);
     const next = mode === "auto" ? detectKind(value, kind) : mode;
     if (next === "terraform") onChange(value);
-    if (next === "description" && value.length <= 20_000) onDescription(value);
+    if (next === "description") onDescription(value);
     if (mode === "auto") setKind(next);
   }
 
   function captureExample(value: string) {
-    setDraft(value);
-    setMode("terraform");
+    onDraft(value);
+    onMode("auto");
     setKind("terraform");
     onChange(value);
     onCapture(value);
@@ -175,7 +166,7 @@ export function CaptureStep({
       return;
     }
     setFileError("");
-    setMode("diagram");
+    onMode("diagram");
     setKind("diagram");
     onFile(selected);
   }
@@ -192,10 +183,10 @@ export function CaptureStep({
   }
 
   function selectMode(value: "auto" | CaptureKind) {
-    setMode(value);
+    onMode(value);
     const next = value === "auto" ? detectKind(inputValue, kind) : value;
     if (next === "terraform") onChange(inputValue);
-    if (next === "description" && inputValue.length <= 20_000) onDescription(inputValue);
+    if (next === "description") onDescription(inputValue);
     setKind(next);
   }
 
@@ -304,8 +295,11 @@ export function CaptureStep({
                 onClick={() => {
                   onFile(null);
                   setFileError("");
-                  setMode("auto");
-                  setKind(detectKind(inputValue, "terraform"));
+                  const next = detectKind(inputValue, "terraform");
+                  onMode("auto");
+                  if (next === "description") onDescription(inputValue);
+                  else onChange(inputValue);
+                  setKind(next);
                 }}
               >
                 Remove

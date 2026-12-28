@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { type CaptureKind, CaptureStep } from "./CaptureStep";
+import { type CaptureKind, type CaptureMode, CaptureStep, detectKind } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
 import { type GraphData, GraphView, type NodeAnnotation } from "./GraphView";
@@ -21,6 +21,8 @@ const emptyRequest: RequestState = { loading: false, message: "" };
 export function App() {
   const [terraform, setTerraform] = useState("");
   const [captureKind, setCaptureKind] = useState<CaptureKind>("terraform");
+  const [captureMode, setCaptureMode] = useState<CaptureMode>("auto");
+  const [draft, setDraft] = useState("");
   const [description, setDescription] = useState("");
   const [diagram, setDiagram] = useState<File | null>(null);
   const [original, setOriginal] = useState<GraphData | null>(null);
@@ -217,6 +219,14 @@ export function App() {
     invalidate("capture", "morph", "stress", "ship");
     setTerraform(design.terraform);
     setCaptureKind(design.captureKind ?? "terraform");
+    const savedKind = design.captureKind ?? "terraform";
+    const savedDraft = savedKind === "description" ? (design.description ?? "") : design.terraform;
+    setDraft(savedDraft);
+    setCaptureMode(
+      savedKind !== "diagram" && detectKind(savedDraft, savedKind) !== savedKind
+        ? savedKind
+        : "auto",
+    );
     setDescription(design.description ?? "");
     setDiagram(null);
     setOriginal(design.original);
@@ -312,6 +322,8 @@ export function App() {
       setDescription("");
       setDiagram(null);
       setCaptureKind("terraform");
+      setCaptureMode("auto");
+      setDraft("");
     }
   }
 
@@ -356,17 +368,22 @@ export function App() {
             <CaptureStep
               key={graphRevision}
               kind={captureKind}
+              mode={captureMode}
+              onMode={setCaptureMode}
+              draft={draft}
+              onDraft={(value) => {
+                if (value !== draft) invalidate("capture");
+                setDraft(value);
+              }}
               onKind={(value) => {
                 if (value !== captureKind) invalidate("capture");
                 setCaptureKind(value);
               }}
-              terraform={terraform}
               onChange={(value) => {
                 if (value !== terraform) invalidate("capture");
                 setTerraform(value);
               }}
               onCapture={capture}
-              description={description}
               onDescription={(value) => {
                 if (value !== description) invalidate("capture");
                 setDescription(value);

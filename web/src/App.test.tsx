@@ -29,6 +29,55 @@ test("keeps an empty capture editable", async () => {
   expect(await screen.findByText("No parts found.")).toBeTruthy();
   expect(input.value).toBe('provider "aws" {}');
   expect(screen.queryByRole("navigation", { name: "System tools" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "A web application" },
+  });
+  expect(screen.getByText(/Reading this as a description/)).toBeTruthy();
+});
+
+test("editing a pending description beyond the limit cancels its answer", async () => {
+  let resolve: (response: unknown) => void = () => {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    ),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "A web application" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  const signal = vi.mocked(fetch).mock.calls[0]?.[1]?.signal;
+  fireEvent.change(screen.getByRole("textbox", { name: "Description" }), {
+    target: { value: "x".repeat(20_001) },
+  });
+  expect(signal?.aborted).toBe(true);
+  expect(screen.getByText(/20,000 characters or fewer/)).toBeTruthy();
+  await act(async () =>
+    resolve({
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({
+        nodes: [
+          {
+            id: "late",
+            name: "Late",
+            kind: "x",
+            provider: "aws",
+            region: null,
+            evidence: { source: "text", status: "stated" },
+          },
+        ],
+        connections: [],
+        warnings: [],
+      }),
+    }),
+  );
+  expect(screen.queryByRole("navigation", { name: "System tools" })).toBeNull();
 });
 
 test("shows uncertain parts in the workspace checklist and restores menu focus", async () => {
