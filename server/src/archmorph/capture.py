@@ -285,43 +285,24 @@ _TRAVERSALS = (
 )
 
 
-def _local_access(tree: Tree[Any], bound: frozenset[str]) -> tuple[str, list[Tree[Any]]] | None:
-    """Return the local a traversal starts from and the parts of the traversal to scan.
+def _local_target(step: Tree[Any], outer: Tree[Any] | None, more: bool) -> str | None:
+    """Return how the traversal step local.NAME reads the local.
 
     The target is local.NAME, local.NAME[key] for one literal key, local.NAME.*[key] when
     more traversal follows the key, or local.NAME.* when the key is unknown.
     """
-    if "local" in bound:
-        return None
-    steps: list[Tree[Any]] = []
-    node = tree
-    while node.data in _TRAVERSALS:
-        bases = _children(node, "expr_term")
-        if len(bases) != 1:
-            return None
-        steps.append(node)
-        node = _single(bases[0])
-    if node.data != "identifier" or _identifier(node) != "local":
-        return None
-    steps.reverse()
-    name = _get_attr_name(steps[0])
+    name = _get_attr_name(step)
     if name is None:
         return None
-    rest = [
-        child
-        for step in steps
-        for child in step.children
-        if isinstance(child, Tree) and child.data != "expr_term"
-    ]
-    if len(steps) == 1:
-        return f"local.{name}", rest
+    if outer is None:
+        return f"local.{name}"
     key: str | None = None
-    if steps[1].data == "get_attr_expr_term":
-        key = _get_attr_name(steps[1])
-    elif steps[1].data == "index_expr_term":
+    if outer.data == "get_attr_expr_term":
+        key = _get_attr_name(outer)
+    elif outer.data == "index_expr_term":
         expressions = [
             _single(child)
-            for child in _children(steps[1], "index")[0].children
+            for child in _children(outer, "index")[0].children
             if isinstance(child, Tree) and child.data != "new_line_or_comment"
         ]
         if len(expressions) == 1:
@@ -329,10 +310,10 @@ def _local_access(tree: Tree[Any], bound: frozenset[str]) -> tuple[str, list[Tre
             if key is None:
                 key = _number_key(expressions[0])
     if key is None:
-        return f"local.{name}.*", rest
-    if len(steps) == 2:
-        return f"local.{name}[{key}]", rest
-    return f"local.{name}.*[{key}]", rest
+        return f"local.{name}.*"
+    if not more:
+        return f"local.{name}[{key}]"
+    return f"local.{name}.*[{key}]"
 
 
 def _uncertain_local(target: str) -> str:
@@ -441,24 +422,7 @@ def _reference_lines(
                 references.extend(_reference_lines(child, filename, bound | bindings, line_offset))
         return references
     if tree.data in _TRAVERSALS:
-        local_access = _local_access(tree, bound)
-        if local_access is not None:
-            target, rest = local_access
-            references.append((target, line_offset + tree.meta.line))
-            for child in rest:
-                references.extend(_reference_lines(child, filename, bound, line_offset))
-            return references
-        if tree.data == "get_attr_expr_term":
-            parts = _address(tree)
-            if parts is not None and parts[0] not in bound:
-                references.append((".".join(parts), line_offset + tree.meta.line))
-        for child in tree.children:
-            if isinstance(child, Tree):
-                found = _reference_lines(child, filename, bound, line_offset)
-                if child.data == "expr_term":
-                    found = [(_uncertain_local(target), line) for target, line in found]
-                references.extend(found)
-        return references
+        return _traversal_lines(tree, filename, bound, line_offset)
     if tree.data == "string":
         stack: list[dict[str, Any]] = []
         for part in _children(tree, "string_part"):
@@ -498,6 +462,54 @@ def _reference_lines(
         if isinstance(child, Tree):
             references.extend(_reference_lines(child, filename, bound, line_offset))
     return references
+
+
+def _traversal_lines(
+    tree: Tree[Any],
+    filename: str,
+    bound: frozenset[str],
+    line_offset: int,
+    outer: Tree[Any] | None = None,
+    more: bool = False,
+) -> list[tuple[str, int]]:
+    """Return the references in a traversal step, visiting each step once.
+
+    outer is the step applied to the value of tree, and more tells if further steps follow it.
+    """
+    references = _base_lines(
+        _children(tree, "expr_term")[0], tree, outer, more, filename, bound, line_offset
+    )
+    for child in tree.children:
+        if isinstance(child, Tree) and child.data != "expr_term":
+            references.extend(_reference_lines(child, filename, bound, line_offset))
+    return references
+
+
+def _base_lines(
+    base: Tree[Any],
+    step: Tree[Any],
+    outer: Tree[Any] | None,
+    more: bool,
+    filename: str,
+    bound: frozenset[str],
+    line_offset: int,
+) -> list[tuple[str, int]]:
+    """Return the references in the expression the traversal step is applied to."""
+    base = _single(base)
+    if base.data in _TRAVERSALS:
+        return _traversal_lines(base, filename, bound, line_offset, step, more or outer is not None)
+    if base.data == "identifier" and _identifier(base) == "local" and "local" not in bound:
+        target = _local_target(step, outer, more)
+        return [] if target is None else [(target, line_offset + base.meta.line)]
+    if base.data == "identifier":
+        parts = _address(step)
+        if parts is None or parts[0] in bound:
+            return []
+        return [(".".join(parts), line_offset + step.meta.line)]
+    return [
+        (_uncertain_local(target), line)
+        for target, line in _reference_lines(base, filename, bound, line_offset)
+    ]
 
 
 def _template_close(text: str, position: int, filename: str, line: int) -> int:

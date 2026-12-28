@@ -1068,3 +1068,43 @@ resource "aws_x" "by_key" { a = lookup(local.s, "db")[local.t.db] }
         ("aws_x.by_key", "aws_x.other"): "observed",
     }
     assert warnings == []
+
+
+def test_long_traversal_is_read_once(client: TestClient) -> None:
+    text = 'resource "aws_x" "db" {}\nresource "aws_x" "app" {\n  v = aws_x.db' + ".x" * 100_000
+    status, detail = _timed_post(client, text + "\n}\n", 20)
+    assert (status, detail) == (422, "main.tf:1: Terraform nesting is too deep")
+
+
+def test_link_through_local_names_the_line_of_the_local() -> None:
+    text = """locals { settings = { db = aws_x.db.id } }
+resource "aws_x" "db" {}
+resource "aws_x" "app" {
+  a = (
+    local.settings
+  ).db
+}
+"""
+    edges, warnings = _links({"main.tf": text})
+    assert edges == {
+        ("aws_x.app", "aws_x.db"): {
+            "source": "main.tf:5 via local.settings at main.tf:1",
+            "status": "observed",
+        }
+    }
+    assert warnings == []
+
+
+def test_local_used_only_as_an_index_stays_observed() -> None:
+    text = """locals { keys = { db = aws_x.db.id } }
+resource "aws_x" "db" {}
+resource "aws_x" "app" { a = aws_x.items[local.keys.db].id }
+"""
+    edges, warnings = _links({"main.tf": text})
+    assert edges == {
+        ("aws_x.app", "aws_x.db"): {
+            "source": "main.tf:3 via local.keys at main.tf:1",
+            "status": "observed",
+        }
+    }
+    assert warnings == []
