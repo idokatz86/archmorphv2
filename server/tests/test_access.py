@@ -46,6 +46,7 @@ def test_everyone_else_is_refused_on_every_path(
         response = client(tmp_path).request(method, path, headers=headers)
         assert response.status_code == 403
         assert "may not use" in response.json()["detail"]
+        assert response.json()["request_id"] == response.headers["X-Request-ID"]
 
 
 def test_a_repeated_header_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

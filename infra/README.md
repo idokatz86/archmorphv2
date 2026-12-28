@@ -23,7 +23,7 @@ Any GitHub account can complete the sign-in, but the app refuses everyone who is
 
 **Use MCP or A2A on the preview:** this is not possible yet, because the sign-in needs a browser. Run Archmorph locally to use them.
 
-**Go back to an earlier version:** run `az containerapp update -n archmorph -g rg-archmorph-v2 --image REGISTRY/archmorph:COMMIT` with the commit of a version that worked.
+**Go back to an earlier version:** run `az containerapp update -n archmorph -g rg-archmorph-v2 --image REGISTRY/archmorph:COMMIT` with the commit of a version that worked. Only use versions that contain `server/src/archmorph/access.py`. Older ones do not check who signed in, so every GitHub account would get in.
 
 **Remove everything:** `az group delete -n rg-archmorph-v2`
 

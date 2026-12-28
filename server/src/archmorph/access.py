@@ -6,6 +6,7 @@ server that is reachable without Container Apps in front of it: there, the heade
 """
 
 import os
+from uuid import uuid4
 
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
@@ -33,14 +34,17 @@ class AllowedUsers:
         if scope["type"] == "http" and len(users) == 1 and users[0] in self.allowed:
             await self.app(scope, receive, send)
             return
+        request_id = uuid4().hex
         response = JSONResponse(
             {
                 "type": "about:blank",
                 "title": "Forbidden",
                 "status": 403,
                 "detail": "This account may not use this Archmorph server.",
+                "request_id": request_id,
             },
             status_code=403,
+            headers={"X-Request-ID": request_id},
             media_type="application/problem+json",
         )
         await response(scope, receive, send)
