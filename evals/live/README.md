@@ -26,7 +26,7 @@ They include hidden instructions, unsupported services, boxes without a service 
 
 GPT-6.2 Sol, low effort: about $0.01 and 2 to 7 seconds for each case.
 
-**Read these numbers with care.** The instructions were improved with the first twelve cases, so those rows are too optimistic. The four new cases show what to expect: both pictures were always right and both texts were always wrong.
+**Read these numbers with care.** The instructions were improved with the first twelve cases, so those rows are too optimistic. The four new cases show what to expect: both pictures were always right. Both texts failed every time, one because of the model and one because of a wrong expected answer.
 
 - `new-text-long`: "runs on Google Kubernetes Engine" became a second component. This is a real weakness and caused 18 of the 21 invented items.
 - `new-text-vague`: the model connected the reporting tool to the database. The text does say so, and the expected answer missed it. The answer was corrected after this run.
