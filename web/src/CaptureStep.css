@@ -1,0 +1,105 @@
+.capture-step {
+  container-type: inline-size;
+}
+
+.capture-intro {
+  margin-top: -8px;
+  color: var(--color-muted);
+}
+
+.capture-step .capture-input {
+  min-height: 180px;
+  padding: 12px;
+  border-radius: 12px;
+  line-height: 1.5;
+}
+
+.capture-detection {
+  margin-bottom: 0;
+  color: var(--color-accent);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.capture-examples {
+  margin-top: 16px;
+}
+
+.capture-examples > span {
+  display: block;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.capture-examples button,
+.capture-remove-image {
+  min-height: 44px;
+}
+
+.capture-drop {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px dashed var(--color-outline);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-badge) 42%, var(--color-surface));
+}
+
+.capture-drop label {
+  margin-top: 0;
+}
+
+.capture-drop input[type="file"] {
+  min-height: 44px;
+  margin-top: 8px;
+}
+
+.capture-drop p {
+  margin-bottom: 0;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+
+.capture-preview img {
+  max-height: 240px;
+}
+
+.capture-actions {
+  align-items: center;
+}
+
+.studio-step button.capture-primary {
+  color: #fff;
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.studio-step button.capture-primary:disabled {
+  color: var(--color-muted);
+  background: var(--color-badge);
+  border-color: var(--color-outline);
+}
+
+.capture-step :where(button, input, select, textarea):focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 560px) {
+  .capture-step {
+    padding: 16px;
+  }
+
+  .capture-examples .button-row > button {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .capture-drop,
+  .capture-step button {
+    transition:
+      background-color 160ms ease,
+      border-color 160ms ease;
+  }
+}

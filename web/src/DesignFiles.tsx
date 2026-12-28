@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useRef, useState } from "react";
 import type { CaptureKind } from "./CaptureStep";
 import { type GraphData, isGraph } from "./GraphView";
 import type { Question } from "./StressStep";
@@ -111,9 +111,11 @@ function isDesign(value: unknown): value is Design {
 export function DesignFiles({
   design,
   onOpen,
+  ref,
 }: {
   design: Design;
   onOpen: (design: Design) => void;
+  ref?: Ref<{ save: () => void; open: () => void }>;
 }) {
   const serialized = JSON.stringify(design);
   const saved = useRef(serialized);
@@ -122,6 +124,9 @@ export function DesignFiles({
   latest.current = serialized;
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  useImperativeHandle(ref, () => ({ save, open: () => fileInput.current?.click() }));
 
   function save() {
     const blob = new Blob([serialized], { type: "application/json" });
@@ -208,6 +213,7 @@ export function DesignFiles({
         <label className="open-design">
           Open design
           <input
+            ref={fileInput}
             type="file"
             accept=".json,application/json"
             onChange={(event) => {

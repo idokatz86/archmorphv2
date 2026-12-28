@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import exampleGraphJson from "../public/examples/three-tier.json?raw";
 import { type CaptureKind, CaptureStep } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
@@ -13,6 +12,7 @@ import {
   ShipStep,
   type StressResult,
 } from "./StudioSteps";
+import { type Panel, Workspace } from "./Workspace";
 
 const exampleTerraform = `provider "aws" {
   region = "us-east-1"
@@ -37,8 +37,6 @@ type Capture = GraphData & { warnings: string[] };
 type Operation = "capture" | "morph" | "stress" | "ship";
 const emptyRequest: RequestState = { loading: false, message: "" };
 
-const exampleGraph: unknown = JSON.parse(exampleGraphJson);
-
 export function App() {
   const [terraform, setTerraform] = useState("");
   const [captureKind, setCaptureKind] = useState<CaptureKind>("terraform");
@@ -59,6 +57,8 @@ export function App() {
   const [ship, setShip] = useState<ShipResult | null>(null);
   const [graphRevision, setGraphRevision] = useState(0);
   const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
+  const [panel, setPanel] = useState<Panel>(null);
+  const designFiles = useRef<{ save: () => void; open: () => void }>(null);
   const [requests, setRequests] = useState<Record<Operation, RequestState>>({
     capture: emptyRequest,
     morph: emptyRequest,
@@ -133,10 +133,11 @@ export function App() {
     }
   }
 
-  function capture() {
-    let body: unknown | Promise<unknown> = { files: { "main.tf": terraform } };
-    if (captureKind === "description") body = { text: description };
-    if (captureKind === "diagram") {
+  function capture(example?: string) {
+    const kind = example === undefined ? captureKind : "terraform";
+    let body: unknown | Promise<unknown> = { files: { "main.tf": example ?? terraform } };
+    if (kind === "description") body = { text: description };
+    if (kind === "diagram") {
       if (!diagram) return;
       body = new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -148,12 +149,13 @@ export function App() {
     }
     void post<Capture>(
       "capture",
-      `/api/capture/${captureKind}`,
+      `/api/capture/${kind}`,
       body,
       "Capture complete.",
       (data) => {
         invalidate("morph", "stress", "ship");
         setOriginal({ nodes: data.nodes, connections: data.connections });
+        setPanel(null);
         setGraphRevision((revision) => revision + 1);
         setSelection(null);
         setWarnings(data.warnings);
@@ -247,6 +249,7 @@ export function App() {
     setFailureType(design.failureType);
     setFailureValue(design.failureValue);
     setSelection(null);
+    setPanel(null);
     setGraphRevision((revision) => revision + 1);
   }
 
@@ -312,21 +315,22 @@ export function App() {
     }
   }
 
-  return (
-    <main className="page-shell">
-      <header className="masthead">
-        <p className="wordmark">Archmorph</p>
-        <p className="release-status">In development</p>
-      </header>
-      <section className="hero" aria-labelledby="page-title">
-        <h1 id="page-title">Reshape any system. Test before you build.</h1>
-      </section>
+  function startOver() {
+    if (original && !window.confirm("Start again? Unsaved work will be lost.")) return;
+    invalidate("capture", "morph", "stress", "ship");
+    setOriginal(null);
+    setVariant(null);
+    setStress(null);
+    setWarnings([]);
+    setSelection(null);
+    setPanel(null);
+  }
 
-      <div className="workspace">
-        <section className="studio" aria-labelledby="studio-title">
-          <h2 id="studio-title">Studio</h2>
-          <div className="studio-steps">
-            <DesignFiles
+  return (
+    <>
+      <div className="design-file-controls">
+        <DesignFiles
+              ref={designFiles}
               design={{
                 formatVersion: 1,
                 terraform,
@@ -346,6 +350,16 @@ export function App() {
               }}
               onOpen={openDesign}
             />
+      </div>
+      {!graph ? (
+        <main className="start-screen">
+          <header className="start-header">
+            <div className="brand"><span className="brand-mark" aria-hidden="true" /> <strong>Archmorph</strong></div>
+            <button type="button" onClick={() => designFiles.current?.open()}>Open a design</button>
+          </header>
+          <div className="start-content">
+            <h1>What does your system look like?</h1>
+            <p>Show it. Then move it, break it and improve it before you build.</p>
             <CaptureStep
               kind={captureKind}
               onKind={(value) => {
@@ -361,7 +375,7 @@ export function App() {
                 if (terraform !== exampleTerraform) invalidate("capture");
                 setTerraform(exampleTerraform);
               }}
-              onCapture={capture}
+              onCapture={() => capture()}
               description={description}
               onDescription={(value) => {
                 if (value !== description) invalidate("capture");
@@ -383,6 +397,26 @@ export function App() {
               graph={original}
               request={requests.capture}
             />
+          </div>
+          <p className="start-note">Pictures and descriptions are read by an AI model in Azure. Terraform is read without AI. Archmorph stores nothing.</p>
+        </main>
+      ) : (
+        <Workspace
+          panel={panel}
+          onPanel={setPanel}
+          hasVariant={!!variant}
+          version={version}
+          onVersion={(next) => {
+            setSelection(null);
+            selectVersion(next);
+          }}
+          warningCount={warnings.length}
+          onNew={startOver}
+          onOpen={() => designFiles.current?.open()}
+          onSave={() => designFiles.current?.save()}
+          panelContent={
+            <>
+            {panel === "change" && (
             <MorphStep
               original={original}
               morphType={morphType}
@@ -398,6 +432,8 @@ export function App() {
               onMorph={morph}
               request={requests.morph}
             />
+            )}
+            {panel === "test" && (
             <StressStep
               graph={graph}
               question={question}
@@ -442,60 +478,14 @@ export function App() {
               stress={stress}
               request={requests.stress}
             />
+            )}
+            {panel === "export" && (
             <ShipStep graph={graph} result={ship} onShip={runShip} request={requests.ship} />
-          </div>
-        </section>
-
-        <section className="example-section" aria-labelledby="example-title">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">{graph ? "Your graph" : "Try the graph explorer"}</p>
-              <h2 id="example-title">{graph ? "Architecture graph" : "Explore an example"}</h2>
-            </div>
-            {!graph && <p className="planned-note">Synthetic three-tier architecture</p>}
-          </div>
-          {variant && (
-            <fieldset className="version-picker">
-              <legend>Graph version</legend>
-              <label>
-                <input
-                  type="radio"
-                  name="version"
-                  checked={version === "original"}
-                  onChange={() => {
-                    setSelection(null);
-                    selectVersion("original");
-                  }}
-                />{" "}
-                Original
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="version"
-                  checked={version === "variant"}
-                  onChange={() => {
-                    setSelection(null);
-                    selectVersion("variant");
-                  }}
-                />{" "}
-                New version
-              </label>
-            </fieldset>
-          )}
-          {variant && (
-            <p>
-              New version: {variantDescription}. Verdicts and differences describe this morph, even
-              when viewing the original.
-            </p>
-          )}
-          <GraphView
-            key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
-            graph={graph ?? exampleGraph}
-            annotations={graph ? annotations : undefined}
-            initialSelectedId={selection?.id}
-          />
-          {original && variant && (
+            )}
+            {panel === "warnings" && (
+              <section className="studio-step"><h3>Things to check</h3><ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></section>
+            )}
+            {panel === "compare" && (original && variant ? (
             <CompareDesigns
               key={graphRevision}
               original={original}
@@ -505,9 +495,18 @@ export function App() {
                 setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
               }}
             />
-          )}
-        </section>
-      </div>
-    </main>
+            ) : <section className="studio-step"><h3>Compare versions</h3><p>Create a new version first to compare it with your original.</p></section>)}
+            </>
+          }
+        >
+          <GraphView
+            key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
+            graph={graph}
+            annotations={annotations}
+            initialSelectedId={selection?.id}
+          />
+        </Workspace>
+      )}
+    </>
   );
 }

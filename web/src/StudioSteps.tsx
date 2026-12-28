@@ -18,10 +18,15 @@ export type ShipResult = { files: Record<string, string>; message: string; valid
 
 export function RequestMessage({ request }: { request: RequestState }) {
   return request.message ? (
-    <p className="request-message" role={request.error ? "alert" : "status"}>
+    <div className="request-message" role={request.error ? "alert" : "status"}>
       {request.message}
-      {request.requestId && <> Request ID: {request.requestId}</>}
-    </p>
+      {request.error && request.requestId && (
+        <details>
+          <summary>Details</summary>
+          Request ID: {request.requestId}
+        </details>
+      )}
+    </div>
   ) : null;
 }
 
@@ -44,8 +49,7 @@ export function MorphStep({
 }) {
   return (
     <section className="studio-step" aria-labelledby="morph-title">
-      <p className="eyebrow">02</p>
-      <h3 id="morph-title">Morph</h3>
+      <h3 id="morph-title">Change your system</h3>
       {!original?.nodes.length && <p>Capture a graph with components first.</p>}
       <label htmlFor="morph-type">Change</label>
       <select
@@ -63,7 +67,7 @@ export function MorphStep({
         <option value="gcp">GCP</option>
       </select>
       <button type="button" disabled={!original?.nodes.length} onClick={onMorph}>
-        Morph graph
+        Create new version
       </button>
       <RequestMessage request={request} />
     </section>
@@ -102,8 +106,7 @@ export function ShipStep({
 
   return (
     <section className="studio-step" aria-labelledby="ship-title">
-      <p className="eyebrow">04</p>
-      <h3 id="ship-title">Ship</h3>
+      <h3 id="ship-title">Export</h3>
       <p>This is a starting point to review, not ready to deploy.</p>
       {!graph?.nodes.length && <p>Capture a graph with components first.</p>}
       <button type="button" disabled={!graph?.nodes.length} onClick={onShip}>

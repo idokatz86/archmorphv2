@@ -1,0 +1,102 @@
+import { ChevronDown, Download, FlaskConical, GitCompare, Save, Search, WandSparkles, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+export type Panel = "change" | "test" | "compare" | "export" | "warnings" | "details" | "list" | "search" | null;
+
+export function Workspace({
+  children,
+  panel,
+  onPanel,
+  panelContent,
+  hasVariant,
+  version,
+  onVersion,
+  warningCount,
+  onNew,
+  onOpen,
+  onSave,
+}: {
+  children: ReactNode;
+  panel: Panel;
+  onPanel: (panel: Panel) => void;
+  panelContent: ReactNode;
+  hasVariant: boolean;
+  version: "original" | "variant";
+  onVersion: (version: "original" | "variant") => void;
+  warningCount: number;
+  onNew: () => void;
+  onOpen: () => void;
+  onSave: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const trigger = useRef<HTMLElement | null>(null);
+
+  function show(next: Panel) {
+    if (next) trigger.current = document.activeElement as HTMLElement;
+    onPanel(next);
+    setMenuOpen(false);
+  }
+
+  function close() {
+    onPanel(null);
+    setMenuOpen(false);
+    trigger.current?.focus();
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && (panel || menuOpen)) {
+        event.preventDefault();
+        close();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  return (
+    <main className={`workspace-shell${panel ? " has-panel" : ""}`}>
+      <div className="workspace-graph">{children}</div>
+      <div className="workspace-menu">
+        <button className="menu-trigger" type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+          <span className="brand-mark" aria-hidden="true" />
+          <strong>Archmorph</strong>
+          <ChevronDown size={18} aria-hidden="true" />
+        </button>
+        {menuOpen && (
+          <div className="menu-popover">
+            <button type="button" onClick={onNew}>New</button>
+            <button type="button" onClick={() => { setMenuOpen(false); onOpen(); }}>Open</button>
+            <button type="button" onClick={() => { setMenuOpen(false); onSave(); }}>Save</button>
+            <button type="button" onClick={onNew}>Start from other text</button>
+            <button type="button" onClick={() => show("search")}>Search</button>
+            <button type="button" onClick={() => show("list")}>View as a list</button>
+          </div>
+        )}
+      </div>
+      {hasVariant && (
+        <div className="workspace-versions" aria-label="System version">
+          <button type="button" aria-pressed={version === "original"} onClick={() => onVersion("original")}>Original</button>
+          <button type="button" aria-pressed={version === "variant"} onClick={() => onVersion("variant")}>New version</button>
+        </div>
+      )}
+      <div className="workspace-actions">
+        {warningCount > 0 && <button type="button" onClick={() => show("warnings")}>{warningCount} {warningCount === 1 ? "thing" : "things"} to check</button>}
+        <button className="save-action" type="button" onClick={onSave}><Save size={18} aria-hidden="true" /> Save</button>
+        <button className="primary" type="button" onClick={() => show("export")}><Download size={18} aria-hidden="true" /> Export</button>
+      </div>
+      <nav className="workspace-dock" aria-label="System tools">
+        <button type="button" aria-pressed={panel === "change"} onClick={() => show("change")}><WandSparkles size={19} aria-hidden="true" /> Change</button>
+        <button type="button" aria-pressed={panel === "test"} onClick={() => show("test")}><FlaskConical size={19} aria-hidden="true" /> Test</button>
+        <button type="button" aria-pressed={panel === "compare"} onClick={() => show("compare")}><GitCompare size={19} aria-hidden="true" /> Compare</button>
+        <button className="dock-search" type="button" aria-label="Search" aria-pressed={panel === "search"} onClick={() => show("search")}><Search size={19} aria-hidden="true" /></button>
+      </nav>
+      {panel && panel !== "details" && panel !== "list" && panel !== "search" && (
+        <aside className="workspace-panel" aria-label={`${panel} panel`}>
+          <button className="panel-close" type="button" aria-label="Close panel" onClick={close}><X size={20} aria-hidden="true" /></button>
+          {panelContent}
+        </aside>
+      )}
+    </main>
+  );
+}

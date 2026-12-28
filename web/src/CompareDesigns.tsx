@@ -49,6 +49,7 @@ export function CompareDesigns({
   const [result, setResult] = useState<Result | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
+  const [requestId, setRequestId] = useState("");
   const sequence = useRef(0);
   useEffect(
     () => () => {
@@ -61,6 +62,7 @@ export function CompareDesigns({
     const current = ++sequence.current;
     setResult(null);
     setError(false);
+    setRequestId("");
     setMessage("Comparing…");
     try {
       const response = await fetch("/api/compare", {
@@ -73,9 +75,8 @@ export function CompareDesigns({
       if (!response.ok) {
         const requestId = data.request_id || response.headers.get("X-Request-ID");
         setError(true);
-        setMessage(
-          `${typeof data.detail === "string" ? data.detail : "The request failed."}${requestId ? ` Request ID: ${requestId}` : ""}`,
-        );
+        setMessage(typeof data.detail === "string" ? data.detail : "The request failed.");
+        setRequestId(requestId || "");
       } else {
         setResult(data as Result);
         setMessage("");
@@ -108,7 +109,12 @@ export function CompareDesigns({
       >
         {open ? "Close comparison" : "What changed"}
       </button>
-      {open && message && <p role={error ? "alert" : "status"}>{message}</p>}
+      {open && message && (
+        <div role={error ? "alert" : "status"}>
+          {message}
+          {error && requestId && <details><summary>Details</summary>Request ID: {requestId}</details>}
+        </div>
+      )}
       {open && error && (
         <button type="button" onClick={() => void compare()}>
           Try comparison again
