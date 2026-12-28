@@ -267,6 +267,32 @@ def _single(tree: Tree[Any]) -> Tree[Any]:
     return tree
 
 
+def _migration_setting(kind: str, attrs: dict[str, Tree[Any]]) -> str:
+    if kind in {"aws_lb", "aws_alb"} and "load_balancer_type" in attrs:
+        lb_type = _literal_string(_single(_value(attrs["load_balancer_type"])))
+        if lb_type in {"application", "network", "gateway"}:
+            return f"; Terraform load_balancer_type={lb_type}"
+    if kind == "google_compute_backend_service" and "enable_cdn" in attrs:
+        value = _single(_value(attrs["enable_cdn"]))
+        if value.data == "identifier" and (enabled := _identifier(value)) in {"true", "false"}:
+            return f"; Terraform enable_cdn={enabled}"
+    engine_attr = {
+        "aws_db_instance": "engine",
+        "aws_rds_cluster": "engine",
+        "google_sql_database_instance": "database_version",
+    }.get(kind)
+    if engine_attr is not None and engine_attr in attrs:
+        engine = _literal_string(_single(_value(attrs[engine_attr])))
+        if engine:
+            is_postgres = (
+                engine.startswith("POSTGRES_")
+                if engine_attr == "database_version"
+                else engine in {"postgres", "aurora-postgresql"}
+            )
+            return "; Terraform engine=" + ("postgresql" if is_postgres else "non-postgresql")
+    return ""
+
+
 def _number_key(tree: Tree[Any]) -> str | None:
     """Return the map key Terraform uses for an integer literal."""
     if tree.data != "int_lit" or not all(isinstance(child, Token) for child in tree.children):
@@ -1026,7 +1052,10 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 provider=_provider(kind),
                 region=region,
                 zones=[] if incomplete_zone_list else zones,
-                evidence=Evidence(source=f"{filename}:{block.meta.line}", status="observed"),
+                evidence=Evidence(
+                    source=f"{filename}:{block.meta.line}{_migration_setting(kind, attrs)}",
+                    status="observed",
+                ),
             )
         )
         for attr in _children(body, "attribute") + _children(body, "block"):

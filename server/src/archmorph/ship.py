@@ -7,8 +7,8 @@ from datetime import date
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from archmorph.catalog import Cloud, resolve_terraform_type
-from archmorph.graph import Graph
+from archmorph.catalog import AZURE_APPLICATION_GATEWAY, Cloud, resolve_terraform_type
+from archmorph.graph import Graph, Node
 
 router = APIRouter(prefix="/api/ship", tags=["ship"])
 
@@ -39,6 +39,31 @@ def _markdown(value: str) -> str:
         for char in value
     )
     return re.sub(r"([\\`*_{}\[\]()#+.!|~])", r"\\\1", html.escape(safe, quote=False))
+
+
+def _decision_source(node: Node) -> str:
+    source = node.evidence.source
+    if node.evidence.status != "inferred" or not source.startswith("Node "):
+        return source
+    # Older morphs only saved the original type and capability in their evidence.
+    original, _, capability_name = source.rpartition("; catalog capability ")
+    if capability_name not in {"postgresql_database", "cdn"} or not original.endswith(")"):
+        return source
+    original_kind = original[:-1].rpartition("; ")[2]
+    old = resolve_terraform_type(original_kind)
+    new = resolve_terraform_type(node.kind)
+    if old is None or new is None or old[0] != new[0] or old[0].name != capability_name:
+        return source
+    capability, old_cloud = old
+    new_cloud = new[1]
+    if old_cloud == new_cloud or (capability_name == "cdn" and "gcp" not in {old_cloud, new_cloud}):
+        return source
+    first = next(
+        entry.differences[0]
+        for entry in capability.comparisons
+        if set(entry.clouds) == {old_cloud, new_cloud}
+    )
+    return f"First difference: {first} {source}"
 
 
 def ship_graph(graph: Graph) -> ShipResult:
@@ -72,15 +97,15 @@ def ship_graph(graph: Graph) -> ShipResult:
             f"region: {_markdown(node.region) if node.region is not None else 'not provided'}; "
             f"zones: {', '.join(_markdown(zone) for zone in node.zones) or 'not provided'}"
         )
-        evidence = f"{node.evidence.status}, source: {_markdown(node.evidence.source)}"
+        evidence = f"{node.evidence.status}, source: {_markdown(_decision_source(node))}"
         decisions.append(f"- Node: {details}. Evidence: {evidence}.")
 
-        if match is None:
+        if match is None and node.kind != AZURE_APPLICATION_GATEWAY:
             unsupported.append(f"- {_markdown(node.id)}: {_markdown(node.kind)}")
             open_decisions.append(f"- TODO: choose a supported resource for {_markdown(node.id)}.")
             continue
 
-        _, cloud = match
+        cloud: Cloud = match[1] if match is not None else "azure"
         providers.add(cloud)
         if node.provider != cloud:
             open_decisions.append(

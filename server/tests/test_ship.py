@@ -121,6 +121,46 @@ def test_exports_each_moved_database_engine_assumption(
         assert f"First difference: {ship_module._markdown(entry.differences[0])}" in line
 
 
+@pytest.mark.parametrize(
+    ("kind", "cloud", "target", "caveat"),
+    [
+        ("aws_db_instance", "aws", "azure", "assumes PostgreSQL"),
+        ("google_sql_database_instance", "gcp", "aws", "assumes PostgreSQL"),
+        ("google_compute_backend_service", "gcp", "azure", "assumes Cloud CDN is enabled"),
+        ("aws_cloudfront_distribution", "aws", "gcp", "assumes Cloud CDN is enabled"),
+    ],
+)
+def test_exports_caveats_from_current_and_legacy_morph_evidence(
+    kind: str, cloud: Cloud, target: Cloud, caveat: str
+) -> None:
+    graph = Graph.model_validate({"nodes": [node("move", "Move", kind, cloud)]})
+    moved = morph_cloud(graph, target)
+    entry = moved.report.entries[0]
+    assert caveat in entry.differences[0]
+
+    expected = f"First difference: {ship_module._markdown(entry.differences[0])}"
+    decision = ship_graph(moved.graph).files["decision.md"]
+    assert decision.count(expected) == 1
+
+    evidence = moved.graph.nodes[0].evidence
+    evidence.source = evidence.source.removeprefix(f"First difference: {entry.differences[0]} ")
+    assert evidence.source.startswith("Node ")
+    assert ship_graph(moved.graph).files["decision.md"].count(expected) == 1
+
+
+def test_exports_application_gateway_as_a_terraform_starting_point() -> None:
+    graph = Graph.model_validate(
+        {"nodes": [node("http", "HTTP", "azurerm_application_gateway", "azure")]}
+    )
+    exported = ship_graph(graph)
+
+    assert loads(exported.files["main.tf"])["resource"] == [
+        {"azurerm_application_gateway": {"r_HTTP": {}}}
+    ]
+    assert "## Unsupported nodes\n\n- None." in exported.files["decision.md"]
+    assert not exported.validated
+
+
 def test_unsupported_nodes_and_only_used_providers() -> None:
     graph = Graph.model_validate(
         {
