@@ -109,8 +109,6 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
                     "automatically within configured ACU bounds; provisioned instance sizes "
                     "are fixed."
                 )
-            elif nodes[current].kind == "google_compute_backend_service":
-                mode = "unknown"
         else:
             mode = "unknown"
             note = "Service type is not in the catalog."

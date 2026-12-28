@@ -31,7 +31,13 @@ def test_catalog_contents_and_lookup() -> None:
             assert all(difference.strip() for difference in comparison.differences)
         for cloud, service in capability.services.items():
             assert str(service.documentation).startswith("https://")
-            assert service.scaling.mode in {"automatic", "configured", "fixed", "not_applicable"}
+            assert service.scaling.mode in {
+                "automatic",
+                "configured",
+                "fixed",
+                "not_applicable",
+                "unknown",
+            }
             assert service.scaling.note.strip()
             assert service.terraform_type not in resource_types
             resource_types.add(service.terraform_type)
@@ -80,6 +86,7 @@ def test_plan_dependent_scaling_is_configured(terraform_type: str) -> None:
         ("aws_efs_file_system", "configured", "Elastic throughput"),
         ("azurerm_nat_gateway", "automatic", "SNAT port"),
         ("aws_db_instance", "fixed", "Aurora Serverless v2 instances scale compute automatically"),
+        ("google_compute_backend_service", "unknown", "does not identify origin scaling"),
     ],
 )
 def test_scaling_facts_match_service_behavior(
@@ -260,7 +267,7 @@ def test_invalid_catalog_is_rejected(mutation: str) -> None:
     elif mutation == "missing_scaling":
         del first["services"]["aws"]["scaling"]
     elif mutation == "invalid_scaling":
-        first["services"]["aws"]["scaling"]["mode"] = "unknown"
+        first["services"]["aws"]["scaling"]["mode"] = "unrecognized"
     elif mutation == "blank_scaling_note":
         first["services"]["aws"]["scaling"]["note"] = "  "
     elif mutation == "duplicate_product_resource":

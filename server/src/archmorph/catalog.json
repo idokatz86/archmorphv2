@@ -30,7 +30,7 @@
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["An ECS service can run on EC2 or Fargate; verify the capacity configuration. Translate task definitions and scaling policies to Container Apps revisions and scaling rules; verify non-HTTP triggers and minimum replicas."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["An ECS service can run on EC2 or Fargate; verify the capacity configuration. A Cloud Run service's ingress container must listen on its assigned port; check whether the workload needs request-driven service, job or worker semantics."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Container Apps supports event-driven scaling rules as well as HTTP scaling. Verify how each non-HTTP trigger will reach Cloud Run and reconfigure concurrency, ingress and minimum instances."]}
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Container Apps can scale on events using KEDA rules. For a Cloud Run service, deliver supported events as HTTP requests, for example through Eventarc, or choose a separate job or worker for work that is not request-driven. In the reverse direction, configure Container Apps ingress or an event-driven scale rule and check concurrency and minimum replicas."]}
       ]
     },
     {
@@ -60,7 +60,7 @@
         "scaling": {"mode": "automatic", "note": "Check maximum instances and concurrency."}, "documentation": "https://cloud.google.com/functions/docs/concepts/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Adapt handlers and event payloads to Lambda event sources on AWS or triggers and bindings in an Azure function app. Recheck invocation and trigger limits for the destination compute type or hosting plan."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Function handlers, trigger bindings and execution limits differ. Adapt handlers and event payloads to Lambda event sources on AWS or triggers and bindings in an Azure function app. Recheck invocation and trigger limits for the destination compute type or hosting plan."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Adapt handlers and payloads to Lambda event sources on AWS or HTTP requests and supported CloudEvents on Cloud Run functions. Recheck concurrency, execution timeouts and retries for the destination trigger."]},
         {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Rebuild handlers and event wiring using Azure Functions triggers and bindings on Azure or HTTP and supported Eventarc triggers on Google Cloud. Recheck timeouts and retry behavior."]}
       ]
@@ -141,8 +141,8 @@
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Rework queries and access patterns around DynamoDB partition and optional sort keys on AWS or Cosmos DB partition keys and the NoSQL query API on Azure. Review destination consistency and transactions; Cosmos DB transactional batches cannot span logical partitions."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Rebuild queries and indexes for DynamoDB table keys or Firestore documents and collections, depending on the destination. Read-consistency choices and transaction limits do not carry over."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Rebuild queries and indexes around Cosmos DB logical partitions or Firestore collections and documents, depending on the destination. Cosmos DB offers configurable consistency levels; Firestore reads are strongly consistent by default."]}
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This comparison assumes Firestore Native mode, not Datastore mode. Rebuild queries and indexes for DynamoDB table keys or Firestore documents and collections, depending on the destination. Read-consistency choices and transaction limits do not carry over."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["This comparison assumes Firestore Native mode, not Datastore mode. Rebuild queries and indexes around Cosmos DB logical partitions or Firestore collections and documents, depending on the destination. Cosmos DB offers configurable consistency levels; Firestore Native mode reads are strongly consistent by default."]}
       ]
     },
     {
@@ -172,7 +172,7 @@
         "scaling": {"mode": "configured", "note": "Check queue dispatch rate and concurrency limits."}, "documentation": "https://cloud.google.com/tasks/docs/dual-overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Configure SQS FIFO message groups and visibility timeouts on AWS, or Service Bus sessions and receiver locks on Azure. Translate acknowledgment, retry, and duplicate detection for the destination."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["If ordering is required, use SQS FIFO message groups on AWS or Service Bus sessions on Azure. Translate SQS visibility timeouts and Service Bus receiver locks, and verify message retention or time to live, acknowledgment, retry and duplicate detection on the destination."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["For SQS, implement consumers that receive and delete messages. For Cloud Tasks, expose a handler for dispatched requests and retries; Cloud Tasks does not preserve SQS FIFO message-group ordering."]},
         {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["For Service Bus, implement receivers that receive and settle messages. For Cloud Tasks, expose a handler for dispatched requests and retries; Cloud Tasks has no direct ordering equivalent to Service Bus sessions."]}
       ]
@@ -188,8 +188,8 @@
         "scaling": {"mode": "automatic", "note": "Check regional throughput quotas and ordering limits."}, "documentation": "https://cloud.google.com/pubsub/docs/overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["SNS delivers to endpoints such as SQS queues or HTTPS subscribers; Service Bus subscriptions hold messages for receivers. Reconfigure filtering and check whether SNS FIFO message groups can be represented by Service Bus sessions."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["SNS delivers to protocol-specific endpoints; Pub/Sub supports pull and push subscriptions. Review SNS FIFO message groups versus Pub/Sub ordering keys and the delivery guarantees of each subscription."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["SNS standard topics can deliver directly to HTTPS endpoints; SNS FIFO topics deliver to SQS queues, not directly to HTTPS. Service Bus subscriptions hold messages for receivers. Reconfigure filtering and check whether SNS FIFO message groups can be represented by Service Bus sessions."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Pub/Sub supports pull and push subscriptions. SNS standard topics can deliver directly to HTTPS, but SNS FIFO topics need an SQS subscription and cannot replace an HTTPS push subscription directly. Review SNS FIFO message groups versus Pub/Sub ordering keys and the delivery guarantees of each subscription."]},
         {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Service Bus receivers settle messages; Pub/Sub subscribers acknowledge them. Translate subscription filters and check session ordering requirements before adopting Pub/Sub ordering keys."]}
       ]
     },
@@ -220,7 +220,7 @@
         "scaling": {"mode": "automatic", "note": "Check load balancer quotas and backend capacity."}, "documentation": "https://cloud.google.com/load-balancing/docs/load-balancing-overview"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["An AWS Application Load Balancer routes HTTP/HTTPS at layer 7; Azure Load Balancer operates at layer 4 and cannot route by HTTP host or path. When moving to Azure, Azure Application Gateway is the closer regional HTTP match; Azure Load Balancer is provisional until the AWS subtype is known. When moving to AWS, choose Network Load Balancer for layer 4 and verify listener protocols and health checks."]},
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["An AWS Application Load Balancer routes HTTP/HTTPS at layer 7; Azure Load Balancer operates at layer 4 and cannot route by HTTP host or path. When moving to Azure, Azure Application Gateway is the closer regional HTTP match; Azure Load Balancer is provisional until the AWS subtype is known. When moving to AWS, choose Network Load Balancer for inbound layer 4 and verify listener protocols and health checks. Configure egress separately if the Azure design uses Load Balancer outbound rules."]},
         {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Choose the destination load balancer by protocol, proxy or passthrough behavior, and regional or global scope. On Google Cloud, a forwarding rule only describes the frontend; inspect or configure the target, routing and backends. An AWS regional ALB alone does not reproduce a global Google Application Load Balancer."]},
         {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["For Azure Load Balancer to Google Cloud, choose a layer-4 Network Load Balancer and verify scope and proxy versus passthrough behavior. For Google Cloud to Azure, Azure Load Balancer cannot replace HTTP layer-7 routing; consider Application Gateway for regional HTTP or Front Door for global public HTTP, and check internal versus external access."]}
       ]
@@ -232,8 +232,8 @@
         "scaling": {"mode": "automatic", "note": "Check request rate quotas and origin capacity."}, "documentation": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html"},
         "azure": {"name": "Azure Front Door",         "terraform_type": "azurerm_cdn_frontdoor_profile",
         "scaling": {"mode": "automatic", "note": "Check Front Door limits and origin capacity."}, "documentation": "https://learn.microsoft.com/en-us/azure/frontdoor/front-door-overview"},
-        "gcp": {"name": "Cloud CDN",         "terraform_type": "google_compute_backend_service",
-        "scaling": {"mode": "automatic", "note": "A backend service does not identify origin scaling. Cloud CDN scaling and quotas only apply when CDN is enabled on a supported backend; check origin capacity separately."}, "documentation": "https://cloud.google.com/cdn/docs/overview"}
+        "gcp": {"name": "Google Cloud backend service (Cloud CDN if enabled)", "terraform_type": "google_compute_backend_service",
+        "scaling": {"mode": "unknown", "note": "A backend service does not identify origin scaling. Cloud CDN scaling and quotas only apply when CDN is enabled on a supported backend; check origin capacity separately."}, "documentation": "https://cloud.google.com/cdn/docs/overview"}
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Translate between CloudFront distribution cache behaviors and Front Door routes and origin groups. Preserve per-path enablement or bypass, cache keys, TTLs and origin failover."]},
@@ -349,8 +349,8 @@
       },
       "comparisons": [
         {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["An ECR repository maps to a repository inside an Azure container registry, not to the whole registry. Reconfigure endpoints and authorization; verify the Azure tier for private endpoints or geo-replication."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Artifact Registry repositories are format-specific; select Docker format for container images. Change endpoints and configure IAM and scanning for the target repository."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["An Azure registry can hold multiple repositories; the Google target is a format-specific Artifact Registry repository. Verify private connectivity and replication, and reconfigure endpoints and permissions."]}
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This comparison assumes a Docker-format Artifact Registry repository and a private ECR repository for container images. For native packages in a non-Docker Artifact Registry repository, select a package service such as AWS CodeArtifact if it supports the format. Change endpoints and configure IAM and scanning for the target."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["An Azure container registry can hold multiple image repositories; the Google match assumes a Docker-format Artifact Registry repository. For native packages, choose a package service that supports their format, such as Azure Artifacts for supported package types. Verify private connectivity and replication, and reconfigure endpoints and permissions."]}
       ]
     },
     {
