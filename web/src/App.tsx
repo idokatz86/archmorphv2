@@ -14,25 +14,6 @@ import {
 } from "./StudioSteps";
 import { type Panel, Workspace } from "./Workspace";
 
-const exampleTerraform = `provider "aws" {
-  region = "us-east-1"
-}
-
-resource "aws_lb" "shop" {}
-resource "aws_ecs_service" "shop" {
-  load_balancer = aws_lb.shop.arn
-  database = aws_db_instance.shop.id
-  bucket = aws_s3_bucket.shop.id
-  queue = aws_sqs_queue.orders.id
-}
-resource "aws_db_instance" "shop" {}
-resource "aws_s3_bucket" "shop" {}
-resource "aws_sqs_queue" "orders" {}
-resource "aws_lambda_function" "fulfillment" {
-  queue = aws_sqs_queue.orders.id
-}
-`;
-
 type Capture = GraphData & { warnings: string[] };
 type Operation = "capture" | "morph" | "stress" | "ship";
 const emptyRequest: RequestState = { loading: false, message: "" };
@@ -147,25 +128,19 @@ export function App() {
         reader.readAsDataURL(diagram);
       });
     }
-    void post<Capture>(
-      "capture",
-      `/api/capture/${kind}`,
-      body,
-      "Capture complete.",
-      (data) => {
-        invalidate("morph", "stress", "ship");
-        setOriginal({ nodes: data.nodes, connections: data.connections });
-        setPanel(null);
-        setGraphRevision((revision) => revision + 1);
-        setSelection(null);
-        setWarnings(data.warnings);
-        setVariant(null);
-        setVersion("original");
-        setStress(null);
-        setFailureValue("");
-        if (!data.nodes.some((node) => node.zones?.length)) setFailureType("node");
-      },
-    );
+    void post<Capture>("capture", `/api/capture/${kind}`, body, "Capture complete.", (data) => {
+      invalidate("morph", "stress", "ship");
+      setOriginal({ nodes: data.nodes, connections: data.connections });
+      setPanel(null);
+      setGraphRevision((revision) => revision + 1);
+      setSelection(null);
+      setWarnings(data.warnings);
+      setVariant(null);
+      setVersion("original");
+      setStress(null);
+      setFailureValue("");
+      if (!data.nodes.some((node) => node.zones?.length)) setFailureType("node");
+    });
   }
 
   function morph() {
@@ -315,7 +290,7 @@ export function App() {
     }
   }
 
-  function startOver() {
+  function startOver(clearInput: boolean) {
     if (original && !window.confirm("Start again? Unsaved work will be lost.")) return;
     invalidate("capture", "morph", "stress", "ship");
     setOriginal(null);
@@ -324,38 +299,48 @@ export function App() {
     setWarnings([]);
     setSelection(null);
     setPanel(null);
+    if (clearInput) {
+      setTerraform("");
+      setDescription("");
+      setDiagram(null);
+      setCaptureKind("terraform");
+    }
   }
 
   return (
     <>
       <div className="design-file-controls">
         <DesignFiles
-              ref={designFiles}
-              design={{
-                formatVersion: 1,
-                terraform,
-                captureKind,
-                description,
-                original,
-                warnings,
-                variant,
-                variantDescription,
-                version,
-                cloud,
-                morphType,
-                question,
-                multiplier,
-                failureType,
-                failureValue,
-              }}
-              onOpen={openDesign}
-            />
+          ref={designFiles}
+          design={{
+            formatVersion: 1,
+            terraform,
+            captureKind,
+            description,
+            original,
+            warnings,
+            variant,
+            variantDescription,
+            version,
+            cloud,
+            morphType,
+            question,
+            multiplier,
+            failureType,
+            failureValue,
+          }}
+          onOpen={openDesign}
+        />
       </div>
       {!graph ? (
         <main className="start-screen">
           <header className="start-header">
-            <div className="brand"><span className="brand-mark" aria-hidden="true" /> <strong>Archmorph</strong></div>
-            <button type="button" onClick={() => designFiles.current?.open()}>Open a design</button>
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true" /> <strong>Archmorph</strong>
+            </div>
+            <button type="button" onClick={() => designFiles.current?.open()}>
+              Open a design
+            </button>
           </header>
           <div className="start-content">
             <h1>What does your system look like?</h1>
@@ -371,11 +356,7 @@ export function App() {
                 if (value !== terraform) invalidate("capture");
                 setTerraform(value);
               }}
-              onExample={() => {
-                if (terraform !== exampleTerraform) invalidate("capture");
-                setTerraform(exampleTerraform);
-              }}
-              onCapture={() => capture()}
+              onCapture={capture}
               description={description}
               onDescription={(value) => {
                 if (value !== description) invalidate("capture");
@@ -398,7 +379,10 @@ export function App() {
               request={requests.capture}
             />
           </div>
-          <p className="start-note">Pictures and descriptions are read by an AI model in Azure. Terraform is read without AI. Archmorph stores nothing.</p>
+          <p className="start-note">
+            Pictures and descriptions are read by an AI model in Azure. Terraform is read without
+            AI. Archmorph stores nothing.
+          </p>
         </main>
       ) : (
         <Workspace
@@ -411,91 +395,108 @@ export function App() {
             selectVersion(next);
           }}
           warningCount={warnings.length}
-          onNew={startOver}
+          onNew={() => startOver(true)}
+          onOtherText={() => startOver(false)}
           onOpen={() => designFiles.current?.open()}
           onSave={() => designFiles.current?.save()}
           panelContent={
             <>
-            {panel === "change" && (
-            <MorphStep
-              original={original}
-              morphType={morphType}
-              cloud={cloud}
-              onMorphType={(value) => {
-                if (value !== morphType) invalidate("morph");
-                setMorphType(value);
-              }}
-              onCloud={(value) => {
-                if (value !== cloud) invalidate("morph");
-                setCloud(value);
-              }}
-              onMorph={morph}
-              request={requests.morph}
-            />
-            )}
-            {panel === "test" && (
-            <StressStep
-              graph={graph}
-              question={question}
-              onQuestion={(value) => {
-                if (value !== question) {
-                  invalidate("stress");
-                  setStress(null);
-                  setFailureType("node");
-                  setFailureValue("");
-                }
-                setQuestion(value);
-              }}
-              multiplier={multiplier}
-              onMultiplier={(value) => {
-                if (value !== multiplier) {
-                  invalidate("stress");
-                  setStress(null);
-                }
-                setMultiplier(value);
-              }}
-              failureType={failureType}
-              failureValue={failureValue}
-              onFailureType={(value) => {
-                if (value !== failureType) invalidate("stress");
-                setFailureType(value);
-                setFailureValue("");
-                setStress(null);
-              }}
-              onFailureValue={(value) => {
-                if (value !== failureValue) invalidate("stress");
-                setFailureValue(value);
-                setStress(null);
-              }}
-              onStress={() => runStress()}
-              onReceiver={(id) => {
-                setFailureValue(id);
-                runStress(id);
-              }}
-              onSelect={(id) =>
-                setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }))
-              }
-              stress={stress}
-              request={requests.stress}
-            />
-            )}
-            {panel === "export" && (
-            <ShipStep graph={graph} result={ship} onShip={runShip} request={requests.ship} />
-            )}
-            {panel === "warnings" && (
-              <section className="studio-step"><h3>Things to check</h3><ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></section>
-            )}
-            {panel === "compare" && (original && variant ? (
-            <CompareDesigns
-              key={graphRevision}
-              original={original}
-              variant={variant.graph}
-              onSelect={(id, next) => {
-                selectVersion(next);
-                setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
-              }}
-            />
-            ) : <section className="studio-step"><h3>Compare versions</h3><p>Create a new version first to compare it with your original.</p></section>)}
+              <div hidden={panel !== "change"}>
+                <MorphStep
+                  original={original}
+                  morphType={morphType}
+                  cloud={cloud}
+                  onMorphType={(value) => {
+                    if (value !== morphType) invalidate("morph");
+                    setMorphType(value);
+                  }}
+                  onCloud={(value) => {
+                    if (value !== cloud) invalidate("morph");
+                    setCloud(value);
+                  }}
+                  onMorph={morph}
+                  request={requests.morph}
+                />
+              </div>
+              <div hidden={panel !== "test"}>
+                <StressStep
+                  graph={graph}
+                  question={question}
+                  onQuestion={(value) => {
+                    if (value !== question) {
+                      invalidate("stress");
+                      setStress(null);
+                      setFailureType("node");
+                      setFailureValue("");
+                    }
+                    setQuestion(value);
+                  }}
+                  multiplier={multiplier}
+                  onMultiplier={(value) => {
+                    if (value !== multiplier) {
+                      invalidate("stress");
+                      setStress(null);
+                    }
+                    setMultiplier(value);
+                  }}
+                  failureType={failureType}
+                  failureValue={failureValue}
+                  onFailureType={(value) => {
+                    if (value !== failureType) invalidate("stress");
+                    setFailureType(value);
+                    setFailureValue("");
+                    setStress(null);
+                  }}
+                  onFailureValue={(value) => {
+                    if (value !== failureValue) invalidate("stress");
+                    setFailureValue(value);
+                    setStress(null);
+                  }}
+                  onStress={() => runStress()}
+                  onReceiver={(id) => {
+                    setFailureValue(id);
+                    runStress(id);
+                  }}
+                  onSelect={(id) => {
+                    setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
+                    setPanel("details");
+                  }}
+                  stress={stress}
+                  request={requests.stress}
+                />
+              </div>
+              <div hidden={panel !== "export"}>
+                <ShipStep graph={graph} result={ship} onShip={runShip} request={requests.ship} />
+              </div>
+              {panel === "warnings" && (
+                <section className="studio-step">
+                  <h3>Things to check</h3>
+                  <ul>
+                    {warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              <div hidden={panel !== "compare"}>
+                {original && variant ? (
+                  <CompareDesigns
+                    key={graphRevision}
+                    original={original}
+                    variant={variant.graph}
+                    onSelect={(id, next) => {
+                      selectVersion(next);
+                      setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
+                      setPanel("details");
+                    }}
+                  />
+                ) : (
+                  <section className="studio-step">
+                    <h3>Compare versions</h3>
+                    <p>Create a new version first to compare it with your original.</p>
+                  </section>
+                )}
+              </div>
             </>
           }
         >
@@ -504,6 +505,11 @@ export function App() {
             graph={graph}
             annotations={annotations}
             initialSelectedId={selection?.id}
+            panelMode={
+              panel === "details" || panel === "list" || panel === "search" ? panel : "none"
+            }
+            onNodeSelect={(node) => setPanel(node ? "details" : null)}
+            onPanelClose={() => setPanel(null)}
           />
         </Workspace>
       )}

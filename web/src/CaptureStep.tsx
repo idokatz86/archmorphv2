@@ -1,6 +1,6 @@
 import { type ClipboardEvent, useEffect, useRef, useState } from "react";
 import type { GraphData } from "./GraphView";
-import type { RequestState } from "./StudioSteps";
+import { RequestMessage, type RequestState } from "./StudioSteps";
 import "./CaptureStep.css";
 
 export type CaptureKind = "terraform" | "diagram" | "description";
@@ -9,30 +9,62 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const MAX_IMAGE_NAME = 255;
 
-const exampleTerraform = `provider "aws" {
+const webShopTerraform = `provider "aws" {
   region = "us-east-1"
 }
 
-resource "aws_instance" "web" {}
-resource "aws_db_instance" "orders" {}
-`;
-
-const serverlessTerraform = `provider "aws" {
-  region = "us-east-1"
+resource "aws_lb" "shop" {}
+resource "aws_ecs_service" "shop" {
+  load_balancer = aws_lb.shop.arn
+  database = aws_db_instance.shop.id
+  bucket = aws_s3_bucket.shop.id
+  queue = aws_sqs_queue.orders.id
 }
-
+resource "aws_db_instance" "shop" {}
+resource "aws_s3_bucket" "shop" {}
 resource "aws_sqs_queue" "orders" {}
 resource "aws_lambda_function" "fulfillment" {
   queue = aws_sqs_queue.orders.id
 }
 `;
 
-const storageTerraform = `provider "aws" {
-  region = "us-west-2"
+const eventPipelineTerraform = `provider "google" {
+  project = "example-project"
+  region  = "us-central1"
 }
 
-resource "aws_s3_bucket" "uploads" {}
-resource "aws_dynamodb_table" "sessions" {}
+resource "google_pubsub_topic" "events" {
+  name = "events"
+}
+resource "google_cloud_run_v2_service" "processor" {
+  name = "event-processor"
+  event_topic = google_pubsub_topic.events.id
+}
+resource "google_bigquery_dataset" "analytics" {
+  dataset_id = "event_analytics"
+  source_topic = google_pubsub_topic.events.id
+}
+`;
+
+const claimsTerraform = `provider "azurerm" {
+  features {}
+}
+
+resource "azurerm_service_plan" "claims" {
+  name = "claims-plan"
+}
+resource "azurerm_linux_web_app" "claims" {
+  name = "claims-app"
+  service_plan_id = azurerm_service_plan.claims.id
+  storage_account = azurerm_storage_account.claims.id
+  queue = azurerm_servicebus_queue.claims.id
+}
+resource "azurerm_storage_account" "claims" {
+  name = "claimstorage"
+}
+resource "azurerm_servicebus_queue" "claims" {
+  name = "claims"
+}
 `;
 
 function detectKind(value: string, fallback: CaptureKind): CaptureKind {
@@ -49,7 +81,6 @@ export function CaptureStep({
   onKind,
   terraform,
   onChange,
-  onExample,
   description,
   onDescription,
   file,
@@ -64,7 +95,6 @@ export function CaptureStep({
   onKind: (value: CaptureKind) => void;
   terraform: string;
   onChange: (value: string) => void;
-  onExample: () => void;
   description: string;
   onDescription: (value: string) => void;
   file: File | null;
@@ -180,141 +210,140 @@ export function CaptureStep({
       aria-busy={request.loading}
       onPaste={onPaste}
     >
-      <p className="eyebrow">01</p>
-      <h3 id="capture-title">Capture</h3>
-      <p className="capture-intro">
-        Start with Terraform, a few words, or an architecture picture.
-      </p>
-
-      <label htmlFor="capture-kind">Input type</label>
-      <select
-        id="capture-kind"
-        value={mode}
-        onChange={(event) => selectMode(event.target.value as "auto" | CaptureKind)}
-      >
-        <option value="auto">Auto-detect</option>
-        <option value="terraform">Terraform</option>
-        <option value="description">Description</option>
-        <option value="diagram">Diagram</option>
-      </select>
-
-      <label htmlFor="capture-input">
-        {resolvedKind === "description" ? "Description" : "Terraform"}
-      </label>
-      <textarea
-        className="capture-input"
-        id="capture-input"
-        rows={7}
-        value={inputValue}
-        onChange={(event) => updateText(event.target.value)}
-        aria-describedby="capture-detection capture-input-help"
-        placeholder="Paste Terraform or describe the parts of your system and how they connect…"
-      />
-      <p className="capture-detection" id="capture-detection" aria-live="polite">
-        {mode === "auto"
-          ? resolvedKind === "terraform"
-            ? "Detected Terraform from a configuration block."
-            : "No Terraform block found; treating this as a description."
-          : `Using ${resolvedKind === "terraform" ? "Terraform" : resolvedKind} (override).`}
-      </p>
-      <p id="capture-input-help">
-        {resolvedKind === "description"
-          ? `${inputValue.length.toLocaleString()} characters. Your description is sent to an AI model and is not stored by Archmorph.`
-          : "Terraform is read without AI. Content is sent to the server and not stored."}{" "}
-        Remove secrets before submitting.
-      </p>
-
-      <div className="capture-examples">
-        <span>Try an example</span>
-        <div className="button-row">
-          <button type="button" onClick={onExample}>
-            Load example
-          </button>
-          <button type="button" onClick={() => captureExample(exampleTerraform)}>
-            Capture three-tier example
-          </button>
-          <button type="button" onClick={() => captureExample(serverlessTerraform)}>
-            Serverless orders
-          </button>
-          <button type="button" onClick={() => captureExample(storageTerraform)}>
-            Storage and sessions
-          </button>
-        </div>
-      </div>
-
-      <section
-        className="capture-drop"
-        aria-label="Architecture image input"
+      <h3 className="capture-heading" id="capture-title">
+        Start your architecture
+      </h3>
+      <fieldset
+        className="capture-box"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault();
           choose(event.dataTransfer.files);
         }}
       >
-        <label htmlFor="diagram">Add an architecture image (PNG, JPEG or WebP, up to 5 MB)</label>
-        <input
-          id="diagram"
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          onChange={(event) => {
-            choose(event.target.files);
-            event.target.value = "";
-          }}
+        <legend className="capture-visually-hidden">Architecture input</legend>
+        <label className="capture-visually-hidden" htmlFor="capture-input">
+          {resolvedKind === "description"
+            ? "Description"
+            : resolvedKind === "diagram"
+              ? "Terraform or describe your system"
+              : "Terraform"}
+        </label>
+        <textarea
+          className="capture-input"
+          id="capture-input"
+          rows={2}
+          value={inputValue}
+          onChange={(event) => updateText(event.target.value)}
+          aria-describedby="capture-detection capture-input-help"
+          placeholder="Describe your system or paste Terraform…"
         />
-        <p>Drop an image here or paste one anywhere in this Capture panel.</p>
-        {file && (
+        <div className="capture-meta">
+          <p className="capture-detection" id="capture-detection" aria-live="polite">
+            {mode === "auto"
+              ? !inputValue.trim()
+                ? "Type detected automatically"
+                : resolvedKind === "terraform"
+                  ? "Detected: Terraform"
+                  : "Detected: Description"
+              : `Using ${resolvedKind === "terraform" ? "Terraform" : resolvedKind} (override)`}
+          </p>
+          <div className="capture-override">
+            <label htmlFor="capture-kind">Start from</label>
+            <select
+              id="capture-kind"
+              value={mode}
+              onChange={(event) => selectMode(event.target.value as "auto" | CaptureKind)}
+            >
+              <option value="auto">Automatic</option>
+              <option value="terraform">Terraform</option>
+              <option value="description">Description</option>
+              <option value="diagram">Picture</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="capture-toolbar">
+          <input
+            className="capture-visually-hidden"
+            id="diagram"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(event) => {
+              choose(event.target.files);
+              event.target.value = "";
+            }}
+          />
+          <label className="capture-picture" htmlFor="diagram">
+            {file ? "Change picture" : "Add picture"}
+          </label>
+          <span className="capture-drop-hint">Choose, drop, or paste</span>
+          {file && (
+            <>
+              <span className="capture-file-name">{file.name}</span>
+              <button
+                type="button"
+                className="capture-remove-image"
+                onClick={() => {
+                  onFile(null);
+                  setFileError("");
+                  setMode("auto");
+                  setKind(detectKind(inputValue, "terraform"));
+                }}
+              >
+                Remove
+              </button>
+            </>
+          )}
           <button
             type="button"
-            className="capture-remove-image"
-            onClick={() => {
-              onFile(null);
-              setFileError("");
-              setMode("auto");
-              setKind(detectKind(inputValue, "terraform"));
-            }}
+            className="capture-primary"
+            onClick={() => onCapture()}
+            disabled={!canCapture}
           >
-            Remove image
+            {request.loading ? "Reading…" : "Show my system"}
           </button>
+          {request.loading && (
+            <button type="button" onClick={onCancel}>
+              Cancel capture
+            </button>
+          )}
+        </div>
+        {file && preview && (
+          <figure className="diagram-preview capture-preview">
+            <img src={preview} alt="Selected architecture diagram" />
+            <figcaption>{file.name}</figcaption>
+          </figure>
         )}
-      </section>
-      {fileError && <p role="alert">{fileError}</p>}
-      {file && preview && (
-        <figure className="diagram-preview capture-preview">
-          <img src={preview} alt="Selected architecture diagram" />
-          <figcaption>{file.name}</figcaption>
-        </figure>
-      )}
-
-      <p>
-        Cancelling stops waiting for a response, but may not stop processing already started. A
-        saved design keeps text and input kind, not the picture.
-      </p>
-      <div className="button-row capture-actions">
-        <button
-          type="button"
-          className="capture-primary"
-          onClick={onCapture}
-          disabled={!canCapture}
-        >
-          {request.loading ? "Capture again" : "Capture"}{" "}
-          {resolvedKind === "terraform"
-            ? "Terraform"
-            : resolvedKind === "diagram"
-              ? "diagram"
-              : "description"}
-        </button>
-        {request.loading && (
-          <button type="button" onClick={onCancel}>
-            Cancel capture
-          </button>
+        {fileError && (
+          <p className="capture-error" role="alert">
+            {fileError}
+          </p>
         )}
-      </div>
-      {request.message && (
-        <p className="request-message" role={request.error ? "alert" : "status"}>
-          {request.message}
-          {request.requestId && <> Request ID: {request.requestId}</>}
+        <p className="capture-help" id="capture-input-help">
+          {resolvedKind === "description"
+            ? "Descriptions are read by an AI model."
+            : "Terraform is read without AI."}{" "}
+          Remove secrets before submitting. Pictures are not saved with a design.
         </p>
-      )}
+      </fieldset>
+
+      <div className="capture-examples">
+        <span>Or start with an example</span>
+        <div className="button-row">
+          <button type="button" onClick={() => captureExample(webShopTerraform)}>
+            Web shop · AWS
+          </button>
+          <button type="button" onClick={() => captureExample(eventPipelineTerraform)}>
+            Event pipeline · GCP
+          </button>
+          <button type="button" onClick={() => captureExample(claimsTerraform)}>
+            Claims system · Azure
+          </button>
+        </div>
+      </div>
+
+      <RequestMessage request={request} />
       {uncertain.length > 0 && (
         <div className="warnings">
           <h4>Check inferred or unknown components</h4>

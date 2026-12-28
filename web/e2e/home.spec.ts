@@ -3,14 +3,13 @@ import { expect, test } from "@playwright/test";
 
 test("saves, validates and restores stress questions and inputs", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Load example" }).click();
-  await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByText("Capture complete.")).toBeVisible();
+  await page.getByRole("button", { name: "Web shop · AWS" }).click();
+  await page.getByRole("button", { name: "Test", exact: true }).click();
   await page.getByLabel("Fail a").selectOption("region");
   await page.getByLabel("Region name").fill("us-east-1");
 
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Save design" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   const legacy = JSON.parse((await readFile((await (await download).path()) as string)).toString());
   delete legacy.question;
   delete legacy.multiplier;
@@ -19,7 +18,7 @@ test("saves, validates and restores stress questions and inputs", async ({ page 
   await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
   await page.getByLabel("Traffic multiplier").fill("3.5");
   const trafficDownload = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Save design" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   const traffic = JSON.parse(
     (await readFile((await (await trafficDownload).path()) as string)).toString(),
   );
@@ -38,6 +37,7 @@ test("saves, validates and restores stress questions and inputs", async ({ page 
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByLabel("Question").selectOption("compromise");
   await open(traffic);
+  await page.getByRole("button", { name: "Test", exact: true }).click();
   await expect(page.getByLabel("Question")).toHaveValue("traffic");
   await expect(page.getByLabel("Traffic multiplier")).toHaveValue("3.5");
   await expect(page.getByLabel("Component", { exact: true })).toHaveValue("aws_ecs_service.shop");
@@ -51,6 +51,7 @@ test("saves, validates and restores stress questions and inputs", async ({ page 
   await open({ ...traffic, multiplier: 3 });
   await expect(page.getByRole("alert")).toContainText("invalid data");
   await open(legacy);
+  await page.getByRole("button", { name: "Test", exact: true }).click();
   await expect(page.getByLabel("Question")).toHaveValue("failure");
   await expect(page.getByLabel("Fail a")).toHaveValue("region");
   await expect(page.getByLabel("Region name")).toHaveValue("us-east-1");
@@ -62,7 +63,7 @@ test("saves, validates and restores stress questions and inputs", async ({ page 
   await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
   await page.getByLabel("Question").selectOption("compromise");
   const compromiseDownload = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Save design" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   const compromise = JSON.parse(
     (await readFile((await (await compromiseDownload).path()) as string)).toString(),
   );
@@ -73,6 +74,7 @@ test("saves, validates and restores stress questions and inputs", async ({ page 
   });
   await page.getByLabel("Question").selectOption("failure");
   await open(compromise);
+  await page.getByRole("button", { name: "Test", exact: true }).click();
   await expect(page.getByLabel("Question")).toHaveValue("compromise");
   await page.getByRole("button", { name: "Test reach" }).click();
   await expect(page.getByText("Stress test complete.")).toBeVisible();
@@ -113,13 +115,12 @@ test("wraps long stress results and receiver buttons on narrow screens", async (
     }),
   );
   await page.goto("/");
-  await page.getByLabel("Start from").selectOption("description");
-  await page.getByLabel("Description").fill("A system");
-  await page.getByRole("button", { name: "Capture description" }).click();
-  await expect(page.getByText("Capture complete.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Terraform" }).fill("A system");
+  await page.getByRole("button", { name: "Show my system" }).click();
+  await page.getByRole("button", { name: "Test", exact: true }).click();
   await page.getByLabel("Question").selectOption("traffic");
   await page.getByRole("button", { name: "Test traffic" }).click();
-  const stress = page.getByRole("region", { name: "Stress" });
+  const stress = page.getByRole("complementary", { name: "test panel" });
   await expect(stress.getByRole("button", { name: /Test traffic from/ })).toBeVisible();
   expect(await stress.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -127,9 +128,8 @@ test("wraps long stress results and receiver buttons on narrow screens", async (
 
 test("asks both new stress questions against the server", async ({ page }, testInfo) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Load example" }).click();
-  await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByText(/Capture complete/)).toBeVisible();
+  await page.getByRole("button", { name: "Web shop · AWS" }).click();
+  await page.getByRole("button", { name: "Test", exact: true }).click();
   await page.getByLabel("Question").selectOption("compromise");
   await page.getByLabel("Component", { exact: true }).selectOption("aws_ecs_service.shop");
   await page.getByRole("button", { name: "Test reach" }).click();
@@ -259,19 +259,18 @@ test("reads descriptions and diagrams, handles 503 and cancellation, and saves w
   await expect(page.getByText(/Capture complete/)).toBeVisible();
 });
 
-test("the homepage offers the Studio steps", async ({ page }) => {
+test("the homepage starts with an architecture input", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
 
   await page.goto("/");
 
   await expect(
-    page.getByRole("heading", { level: 1, name: "Reshape any system. Test before you build." }),
+    page.getByRole("heading", { level: 1, name: "What does your system look like?" }),
   ).toBeVisible();
-  for (const step of ["Capture", "Morph", "Stress", "Ship"]) {
-    await expect(page.getByRole("heading", { name: step })).toBeVisible();
-  }
-  await expect(page.getByText(/starting point to review, not ready to deploy/)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Terraform" })).toBeVisible();
+  await expect(page.getByText(/Remove secrets before submitting/)).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "System tools" })).toHaveCount(0);
   await expect(page.locator("main")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
@@ -496,14 +495,16 @@ resource "aws_cloudwatch_metric_alarm" "alarm" {}
 
 test("invalid Terraform keeps the input and can be retried", async ({ page }) => {
   await page.goto("/");
-  const input = page.getByLabel("Terraform");
+  const input = page.getByRole("textbox", { name: "Terraform" });
   await input.fill('resource "aws_instance" "broken" {');
-  await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByRole("alert")).toContainText("Request ID:");
+  await page.getByRole("button", { name: "Show my system" }).click();
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await page.getByText("Request details").click();
+  await page.getByText("Details", { exact: true }).click();
+  await expect(page.getByText(/Request ID:/)).toBeVisible();
   await expect(input).toHaveValue('resource "aws_instance" "broken" {');
-  await page.getByRole("button", { name: "Load example" }).click();
-  await page.getByRole("button", { name: "Capture Terraform" }).click();
-  await expect(page.getByText(/Capture complete./)).toBeVisible();
+  await page.getByRole("button", { name: "Web shop · AWS" }).click();
+  await expect(page.getByRole("navigation", { name: "System tools" })).toBeVisible();
 });
 
 test("exports the displayed cloud variant and original from the real server", async ({

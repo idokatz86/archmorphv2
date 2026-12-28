@@ -1,83 +1,226 @@
-.capture-step {
-  container-type: inline-size;
+.studio-step.capture-step {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
 }
 
-.capture-intro {
-  margin-top: -8px;
-  color: var(--color-muted);
+.capture-step .capture-heading,
+.capture-step .capture-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+  border: 0;
+}
+
+.capture-box {
+  min-width: 0;
+  margin: 0;
+  width: 100%;
+  min-height: 174px;
+  padding: 10px 16px 6px;
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-rule, #e8e2d7);
+  border-radius: 24px;
+  box-shadow: 0 8px 26px rgb(31 36 48 / 8%);
+}
+
+.capture-box:focus-within {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
 }
 
 .capture-step .capture-input {
-  min-height: 180px;
-  padding: 12px;
-  border-radius: 12px;
-  line-height: 1.5;
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  max-height: 140px;
+  padding: 2px 2px 4px;
+  resize: vertical;
+  color: var(--color-text);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  line-height: 1.45;
+}
+
+.capture-step .capture-input:focus-visible {
+  outline: none;
+}
+
+.capture-input::placeholder {
+  color: var(--color-muted);
+  opacity: 0.9;
+}
+
+.capture-meta {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--color-rule);
 }
 
 .capture-detection {
-  margin-bottom: 0;
+  margin: 0;
   color: var(--color-accent);
-  font-size: 0.9rem;
+  font-size: 0.8125rem;
   font-weight: 700;
 }
 
+.capture-override {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.capture-override label {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.studio-step .capture-override select {
+  width: auto;
+  min-width: 108px;
+  min-height: 32px;
+  padding: 2px 24px 2px 8px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+}
+
+.capture-toolbar {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.capture-step label.capture-picture {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--color-text);
+  background: var(--color-badge);
+  border: 1px solid var(--color-outline);
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.capture-visually-hidden:focus-visible + .capture-picture {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.capture-file-name {
+  max-width: 180px;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capture-drop-hint {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+
+.capture-step button.capture-primary {
+  min-height: 44px;
+  margin: 0 0 0 auto;
+  padding: 8px 16px;
+  color: #fff;
+  background: var(--color-accent);
+  border: 1px solid var(--color-accent);
+  border-radius: 10px;
+}
+
+.capture-step .capture-toolbar button {
+  margin: 0;
+}
+
+.capture-step button.capture-primary:disabled {
+  color: var(--color-muted);
+  background: var(--color-badge);
+  border-color: var(--color-outline);
+}
+
+.capture-help {
+  margin: 4px 0 0;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.capture-error {
+  margin: 8px 0 0;
+  color: var(--color-danger, #b92d1a);
+  font-size: 0.875rem;
+}
+
+.capture-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: 0.8125rem;
+}
+
+.capture-preview img {
+  max-width: 112px;
+  max-height: 64px;
+  object-fit: contain;
+}
+
 .capture-examples {
-  margin-top: 16px;
+  margin-top: 18px;
 }
 
 .capture-examples > span {
   display: block;
+  margin-bottom: 4px;
   color: var(--color-muted);
-  font-size: 0.9rem;
+  font-size: 0.8125rem;
   font-weight: 700;
 }
 
-.capture-examples button,
-.capture-remove-image {
+.capture-examples .button-row {
+  gap: 8px;
+}
+
+.capture-step .capture-examples button {
   min-height: 44px;
+  margin-top: 4px;
+  padding-inline: 12px;
 }
 
-.capture-drop {
-  margin-top: 20px;
-  padding: 16px;
-  border: 1px dashed var(--color-outline);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--color-badge) 42%, var(--color-surface));
+.capture-step .request-message details summary {
+  width: fit-content;
+  min-height: 32px;
+  padding: 4px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.capture-drop label {
-  margin-top: 0;
-}
-
-.capture-drop input[type="file"] {
-  min-height: 44px;
-  margin-top: 8px;
-}
-
-.capture-drop p {
-  margin-bottom: 0;
-  color: var(--color-muted);
-  font-size: 0.9rem;
-}
-
-.capture-preview img {
-  max-height: 240px;
-}
-
-.capture-actions {
-  align-items: center;
-}
-
-.studio-step button.capture-primary {
-  color: #fff;
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-}
-
-.studio-step button.capture-primary:disabled {
-  color: var(--color-muted);
-  background: var(--color-badge);
-  border-color: var(--color-outline);
+.capture-step .request-message details :focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
 }
 
 .capture-step :where(button, input, select, textarea):focus-visible {
@@ -86,8 +229,17 @@
 }
 
 @media (max-width: 560px) {
-  .capture-step {
-    padding: 16px;
+  .capture-box {
+    padding: 12px;
+    border-radius: 20px;
+  }
+
+  .capture-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .capture-step button.capture-primary {
+    width: 100%;
   }
 
   .capture-examples .button-row > button {
@@ -96,8 +248,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .capture-drop,
-  .capture-step button {
+  .capture-box,
+  .capture-step button,
+  .capture-picture {
     transition:
       background-color 160ms ease,
       border-color 160ms ease;

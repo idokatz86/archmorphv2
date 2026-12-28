@@ -112,7 +112,11 @@ export function CompareDesigns({
       {open && message && (
         <div role={error ? "alert" : "status"}>
           {message}
-          {error && requestId && <details><summary>Details</summary>Request ID: {requestId}</details>}
+          {error && requestId && (
+            <details>
+              <summary>Details</summary>Request ID: {requestId}
+            </details>
+          )}
         </div>
       )}
       {open && error && (

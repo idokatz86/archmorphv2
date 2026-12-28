@@ -1,11 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import {
-  type Edge,
-  getNodesBounds,
-  getViewportForBounds,
-  type Node,
-  type Viewport,
-} from "@xyflow/react";
+import { type Edge, getNodesBounds, getViewportForBounds, type Node } from "@xyflow/react";
 import dagre from "dagre";
 import { type ComponentProps, createElement } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -15,17 +9,23 @@ const canvas = vi.hoisted(() => ({
   nodes: [] as Node[],
   edges: [] as Edge[],
   minZoom: 0,
-  defaultViewport: { x: 0, y: 0, zoom: 1 } as Viewport,
+  maxZoom: 0,
+  fitView: false,
+  fitViewOptions: {} as { minZoom?: number; maxZoom?: number; padding?: unknown },
+  fitViewAction: vi.fn(),
 }));
 vi.mock("@xyflow/react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@xyflow/react")>();
   return {
     ...actual,
+    useReactFlow: () => ({ fitView: canvas.fitViewAction }),
     ReactFlow: (props: ComponentProps<typeof actual.ReactFlow>) => {
       canvas.nodes = props.nodes ?? [];
       canvas.edges = props.edges ?? [];
       canvas.minZoom = props.minZoom ?? 0.5;
-      canvas.defaultViewport = props.defaultViewport ?? { x: 0, y: 0, zoom: 1 };
+      canvas.maxZoom = props.maxZoom ?? 0;
+      canvas.fitView = props.fitView ?? false;
+      canvas.fitViewOptions = props.fitViewOptions ?? {};
       return createElement(actual.ReactFlow, props);
     },
   };
@@ -50,7 +50,31 @@ beforeEach(() => {
           {
             name: "serverless_container",
             services: {
-              aws: { terraform_type: "aws_ecs_service", other_types: [] },
+              aws: {
+                name: "Amazon ECS on AWS Fargate",
+                terraform_type: "aws_ecs_service",
+                other_types: [],
+              },
+            },
+          },
+          {
+            name: "postgresql_database",
+            services: {
+              aws: {
+                name: "Amazon RDS for PostgreSQL",
+                terraform_type: "aws_db_instance",
+                other_types: [],
+              },
+            },
+          },
+          {
+            name: "container_registry",
+            services: {
+              aws: {
+                name: "Amazon ECR",
+                terraform_type: "aws_ecr_repository",
+                other_types: [],
+              },
             },
           },
         ],
@@ -185,7 +209,7 @@ test("keeps a 200-component graph available to search and inspect", () => {
   expect(screen.getByText("200 of 200 components")).toBeTruthy();
   expect(screen.getByText("View the same graph as tables")).toBeTruthy();
   const bounds = getNodesBounds(canvas.nodes);
-  const viewport = getViewportForBounds(bounds, 250, 420, canvas.minZoom, 2, 0.2);
+  const viewport = getViewportForBounds(bounds, 250, 420, 0.00001, 1, 0.2);
   expect(bounds.width * viewport.zoom).toBeLessThanOrEqual(250);
   expect(bounds.height * viewport.zoom).toBeLessThanOrEqual(420);
   const layoutCount = layout.mock.calls.length;
@@ -220,6 +244,14 @@ test("uses catalog capabilities, 70 percent initial zoom, and directional unlabe
         region: "us-east-1",
         evidence: { source: "model", status: "inferred" },
       },
+      {
+        id: "registry",
+        name: "Container images",
+        kind: "aws_ecr_repository",
+        provider: "aws",
+        region: "us-east-1",
+        evidence: { source: "main.tf", status: "observed" },
+      },
     ],
     connections: [
       {
@@ -239,13 +271,31 @@ test("uses catalog capabilities, 70 percent initial zoom, and directional unlabe
   const { container } = render(<GraphView graph={graph} />);
 
   await waitFor(() => expect(container.querySelector(".capability-runs")).toBeTruthy());
-  expect(canvas.minZoom).toBeLessThan(0.7);
-  expect(canvas.defaultViewport.zoom).toBe(0.7);
+  expect(canvas.minZoom).toBe(0.00001);
+  expect(canvas.maxZoom).toBe(1);
+  expect(canvas.fitView).toBe(true);
+  expect(canvas.fitViewOptions).toMatchObject({ minZoom: 0.7, maxZoom: 1, padding: 0.2 });
+  fireEvent.click(screen.getByRole("button", { name: "Zoom to fit" }));
+  expect(canvas.fitViewAction).toHaveBeenLastCalledWith({
+    padding: 0.2,
+    minZoom: 0.00001,
+    maxZoom: 1,
+  });
+  expect(canvas.nodes[0]?.height).toBe(80);
+  expect(container.querySelector(".graph-node-kind")?.textContent).toBe(
+    "Amazon ECS on AWS Fargate",
+  );
+  expect(container.querySelector('[data-id="registry"] .capability-other')).toBeTruthy();
+  expect(container.querySelector('[data-id="registry"] .graph-node-kind')?.textContent).toBe(
+    "Amazon ECR",
+  );
+  expect(container.querySelectorAll(".graph-node-meta")).toHaveLength(0);
   expect(canvas.edges[0]?.markerEnd).toBeTruthy();
   expect(canvas.edges[0]?.label).toBeUndefined();
   expect(canvas.edges[0]?.style?.strokeDasharray).toBeUndefined();
   expect(canvas.edges[1]?.label).toBeUndefined();
   expect(canvas.edges[1]?.style?.strokeDasharray).toBe("5 4");
+  expect(canvas.edges[0]?.style?.stroke).toBe("var(--color-connection)");
 });
 
 test("provides controlled panel modes and reports node selection and panel close", () => {
@@ -283,14 +333,17 @@ test("provides controlled panel modes and reports node selection and panel close
       onPanelClose={onPanelClose}
     />,
   );
+  expect(screen.getByRole("complementary", { name: "Application" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close component details" }));
   expect(onNodeSelect).toHaveBeenLastCalledWith(null);
   expect(onPanelClose).toHaveBeenCalledOnce();
 
   rerender(<GraphView graph={graph} panelMode="list" />);
+  expect(screen.getByRole("complementary", { name: "Components and connections" })).toBeTruthy();
   expect(screen.getByRole("table", { name: "Components" })).toBeTruthy();
   expect(screen.queryByLabelText("Search by name or kind")).toBeNull();
   rerender(<GraphView graph={graph} panelMode="search" />);
+  expect(screen.getByRole("complementary", { name: "Search components" })).toBeTruthy();
   expect(screen.getByLabelText("Search by name or kind")).toBeTruthy();
   expect(screen.queryByRole("table", { name: "Components" })).toBeNull();
   rerender(<GraphView graph={graph} panelMode="none" />);
@@ -317,4 +370,5 @@ test("falls back to Other and communicates when the catalog is unavailable", asy
 
   expect(await screen.findByText(/Service categories are unavailable/)).toBeTruthy();
   expect(container.querySelector(".capability-other")).toBeTruthy();
+  expect(container.querySelector(".graph-node-kind")?.textContent).toBe("aws_ecs_service");
 });
