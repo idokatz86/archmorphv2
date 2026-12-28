@@ -32,7 +32,7 @@ metadata:
 
 ## When creation fails
 
-`ManagedEnvironmentCapacityHeavyUsageError` means that the region is full. Delete the failed environment and use another region. Everything else can stay where it is.
+`ManagedEnvironmentCapacityHeavyUsageError` means that the region is full. Delete the failed environment and use another region. The registry, identities and AI account can stay where they are. An environment inside your own network also needs a network and subnet in the new region, and a check that it still reaches everything it uses.
 
 ## Sources
 
