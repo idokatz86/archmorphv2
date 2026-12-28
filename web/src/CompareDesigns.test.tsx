@@ -58,7 +58,9 @@ test("displays server errors and request IDs and can retry", async () => {
   );
   render(<CompareDesigns original={graph} variant={graph} onSelect={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "What changed" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("Bad graph Request ID: req-123");
+  expect((await screen.findByRole("alert")).textContent).toContain("Bad graph");
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByText("Request ID: req-123")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Try comparison again" }));
   expect(await screen.findByText(/kind: "old" → "new"/)).toBeTruthy();
 });

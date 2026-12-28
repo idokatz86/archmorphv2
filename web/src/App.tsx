@@ -138,7 +138,11 @@ export function App() {
       setPanel(null);
       setGraphRevision((revision) => revision + 1);
       setSelection(null);
-      setWarnings(data.warnings);
+      setWarnings(
+        data.nodes.length
+          ? data.warnings
+          : [...data.warnings, "No parts found. Check your input and try again."],
+      );
       setVariant(null);
       setVersion("original");
       setStress(null);

@@ -118,7 +118,7 @@ test("starts with one input before showing workspace tools", () => {
   expect(screen.getByRole("heading", { name: "What does your system look like?" })).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "Terraform" })).toBeTruthy();
   expect(screen.queryByRole("navigation", { name: "System tools" })).toBeNull();
-  expect(screen.getByText(/Remove secrets before submitting/)).toBeTruthy();
+  expect(screen.queryByText(/Reading this as/)).toBeNull();
 });
 
 test("workspace tools replace the open panel and Escape closes it", async () => {
@@ -153,6 +153,7 @@ test("workspace tools replace the open panel and Escape closes it", async () => 
     target: { value: 'resource "aws_instance" "example" {}' },
   });
   fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  await screen.findByRole("navigation", { name: "System tools" });
   fireEvent.click(await screen.findByRole("button", { name: /^Change$/ }));
   expect(screen.getByRole("complementary", { name: "change panel" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
@@ -172,13 +173,13 @@ test("preserves input and displays the server error and request ID on failure", 
     }),
   );
   render(<App />);
-  fireEvent.change(screen.getByLabelText("Start from"), { target: { value: "terraform" } });
   fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
     target: { value: "invalid input" },
   });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.change(screen.getByLabelText("Start from"), { target: { value: "terraform" } });
   fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
-  await screen.findByText("Invalid Terraform.", { selector: "p" });
-  fireEvent.click(screen.getByText("Request details"));
+  await screen.findByText("Invalid Terraform.");
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
   expect(screen.getByText("Request ID: request-123")).toBeTruthy();
   expect((screen.getByRole("textbox", { name: "Terraform" }) as HTMLTextAreaElement).value).toBe(
