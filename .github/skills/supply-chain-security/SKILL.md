@@ -27,7 +27,7 @@ Do not commit lockfiles that point to a private registry when the repository is 
 - Pass titles, branch names and other user text through environment variables, never directly into a script.
 - Set `persist-credentials: false` on checkout.
 - Use OpenID Connect for cloud access instead of stored keys. Repositories created after 15 July 2026 use a subject with fixed owner and repository numbers. Read the exact prefix with `gh api repos/OWNER/REPO/actions/oidc/customization/sub`.
-- Build before signing in to the cloud, so that build steps never run with cloud access.
+- Build in one job without cloud access and deploy in another. `id-token: write` covers every step of a job, so signing in late does not keep build scripts away from the cloud. A build inside Docker does not see the token unless you pass it in.
 
 ## Releases
 
