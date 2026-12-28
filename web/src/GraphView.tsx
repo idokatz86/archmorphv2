@@ -609,8 +609,13 @@ export function GraphView({
     id: connection.id,
     source: connection.source,
     target: connection.target,
-    type: "smoothstep" as const,
-    markerEnd: { type: MarkerType.ArrowClosed, color: "var(--color-connection)" },
+    type: "default" as const,
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      color: "var(--color-connection)",
+      width: 20,
+      height: 20,
+    },
     style: {
       stroke: "var(--color-connection)",
       strokeDasharray: connection.evidence.status === "inferred" ? "5 4" : undefined,

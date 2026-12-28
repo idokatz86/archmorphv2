@@ -199,7 +199,7 @@
 }
 
 .graph-view .react-flow__edge-path {
-  stroke-width: 1.6;
+  stroke-width: 2;
 }
 
 .graph-view .react-flow__arrowhead {
