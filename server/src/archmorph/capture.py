@@ -426,6 +426,9 @@ def _template_expression(
     return _reference_lines(parsed, filename, bound, line_offset), bindings
 
 
+_MAX_TEMPLATE_DEPTH = 100
+
+
 def _finish_template(stack: list[dict[str, Any]], filename: str) -> None:
     if stack:
         raise CaptureError(f"{filename}:{stack[-1]['line']}: Unclosed Terraform template directive")
@@ -472,6 +475,8 @@ def _scan_template_text(
             leading = len(raw_expression) - len(raw_expression.lstrip())
             command = raw_expression[leading:].split(None, 1)
             keyword = command[0] if command else ""
+            if keyword in ("if", "for") and len(stack) >= _MAX_TEMPLATE_DEPTH:
+                raise CaptureError(f"{filename}:{line}: Terraform template nesting is too deep")
             if keyword == "if" and len(command) == 2:
                 body_start = leading + raw_expression[leading:].index(keyword) + len(keyword)
                 while body_start < len(raw_expression) and raw_expression[body_start].isspace():
