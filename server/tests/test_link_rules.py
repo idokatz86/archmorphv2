@@ -1,7 +1,7 @@
 import pytest
 
 from archmorph.capture import CaptureError, capture_terraform
-from archmorph.link_rules import RULES
+from archmorph.link_rules import MAX_NAME, RULES, _rules_for
 from archmorph.stress import Failure, analyze_failure
 
 
@@ -538,3 +538,13 @@ resource "google_cloud_run_v2_service" "shop" {
     result = analyze_failure(graph, failure)
     assert [effect.node_id for effect in result.affected] == ["google_cloud_run_v2_service.mail"]
     assert result.unknown == []
+
+
+def test_a_very_long_path_is_not_kept_in_memory() -> None:
+    before = _rules_for.cache_info().currsize
+    found = links(f"""
+resource "aws_vpc" "net" {{}}
+resource "aws_subnet" "app" {{ {"x" * (MAX_NAME + 1)}vpc_id = aws_vpc.net.id }}
+""")
+    assert found == {("aws_subnet.app", "unknown", "aws_vpc.net", "observed")}
+    assert _rules_for.cache_info().currsize == before
