@@ -515,3 +515,37 @@ def test_paths_behind_a_failed_sender_begin_at_that_sender() -> None:
         ("front", "failed", ["cert", "front"]),
         ("inner", "degraded", ["front", "app", "inner"]),
     ]
+
+
+def test_a_part_that_lost_one_way_in_still_works_for_what_relies_on_it() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["public", "internal", "app", "worker", "opaque"]],
+        connections=[
+            link("public", "sends_to", "app"),
+            link("internal", "sends_to", "app"),
+            link("worker", "needs", "app"),
+            link("opaque", "unknown", "app"),
+        ],
+    )
+    result = analyze_failure(graph, Failure(type="node", value="public"))
+
+    assert [(item.node_id, item.status, item.path) for item in result.affected] == [
+        ("app", "degraded", ["public", "app"]),
+        ("public", "failed", ["public"]),
+    ]
+    assert result.unknown == []
+    assert result.unaffected_count == 3
+
+
+def test_a_link_of_unknown_meaning_to_an_unreachable_part_is_not_uncertain() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["front", "app", "opaque"]],
+        connections=[link("front", "sends_to", "app"), link("opaque", "unknown", "app")],
+    )
+    result = analyze_failure(graph, Failure(type="node", value="front"))
+
+    assert [(item.node_id, item.status) for item in result.affected] == [
+        ("app", "unreachable"),
+        ("front", "failed"),
+    ]
+    assert result.unknown == []
