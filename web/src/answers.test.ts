@@ -135,7 +135,7 @@ test("failure: none affected", () => {
   expect(summary.groups).toEqual([]);
 });
 
-const limits = ["Reach is based on dependencies only."];
+const limits = ["Reach follows requests and needs, not placement such as a subnet or a network."];
 const reach = (node_id: string, path: string[], sensitivity: string) => ({
   node_id,
   path,
@@ -147,6 +147,7 @@ const reach = (node_id: string, path: string[], sensitivity: string) => ({
 
 test("attack: counts parts in reach and puts sensitive parts first", () => {
   const summary = compromiseSummary(graph, "front", {
+    possible: [],
     reachable: [
       reach("front", ["front"], "not_sensitive"),
       reach("shop", ["front", "shop"], "not_sensitive"),
@@ -173,6 +174,7 @@ test("attack: counts parts in reach and puts sensitive parts first", () => {
 
 test("attack: one part and none in reach", () => {
   const one = compromiseSummary(graph, "shop", {
+    possible: [],
     reachable: [
       reach("shop", ["shop"], "not_sensitive"),
       reach("orders", ["shop", "orders"], "sensitive"),
@@ -184,10 +186,36 @@ test("attack: one part and none in reach", () => {
   );
   expect(one.groups[1]?.lines[0]?.reason).toBe("Reached directly from Shop");
   const none = compromiseSummary(graph, "orders", {
+    possible: [],
     reachable: [reach("orders", ["orders"], "sensitive")],
     limits,
   });
   expect(none.sentence).toBe("If Orders is taken over, an attacker could reach no other part.");
+});
+
+test("attack: parts behind a link of unknown meaning are listed under We cannot tell", () => {
+  const summary = compromiseSummary(graph, "shop", {
+    possible: ["receipts", "mail"],
+    reachable: [reach("shop", ["shop"], "not_sensitive")],
+    limits,
+  });
+  expect(summary.sentence).toBe(
+    "If Shop is taken over, an attacker could reach no other part. We cannot tell for 2 more parts.",
+  );
+  const group = summary.groups.at(-1);
+  expect(group?.title).toBe("We cannot tell");
+  expect(group?.lines.map((line) => [line.name, line.tag, line.reason])).toEqual([
+    [
+      "Mail",
+      "cannotTell",
+      "The design does not say why it is linked, so an attacker might reach it too",
+    ],
+    [
+      "Receipts",
+      "cannotTell",
+      "The design does not say why it is linked, so an attacker might reach it too",
+    ],
+  ]);
 });
 
 const effect = (node_id: string, path: string[], status: string, receivers = [] as string[]) => ({
@@ -203,6 +231,7 @@ const effect = (node_id: string, path: string[], status: string, receivers = [] 
 test("traffic: names the first likely bottleneck and groups the rest", () => {
   const summary = trafficSummary(graph, "front", {
     multiplier: 5,
+    possible: [],
     assumption: "The multiplier is passed on unchanged.",
     affected: [
       effect("orders", ["front", "shop", "orders"], "likely_bottleneck"),
@@ -233,6 +262,7 @@ test("traffic: names the first likely bottleneck and groups the rest", () => {
 test("traffic: one part, settings only, and nothing affected", () => {
   const one = trafficSummary(graph, "paid", {
     multiplier: 2,
+    possible: [],
     assumption: "a",
     affected: [effect("paid", ["paid"], "needs_configuration")],
   });
@@ -241,6 +271,7 @@ test("traffic: one part, settings only, and nothing affected", () => {
   );
   const fine = trafficSummary(graph, "paid", {
     multiplier: 10,
+    possible: [],
     assumption: "a",
     affected: [effect("paid", ["paid"], "check_limits")],
   });
@@ -249,6 +280,7 @@ test("traffic: one part, settings only, and nothing affected", () => {
   );
   const quiet = trafficSummary(graph, "paid", {
     multiplier: 10,
+    possible: [],
     assumption: "a",
     affected: [effect("paid", ["paid"], "not_affected")],
   });
@@ -259,6 +291,7 @@ test("traffic: one part, settings only, and nothing affected", () => {
   expect(quiet.groups[0]?.lines[0]?.tag).toBeUndefined();
   const unknown = trafficSummary(graph, "mail", {
     multiplier: 2,
+    possible: [],
     assumption: "a",
     affected: [effect("mail", ["mail"], "unknown")],
   });
@@ -485,4 +518,25 @@ test("failure: a link that nobody can explain is not blamed on the location", ()
   expect(unlinked.groups[1]?.lines[0]?.reason).toBe(
     "The design does not tell us enough, so it might stop too",
   );
+});
+
+test("traffic: parts behind a link of unknown meaning are listed under We cannot tell", () => {
+  const summary = trafficSummary(graph, "paid", {
+    multiplier: 2,
+    possible: ["mail"],
+    assumption: "a",
+    affected: [effect("paid", ["paid"], "check_limits")],
+  });
+  expect(summary.sentence).toBe(
+    "If traffic to Paid orders grows 2 times, 1 part should cope within its limits. We cannot tell for 1 more part.",
+  );
+  expect(summary.groups.map((group) => group.title)).toEqual([
+    "Should cope within its limits",
+    "We cannot tell",
+  ]);
+  expect(summary.groups[1]?.lines[0]).toMatchObject({
+    name: "Mail",
+    tag: "cannotTell",
+    reason: "The design does not say why it is linked, so it might get this traffic too",
+  });
 });
