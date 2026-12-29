@@ -1,5 +1,6 @@
+import { TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { cloudNames, namer, plural, readableName } from "./answers";
+import { cloudNames, namer, plural, readableName, settingWords } from "./answers";
 import {
   type Catalog,
   type GraphConnection,
@@ -8,12 +9,17 @@ import {
   PartIcon,
   PartProduct,
   readable,
+  type Setting,
+  type SettingName,
 } from "./graph";
 
 type FieldChange = { before: unknown; after: unknown };
 type Change = { id: string; fields: Record<string, FieldChange> };
+type SettingChange = { name: SettingName; before: Setting | null; after: Setting | null };
+type NodeChange = Change & { settings?: SettingChange[] };
+type Reason = { text: string; warning?: boolean };
 type Result = {
-  nodes: { added: GraphNode[]; removed: GraphNode[]; changed: Change[] };
+  nodes: { added: GraphNode[]; removed: GraphNode[]; changed: NodeChange[] };
   connections: { added: GraphConnection[]; removed: GraphConnection[]; changed: Change[] };
   evidence_changes: { item_type: string; id: string; before: unknown; after: unknown }[];
 };
@@ -28,6 +34,58 @@ function Values({ fields }: { fields: Record<string, FieldChange> }) {
       ))}
     </ul>
   );
+}
+
+const internet = new Set(["0.0.0.0/0", "::/0", "*", "internet", "any"]);
+const isInternet = (setting: Setting | null) =>
+  typeof setting?.value === "string" && internet.has(setting.value.toLowerCase());
+
+function settingLabel(name: SettingName) {
+  if (name === "inbound_rule") return "Firewall";
+  if (name === "copies") return "Copies";
+  const words = settingWords[name] ?? readable(name);
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function settingValue(name: SettingName, value: Setting["value"] | undefined) {
+  if (value === null || value === undefined) return "not known";
+  if (typeof value === "boolean") return value ? "on" : "off";
+  if (name === "backup_retention_days") return `${value} ${plural(Number(value), "day", "days")}`;
+  return String(value);
+}
+
+function rule(setting: Setting) {
+  const where = isInternet(setting)
+    ? "the internet"
+    : setting.value === null
+      ? "addresses that are not known"
+      : String(setting.value);
+  const ports = setting.ports;
+  if (!ports) return where;
+  if (ports.toLowerCase() === "all") return `${where} on all ports`;
+  return `${where} on ${/[-,]/.test(ports) ? "ports" : "port"} ${ports}`;
+}
+
+/** Plain words for each changed setting; a rule newly open to the internet comes first. */
+function settingReasons(changes: SettingChange[] = []): Reason[] {
+  const reasons = changes.map(({ name, before, after }): Reason => {
+    const label = settingLabel(name);
+    if (name === "inbound_rule") {
+      if (!before && after)
+        return { text: `${label}: now open to ${rule(after)}`, warning: isInternet(after) };
+      if (before && !after) return { text: `${label}: no longer open to ${rule(before)}` };
+      return { text: `${label}: changes` };
+    }
+    if (
+      typeof after?.value === "boolean" ||
+      (after?.value == null && typeof before?.value === "boolean")
+    )
+      return { text: `${label}: now ${settingValue(name, after?.value)}` };
+    return {
+      text: `${label}: ${settingValue(name, before?.value)} → ${settingValue(name, after?.value)}`,
+    };
+  });
+  return [...reasons.filter((reason) => reason.warning), ...reasons.filter((r) => !r.warning)];
 }
 
 function cloud(value: unknown) {
@@ -64,7 +122,7 @@ function Part({
 }: {
   name: string;
   product: ReactNode;
-  reasons?: string[];
+  reasons?: Reason[];
   onOpen: () => void;
   children: ReactNode;
 }) {
@@ -75,8 +133,13 @@ function Part({
           <b>{name}</b>
           {product}
           {reasons.map((reason) => (
-            <span key={reason} className="answer-reason">
-              {reason}
+            <span key={reason.text} className="answer-reason">
+              {reason.warning && (
+                <>
+                  <TriangleAlert aria-hidden="true" size={14} /> <strong>Warning:</strong>{" "}
+                </>
+              )}
+              {reason.text}
             </span>
           ))}
         </span>
@@ -155,8 +218,11 @@ export function CompareDesigns({
     [...original.nodes, ...variant.nodes].map((node) => [node.id, node] as const),
   );
   const changedFields = new Map<string, Record<string, FieldChange>>();
-  for (const change of result?.nodes.changed ?? [])
+  const changedSettings = new Map<string, Reason[]>();
+  for (const change of result?.nodes.changed ?? []) {
     changedFields.set(change.id, { ...change.fields });
+    changedSettings.set(change.id, settingReasons(change.settings));
+  }
   const connectionFields = new Map<string, Record<string, FieldChange>>();
   for (const change of result?.connections.changed ?? [])
     connectionFields.set(change.id, { ...change.fields });
@@ -167,7 +233,13 @@ export function CompareDesigns({
       evidence: { before: change.before, after: change.after },
     });
   }
-  const changed = [...changedFields].map(([id, fields]) => ({ id, fields }));
+  const changed = [...changedFields]
+    .map(([id, fields]) => ({ id, fields, settings: changedSettings.get(id) ?? [] }))
+    .sort(
+      (a, b) =>
+        Number(b.settings.some((reason) => reason.warning)) -
+        Number(a.settings.some((reason) => reason.warning)),
+    );
   const changedConnections = [...connectionFields].map(([id, fields]) => ({ id, fields }));
   const connectionById = new Map(
     [...original.connections, ...variant.connections].map((connection) => [
@@ -288,7 +360,7 @@ export function CompareDesigns({
             <section aria-label="Changed">
               <h4>Changed</h4>
               <ul className="answer-list">
-                {changed.map(({ id, fields }) => {
+                {changed.map(({ id, fields, settings }) => {
                   const { before, after } = fields.kind ?? {};
                   const swapped = typeof before === "string" && typeof after === "string";
                   return (
@@ -302,9 +374,15 @@ export function CompareDesigns({
                           <PartProduct node={nodeById.get(id)} catalog={catalog} />
                         )
                       }
-                      reasons={Object.entries(fields)
-                        .filter(([field]) => !swapped || (field !== "kind" && field !== "provider"))
-                        .map(([field, value]) => describe(field, value))}
+                      reasons={[
+                        ...settings.filter((reason) => reason.warning),
+                        ...Object.entries(fields)
+                          .filter(
+                            ([field]) => !swapped || (field !== "kind" && field !== "provider"),
+                          )
+                          .map(([field, value]) => ({ text: describe(field, value) })),
+                        ...settings.filter((reason) => !reason.warning),
+                      ]}
                       onOpen={() => onSelect(id, inVariant.has(id) ? "variant" : "original")}
                     >
                       <details>

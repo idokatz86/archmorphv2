@@ -395,3 +395,35 @@ test("change: does not claim what changed when the reply has no details", () => 
     "The new version has 6 parts. No details about the change were returned.",
   );
 });
+
+test("change: a moved part names the settings to set again", () => {
+  const entry = (node_id: string, verdict: string, settings_to_set?: string[]) => ({
+    node_id,
+    original_kind: "a",
+    new_kind: "b",
+    verdict,
+    differences: [],
+    location_required: false,
+    settings_to_set,
+  });
+  const summary = changeSummary(
+    {
+      graph,
+      cloud: "azure",
+      report: {
+        entries: [
+          entry("front", "equivalent", ["inbound_rule", "public_access", "copies"]),
+          entry("shop", "equivalent"),
+          entry("mail", "unsupported", ["encryption"]),
+        ],
+      },
+    },
+    "aws",
+  );
+  const lines = summary.groups.flatMap((group) => group.lines);
+  expect(lines.find((line) => line.id === "front")?.notes).toEqual([
+    "Set again in Azure: firewall rules, public access, number of copies",
+  ]);
+  expect(lines.find((line) => line.id === "shop")?.notes).toEqual([]);
+  expect(lines.find((line) => line.id === "mail")?.notes).toEqual([]);
+});

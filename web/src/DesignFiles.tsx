@@ -12,6 +12,7 @@ type MorphEntry = {
   verdict: string;
   differences: string[];
   location_required: boolean;
+  settings_to_set?: string[];
 };
 
 export type MorphResult = {
@@ -64,7 +65,8 @@ function isMorph(value: unknown): value is MorphResult {
           typeof entry.new_kind === "string" &&
           typeof entry.verdict === "string" &&
           strings(entry.differences) &&
-          typeof entry.location_required === "boolean",
+          typeof entry.location_required === "boolean" &&
+          (entry.settings_to_set === undefined || strings(entry.settings_to_set)),
       ))
   )
     return false;

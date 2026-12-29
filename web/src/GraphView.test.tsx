@@ -3,7 +3,7 @@ import { type Edge, getNodesBounds, getViewportForBounds, type Node } from "@xyf
 import dagre from "dagre";
 import { type ComponentProps, createElement } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type GraphData, GraphView } from "./GraphView";
+import { type GraphData, GraphView, isGraph } from "./GraphView";
 
 const canvas = vi.hoisted(() => ({
   nodes: [] as Node[],
@@ -648,4 +648,27 @@ test("a part connected to itself renders its connection", () => {
   expect(canvas.nodes).toHaveLength(1);
   expect(canvas.edges.map((edge) => [edge.source, edge.target])).toEqual([["worker", "worker"]]);
   expect(screen.getByRole("complementary", { name: "Worker" }).textContent).toContain("Worker");
+});
+
+test("accepts a part with settings and refuses unknown setting fields", () => {
+  const withSettings = (setting: Record<string, unknown>) => ({
+    nodes: [
+      {
+        id: "sg",
+        name: "Firewall",
+        kind: "aws_security_group",
+        provider: "aws",
+        region: null,
+        settings: [setting],
+        evidence: { source: "main.tf", status: "observed" },
+      },
+    ],
+    connections: [],
+  });
+  const rule = { name: "inbound_rule", value: "0.0.0.0/0", ports: "22", source: "main.tf" };
+  expect(isGraph(withSettings(rule))).toBe(true);
+  expect(isGraph(withSettings({ name: "encryption", value: null, source: "main.tf" }))).toBe(true);
+  expect(isGraph(withSettings({ ...rule, secret: "x" }))).toBe(false);
+  expect(isGraph(withSettings({ ...rule, name: "colour" }))).toBe(false);
+  expect(isGraph(withSettings({ ...rule, source: "" }))).toBe(false);
 });

@@ -26,6 +26,28 @@ export type Evidence = {
   status: EvidenceStatus;
 };
 
+export const settingNames = [
+  "inbound_rule",
+  "public_access",
+  "encryption",
+  "deletion_protection",
+  "backup_retention_days",
+  "multi_zone",
+  "engine",
+  "engine_version",
+  "size",
+  "copies",
+] as const;
+export type SettingName = (typeof settingNames)[number];
+
+/** A setting read for a part. `value: null` means not known. */
+export type Setting = {
+  name: SettingName;
+  value: boolean | number | string | null;
+  ports?: string | null;
+  source: string;
+};
+
 export type GraphNode = {
   id: string;
   name: string;
@@ -33,6 +55,7 @@ export type GraphNode = {
   provider: Provider;
   region: string | null;
   zones?: string[];
+  settings?: Setting[];
   evidence: Evidence;
 };
 
@@ -242,6 +265,18 @@ function isEvidence(value: unknown): value is Evidence {
   );
 }
 
+function isSetting(value: unknown): value is Setting {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["name", "value", "ports", "source"]) &&
+    settingNames.includes(value.name as SettingName) &&
+    (value.value === null || ["boolean", "number", "string"].includes(typeof value.value)) &&
+    (value.ports === undefined || value.ports === null || typeof value.ports === "string") &&
+    typeof value.source === "string" &&
+    value.source.trim().length > 0
+  );
+}
+
 export function isGraph(value: unknown): value is GraphData {
   if (
     !isRecord(value) ||
@@ -257,7 +292,16 @@ export function isGraph(value: unknown): value is GraphData {
   for (const item of value.nodes) {
     if (
       !isRecord(item) ||
-      !hasOnlyKeys(item, ["id", "name", "kind", "provider", "region", "zones", "evidence"]) ||
+      !hasOnlyKeys(item, [
+        "id",
+        "name",
+        "kind",
+        "provider",
+        "region",
+        "zones",
+        "settings",
+        "evidence",
+      ]) ||
       typeof item.id !== "string" ||
       !item.id ||
       typeof item.name !== "string" ||
@@ -270,6 +314,10 @@ export function isGraph(value: unknown): value is GraphData {
         item.zones === undefined ||
         (Array.isArray(item.zones) &&
           item.zones.every((zone: unknown) => typeof zone === "string" && zone.trim().length > 0))
+      ) ||
+      !(
+        item.settings === undefined ||
+        (Array.isArray(item.settings) && item.settings.every(isSetting))
       ) ||
       !isEvidence(item.evidence) ||
       ids.has(item.id)
@@ -290,6 +338,10 @@ export function isGraph(value: unknown): value is GraphData {
       typeof item.target !== "string" ||
       !nodeIds.has(item.source) ||
       !nodeIds.has(item.target) ||
+      !(
+        item.settings === undefined ||
+        (Array.isArray(item.settings) && item.settings.every(isSetting))
+      ) ||
       !isEvidence(item.evidence) ||
       ids.has(item.id)
     ) {
