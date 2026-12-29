@@ -452,7 +452,14 @@ test("failure: a link that nobody can explain is not blamed on the location", ()
     region: "eu-west-1",
     evidence,
   });
-  const design = { nodes: [part("suffix"), part("archive")], connections: [] };
+  const link = {
+    id: "link",
+    source: "archive",
+    target: "suffix",
+    kind: "unknown" as const,
+    evidence,
+  };
+  const design = { nodes: [part("suffix"), part("archive")], connections: [link] };
   const data = {
     affected: [{ node_id: "suffix", status: "failed" as const, path: ["suffix"] }],
     unknown: ["archive"],
@@ -465,5 +472,17 @@ test("failure: a link that nobody can explain is not blamed on the location", ()
     "If Suffix goes down, 1 of 2 parts stops. We cannot tell for 1 more part.",
   );
   expect(summary.groups.map((group) => group.title)).toEqual(["Stops", "We cannot tell"]);
-  expect(JSON.stringify(summary)).not.toContain("region is not recorded");
+  expect(summary.groups[1]?.lines[0]?.reason).toBe(
+    "The design does not say why it is linked, so it might stop too",
+  );
+
+  // A region such as "EU" is recorded, but does not say which region that is.
+  const unlinked = failureSummary(
+    { ...design, connections: [] },
+    { type: "region", value: "eu-west-1" },
+    data,
+  );
+  expect(unlinked.groups[1]?.lines[0]?.reason).toBe(
+    "The design does not tell us enough, so it might stop too",
+  );
 });

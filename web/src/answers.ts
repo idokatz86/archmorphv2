@@ -229,12 +229,16 @@ export function failureSummary(
         : weakened
     ).push(line);
   }
+  const unexplainedLink = (id: string) =>
+    graph.connections.some((link) => link.source === id && link.kind === "unknown");
   const unknownLines: Line[] = unknown.map((id) => ({
     id,
     name: name(id),
     reason: noLocation(id)
       ? `Its ${location} not recorded, so it might stop too`
-      : "The design does not say why it is linked, so it might stop too",
+      : unexplainedLink(id)
+        ? "The design does not say why it is linked, so it might stop too"
+        : "The design does not tell us enough, so it might stop too",
     notes: [],
     tag: noLocation(id) ? "unknownLocation" : "cannotTell",
     path: [id],
