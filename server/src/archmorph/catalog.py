@@ -183,6 +183,27 @@ def lookup_terraform_type(terraform_type: str) -> Capability | None:
 router = APIRouter()
 
 
+KEEPS: frozenset[CapabilityName] = frozenset(
+    {"queue", "publish_subscribe_topic", "event_stream", "object_storage", "file_storage"}
+)
+
+
+def keeps_what_it_gets(terraform_type: str) -> bool:
+    """True for a part that stores messages or files, whoever reads them and whenever."""
+    capability = lookup_terraform_type(terraform_type)
+    if capability is not None:
+        return capability.name in KEEPS
+    return terraform_type in _MESSAGE_TYPES
+
+
+_MESSAGE_TYPES = frozenset(
+    terraform_type
+    for product in catalog.products
+    if product.kind == "messages"
+    for terraform_type in product.terraform_types
+)
+
+
 @router.get("/api/catalog")
 def get_catalog() -> Catalog:
     return catalog

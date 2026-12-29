@@ -63,6 +63,58 @@ RULES: tuple[Rule, ...] = (
     Rule("aws_ecs_service", "task_definition", "aws_ecs_task_definition", "needs"),
     Rule("aws_lambda_event_source_mapping", "function_name", "aws_lambda_function", "needs"),
     Rule("aws_lambda_event_source_mapping", "event_source_arn", "*", "needs"),
+    Rule("aws_elb", "instances", "aws_instance", S),
+    Rule("aws_autoscaling_group", "load_balancers", "aws_elb", S, turned=True),
+    # Amazon API Gateway: API, route, integration, then what runs
+    Rule("aws_apigatewayv2_route", "api_id", "aws_apigatewayv2_api", S, turned=True),
+    Rule("aws_apigatewayv2_route", "target", "aws_apigatewayv2_integration", S),
+    Rule(
+        "aws_apigatewayv2_integration",
+        "api_id",
+        "aws_apigatewayv2_api",
+        S,
+        turned=True,
+        alone=True,
+    ),
+    Rule("aws_apigatewayv2_integration", "integration_uri", "*", S),
+    # The older REST kind: API, resource, method, integration, then what runs
+    Rule("aws_api_gateway_resource", "parent_id", "aws_api_gateway_*", S, turned=True),
+    Rule("aws_api_gateway_method", "resource_id", "aws_api_gateway_*", S, turned=True),
+    Rule("aws_api_gateway_integration", "http_method", "aws_api_gateway_method", S, turned=True),
+    Rule(
+        "aws_api_gateway_integration",
+        "resource_id",
+        "aws_api_gateway_*",
+        S,
+        turned=True,
+        alone=True,
+    ),
+    Rule("aws_api_gateway_integration", "uri", "*", S),
+    Rule(
+        "aws_api_gateway_method",
+        "rest_api_id",
+        "aws_api_gateway_rest_api",
+        S,
+        turned=True,
+        alone=True,
+    ),
+    Rule(
+        "aws_api_gateway_integration",
+        "rest_api_id",
+        "aws_api_gateway_rest_api",
+        S,
+        turned=True,
+        alone=True,
+    ),
+    # Amazon CloudFront, DNS and events
+    Rule("aws_cloudfront_distribution", "origin.domain_name", "*", S),
+    Rule("aws_route53_record", "alias.name", "*", S),
+    Rule("aws_route53_record", "records", "*", S),
+    Rule("aws_route53_record", "zone_id", "aws_route53_zone", P),
+    Rule("aws_cloudwatch_event_target", "arn", "*", S, via="rule"),
+    Rule("aws_s3_bucket_notification", "lambda_function.lambda_function_arn", "*", S, via="bucket"),
+    Rule("aws_s3_bucket_notification", "queue.queue_arn", "*", S, via="bucket"),
+    Rule("aws_s3_bucket_notification", "topic.topic_arn", "*", S, via="bucket"),
     # Azure load balancer: load balancer, rule, address pool, network interface, machine
     Rule("azurerm_lb_rule", "loadbalancer_id", "azurerm_lb", S, turned=True),
     Rule("azurerm_lb_rule", "backend_address_pool_ids", "azurerm_lb_backend_address_pool", S),
@@ -118,6 +170,43 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule("azurerm_cdn_frontdoor_origin", "host_name", "*", S),
     Rule("azurerm_cdn_frontdoor_*", "cdn_frontdoor_profile_id", "azurerm_cdn_frontdoor_profile", P),
+    # Azure Application Gateway, API Management, Traffic Manager, DNS and events
+    Rule("azurerm_application_gateway", "backend_address_pool.fqdns", "*", S),
+    Rule(
+        "azurerm_network_interface_application_gateway_backend_address_pool_association",
+        "network_interface_id",
+        "azurerm_network_interface",
+        S,
+        via="backend_address_pool_id",
+    ),
+    Rule(
+        "azurerm_*virtual_machine_scale_set",
+        "network_interface.ip_configuration.application_gateway_backend_address_pool_ids",
+        "azurerm_application_gateway",
+        S,
+        turned=True,
+    ),
+    Rule(
+        "azurerm_api_management_api",
+        "api_management_name",
+        "azurerm_api_management",
+        S,
+        turned=True,
+    ),
+    Rule("azurerm_api_management_api", "service_url", "*", S),
+    Rule(
+        "azurerm_api_management_backend",
+        "api_management_name",
+        "azurerm_api_management",
+        S,
+        turned=True,
+    ),
+    Rule("azurerm_api_management_backend", "url", "*", S),
+    Rule("azurerm_traffic_manager_azure_endpoint", "target_resource_id", "*", S, via="profile_id"),
+    Rule("azurerm_dns_*_record", "record", "*", S),
+    Rule("azurerm_dns_*_record", "target_resource_id", "*", S),
+    Rule("azurerm_dns_*_record", "zone_name", "azurerm_dns_zone", P),
+    Rule("azurerm_eventgrid_*subscription", "*endpoint*", "*", S, via="scope"),
     # Google Cloud: forwarding rule, proxy, URL map, backend service, group, then what runs
     Rule("google_compute_*forwarding_rule", "target", "google_compute_*target_*", S),
     Rule(
@@ -151,7 +240,19 @@ RULES: tuple[Rule, ...] = (
         S,
     ),
     Rule("google_compute_instance_group", "instances", "google_compute_instance", S),
+    Rule("google_compute_backend_bucket", "bucket_name", "google_storage_bucket", S),
+    Rule("google_compute_target_pool", "instances", "google_compute_instance", S),
+    # Google Cloud DNS and events
+    Rule("google_dns_record_set", "rrdatas", "*", S),
+    Rule("google_dns_record_set", "managed_zone", "google_dns_managed_zone", P),
     Rule("google_pubsub_subscription", "topic", "google_pubsub_topic", S, turned=True),
+    Rule("google_pubsub_subscription", "push_config.push_endpoint", "*", S),
+    Rule(
+        "google_eventarc_trigger", "transport.pubsub.topic", "google_pubsub_topic", S, turned=True
+    ),
+    Rule("google_eventarc_trigger", "destination.cloud_run_service.service", "*", S),
+    Rule("google_cloud_scheduler_job", "http_target.uri", "*", S),
+    Rule("google_cloud_scheduler_job", "pubsub_target.topic_name", "google_pubsub_topic", S),
     # Placement: networks, subnets, resource groups, clusters, namespaces and servers
     Rule("*", "vpc_id", "aws_vpc", P),
     Rule("*", "*subnet_id", "aws_subnet", P),
@@ -171,6 +272,7 @@ RULES: tuple[Rule, ...] = (
         "azurerm_kubernetes_cluster",
         P,
     ),
+    Rule("azurerm_key_vault_*", "key_vault_id", "azurerm_key_vault", P),
     Rule("*", "namespace_id", "azurerm_*namespace", P),
     Rule("*", "namespace_name", "azurerm_*namespace", P),
     Rule("*", "topic_id", "azurerm_servicebus_topic", P),
@@ -239,8 +341,14 @@ def infer_needs(source: str, target: str) -> bool:
     )
 
 
+def _current_name(kind: str) -> str:
+    """Terraform still accepts the older names of the AWS load balancer types."""
+    return "aws_lb" + kind.removeprefix("aws_alb") if kind.startswith("aws_alb") else kind
+
+
 @lru_cache(maxsize=4096)
 def _rules_for(source: str, path: str) -> tuple[Rule, ...]:
+    source = _current_name(source)
     return tuple(
         rule for rule in RULES if fnmatchcase(source, rule.source) and fnmatchcase(path, rule.path)
     )
@@ -248,10 +356,12 @@ def _rules_for(source: str, path: str) -> tuple[Rule, ...]:
 
 def rules(source: str, path: str, target: str) -> list[Rule]:
     """Return every rule for a reference from ``source`` to ``target`` in ``path``."""
+    target = _current_name(target)
     return [rule for rule in _rules_for(source, path) if fnmatchcase(target, rule.target)]
 
 
 @lru_cache(maxsize=4096)
 def joins(source: str) -> bool:
     """True when the type only joins two other parts and has no links of its own."""
+    source = _current_name(source)
     return any(rule.via and fnmatchcase(source, rule.source) for rule in RULES)

@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from archmorph.catalog import keeps_what_it_gets
 from archmorph.graph import (
     Graph,
     LinkKind,
@@ -136,7 +137,15 @@ def _spread(graph: Graph, failed: set[str], degraded: set[str], unknown: set[str
             senders[link.target].add(link.source)
         elif link.kind == "placed_in":
             places[(link.source, kinds[link.target])] += 1
-    sources = {target: sorted(links) for target, links in incoming.items()}
+    # A queue or a bucket keeps what it gets, so a receiver that stops does not harm it.
+    sources = {
+        target: sorted(
+            (source, kind)
+            for source, kind in links
+            if kind != "sends_to" or not keeps_what_it_gets(kinds[source])
+        )
+        for target, links in incoming.items()
+    }
 
     statuses: dict[str, Status] = {}
     parents: dict[str, str | None] = {}
