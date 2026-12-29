@@ -254,7 +254,7 @@ test("traffic: names the first likely bottleneck and groups the rest", () => {
   );
   expect(summary.groups[0]?.lines[0]?.notes).toEqual(["Note for orders."]);
   expect(summary.receivers).toEqual([
-    { id: "paid", name: "Paid orders", reason: "Needs Front door" },
+    { id: "paid", name: "Paid orders", reason: "Needs Front door", notes: [] },
   ]);
   expect(summary.limits).toEqual(["The multiplier is passed on unchanged."]);
 });
@@ -614,4 +614,32 @@ test("an answer that rests on a worked-out kind says so, and a link without kind
     ),
   };
   expect(notes(read)?.[1]).toEqual(["Shop", []]);
+});
+
+test("traffic: a possible receiver whose need was worked out says so", () => {
+  const data = {
+    multiplier: 2,
+    possible: [],
+    assumption: "a",
+    affected: [effect("front", ["front"], "check_limits", ["paid"])],
+  };
+  const link = (kind_status: "inferred" | "observed") => ({
+    ...graph,
+    connections: [
+      ...graph.connections,
+      {
+        id: "c4",
+        source: "paid",
+        target: "front",
+        evidence: read,
+        kind: "needs" as const,
+        kind_status,
+      },
+    ],
+  });
+  expect(trafficSummary(link("inferred"), "front", data).receivers[0]?.notes).toEqual([
+    "We worked this out from a reference in the file.",
+  ]);
+  expect(trafficSummary(link("observed"), "front", data).receivers[0]?.notes).toEqual([]);
+  expect(trafficSummary(graph, "front", data).receivers[0]?.notes).toEqual([]);
 });

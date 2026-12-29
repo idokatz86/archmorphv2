@@ -123,7 +123,7 @@ export type Summary = {
   sentence: string;
   bar?: ("stops" | "unreachable" | "weakened" | "unknown" | "fine")[];
   groups: Group[];
-  receivers: { id: string; name: string; reason: string }[];
+  receivers: { id: string; name: string; reason: string; notes: string[] }[];
   limits: string[];
 };
 
@@ -498,7 +498,7 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
     sentence += ` ${unknown} ${plural(unknown, "part is", "parts are")} of unknown type and ${plural(unknown, "was", "were")} not checked.`;
   }
   if (data.possible.length) sentence += cannotTell(data.possible.length);
-  const receivers = new Map<string, { id: string; name: string; reason: string }>();
+  const receivers = new Map<string, Summary["receivers"][number]>();
   for (const effect of data.affected) {
     for (const receiver of effect.possible_receivers) {
       if (!receivers.has(receiver.node_id)) {
@@ -506,6 +506,9 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
           id: receiver.node_id,
           name: name(receiver.node_id),
           reason: `Needs ${name(receiver.depends_on)}`,
+          notes: inferredKind(graph, [receiver.depends_on, receiver.node_id])
+            ? [inferredKindNote]
+            : [],
         });
       }
     }
