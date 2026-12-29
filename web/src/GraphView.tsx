@@ -753,10 +753,13 @@ export function GraphView({
   const graphData: GraphData = valid ? graph : { nodes: [], connections: [] };
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  // A path chosen in an answer stays visible even when a search would hide its parts.
+  // A path chosen in an answer stays visible even when a search would hide its parts. So does the
+  // open part, for example after it is renamed by a correction.
   const focusIds = focusPath?.path.join("\n") ?? "";
+  const openPart = panelMode === "details" ? selectedId : null;
   const visibleGraphNodes = useMemo(() => {
     const keep = new Set(focusIds ? focusIds.split("\n") : []);
+    if (openPart) keep.add(openPart);
     return graphData.nodes.filter(
       (node) =>
         !normalizedQuery ||
@@ -765,7 +768,7 @@ export function GraphView({
         node.kind.toLocaleLowerCase().includes(normalizedQuery) ||
         readable(node.kind).toLocaleLowerCase().includes(normalizedQuery),
     );
-  }, [graphData.nodes, normalizedQuery, focusIds]);
+  }, [graphData.nodes, normalizedQuery, focusIds, openPart]);
   const visibleIds = useMemo(
     () => new Set(visibleGraphNodes.map((node) => node.id)),
     [visibleGraphNodes],

@@ -1663,7 +1663,11 @@ test("a part read wrongly is corrected, used by tests, saved, undone and redone"
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const saved = JSON.parse((await readFile((await (await download).path()) as string)).toString());
   expect(saved.corrections).toEqual({
-    "aws_ecs_service.shop": { name: "Storefront", kind: "aws_lambda_function" },
+    "aws_ecs_service.shop": {
+      name: "Storefront",
+      kind: "aws_lambda_function",
+      provider: "aws",
+    },
   });
   const reading = saved.original.nodes.find(
     (part: { id: string }) => part.id === "aws_ecs_service.shop",
@@ -1697,7 +1701,10 @@ test("a part read wrongly is corrected, used by tests, saved, undone and redone"
   await open(older);
   await expect(page.getByText("Design opened.")).toBeVisible();
   await expect(shop).not.toContainText("Storefront");
-  await open({ ...saved, corrections: { missing: { name: "X", kind: "unknown" } } });
+  await open({
+    ...saved,
+    corrections: { missing: { name: "X", kind: "unknown", provider: "aws" } },
+  });
   await expect(page.getByRole("alert")).toContainText("invalid data");
   await open(saved);
   await expect(shop).toContainText("Storefront");

@@ -67,7 +67,8 @@ export function CorrectPart({
       nameRef.current?.focus();
       return;
     }
-    onSave({ name: trimmed, kind });
+    // A product from another cloud moves the part to that cloud. "Something else" keeps its cloud.
+    onSave({ name: trimmed, kind, provider: chosen?.match.provider ?? node.provider });
   }
 
   return (

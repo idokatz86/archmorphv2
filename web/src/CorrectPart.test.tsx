@@ -53,25 +53,31 @@ const catalog = capabilityMap({
 
 test("corrections sit on top of the reading, which is never changed", () => {
   const before = structuredClone(reading);
-  const corrected = applyCorrections(reading, { vm: { name: "jobs", kind: "aws_sqs_queue" } });
+  const corrected = applyCorrections(reading, {
+    vm: { name: "jobs", kind: "aws_sqs_queue", provider: "aws" },
+  });
   expect(reading).toEqual(before);
   expect(corrected.nodes[0]).toMatchObject({
     id: "vm",
     name: "jobs",
     kind: "aws_sqs_queue",
+    provider: "aws",
     evidence: { status: "stated" },
   });
   expect(corrected.nodes[1]).toBe(reading.nodes[1]);
   expect(isGraph(corrected)).toBe(true);
 });
 
-test("saved corrections must name a part of the reading and only a name and a type", () => {
-  expect(isCorrections({ vm: { name: "jobs", kind: "unknown" } }, reading)).toBe(true);
+test("saved corrections must name a part of the reading and only a name, a type and a cloud", () => {
+  const ok = { name: "jobs", kind: "unknown", provider: "azure" };
+  expect(isCorrections({ vm: ok }, reading)).toBe(true);
   expect(isCorrections({}, null)).toBe(true);
-  expect(isCorrections({ gone: { name: "jobs", kind: "unknown" } }, reading)).toBe(false);
-  expect(isCorrections({ vm: { name: " ", kind: "unknown" } }, reading)).toBe(false);
-  expect(isCorrections({ vm: { name: "a", kind: "b", provider: "aws" } }, reading)).toBe(false);
-  expect(isCorrections({ vm: { name: "a".repeat(201), kind: "b" } }, reading)).toBe(false);
+  expect(isCorrections({ gone: ok }, reading)).toBe(false);
+  expect(isCorrections({ vm: { ...ok, name: " " } }, reading)).toBe(false);
+  expect(isCorrections({ vm: { name: "a", kind: "b" } }, reading)).toBe(false);
+  expect(isCorrections({ vm: { ...ok, provider: "moon" } }, reading)).toBe(false);
+  expect(isCorrections({ vm: { ...ok, region: "x" } }, reading)).toBe(false);
+  expect(isCorrections({ vm: { ...ok, name: "a".repeat(201) } }, reading)).toBe(false);
   expect(isCorrections([], reading)).toBe(false);
 });
 
@@ -91,7 +97,11 @@ test("a corrected name keeps a type the catalog lists under another name", () =>
   ).toBe(true);
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: " api " } });
   fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
-  expect(onSave).toHaveBeenCalledWith({ name: "api", kind: "azurerm_windows_virtual_machine" });
+  expect(onSave).toHaveBeenCalledWith({
+    name: "api",
+    kind: "azurerm_windows_virtual_machine",
+    provider: "azure",
+  });
 });
 
 test("the type is searched and chosen from the catalog, or something else", () => {
@@ -113,11 +123,20 @@ test("the type is searched and chosen from the catalog, or something else", () =
   expect(screen.queryByRole("radio", { name: "Azure Virtual Machines" })).toBeNull();
   fireEvent.click(screen.getByRole("radio", { name: "Amazon SQS" }));
   fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
-  expect(onSave).toHaveBeenLastCalledWith({ name: "odd", kind: "aws_sqs_queue" });
+  // A product of another cloud moves the part to that cloud.
+  expect(onSave).toHaveBeenLastCalledWith({ name: "odd", kind: "aws_sqs_queue", provider: "aws" });
 
   fireEvent.click(screen.getByRole("radio", { name: "Something else" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "" } });
   fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
   expect(screen.getByText("Enter a name for this part.")).toBeTruthy();
   expect(onSave).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "even" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  // "Something else" keeps the cloud as it was read.
+  expect(onSave).toHaveBeenLastCalledWith({
+    name: "even",
+    kind: "custom_thing",
+    provider: "other",
+  });
 });

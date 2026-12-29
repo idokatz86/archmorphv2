@@ -1,4 +1,13 @@
-import { Component, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import {
+  Component,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type Answer,
   type CompromiseData,
@@ -89,7 +98,7 @@ export function App() {
   const [original, setOriginal] = useState<GraphData | null>(null);
   const [corrections, setCorrections] = useState<Corrections>(noCorrections);
   const [history, setHistory] = useState(noHistory);
-  const [announcement, setAnnouncement] = useState("");
+  const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
   const [warnings, setWarnings] = useState<string[]>([]);
   const [variant, setVariant] = useState<MorphResult | null>(null);
   const [catalog, setCatalog] = useState<Catalog>();
@@ -119,7 +128,10 @@ export function App() {
   const sequence = useRef<Record<Operation, number>>({ capture: 0, morph: 0, stress: 0, ship: 0 });
   const controllers = useRef<Partial<Record<Operation, AbortController>>>({});
   // The reading stays as it was; the person's corrections are applied on top of it.
-  const corrected = original && applyCorrections(original, corrections);
+  const corrected = useMemo(
+    () => original && applyCorrections(original, corrections),
+    [original, corrections],
+  );
   const graph = version === "variant" && variant ? variant.graph : corrected;
   const uncertain =
     corrected?.nodes.filter(
@@ -350,7 +362,7 @@ export function App() {
   function resetCorrections(next: Corrections = noCorrections) {
     setCorrections(next);
     setHistory(noHistory);
-    setAnnouncement("");
+    setAnnouncement(({ count }) => ({ text: "", count }));
   }
 
   /** A correction makes the new version and earlier answers out of date, so they are removed. */
@@ -366,14 +378,16 @@ export function App() {
     if (version === "variant") setSelection(null);
     setVersion("original");
     clearTest();
-    setAnnouncement([message, ...removed].join(" "));
+    setAnnouncement(({ count }) => ({ text: [message, ...removed].join(" "), count: count + 1 }));
   }
 
   function correct(id: string, correction: Correction | null) {
-    const next = { ...corrections };
+    // Built from entries, so an ID such as "__proto__" stays a correction of its own.
+    const next: Corrections = Object.fromEntries([
+      ...Object.entries(corrections).filter(([key]) => key !== id),
+      ...(correction ? [[id, correction] as const] : []),
+    ]);
     const before = original?.nodes.find((node) => node.id === id);
-    if (correction) next[id] = correction;
-    else delete next[id];
     setHistory({ past: [...history.past, corrections], future: [] });
     changeCorrections(
       next,
@@ -491,7 +505,9 @@ export function App() {
   return (
     <>
       <p className="visually-hidden" role="status">
-        {announcement}
+        {announcement.text}
+        {/* The same words again must still change the region, so a screen reader repeats them. */}
+        {announcement.count % 2 ? "\u00a0" : ""}
       </p>
       <div className="design-file-controls">
         <DesignFiles

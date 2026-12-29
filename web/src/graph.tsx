@@ -150,8 +150,14 @@ export type CatalogMatch = {
   capabilityName?: string;
   serviceName?: string;
   productIcon?: string;
+  /** The cloud of the product. */
+  provider?: Provider;
 };
 export type Catalog = Map<string, CatalogMatch>;
+
+function providerOf(cloud: unknown): Provider | undefined {
+  return providers.find((provider) => provider === cloud);
+}
 
 export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
   const map = new Map<string, CatalogMatch>();
@@ -169,6 +175,7 @@ export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
         capabilityName: entry.name,
         serviceName: typeof service.name === "string" ? service.name : undefined,
         productIcon: `/icons/${cloud}/${entry.name}.svg`,
+        provider: providerOf(cloud),
       };
       if (typeof service.terraform_type === "string") {
         map.set(service.terraform_type, match);
@@ -189,6 +196,7 @@ export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
         capability: product.kind as CapabilityKind,
         serviceName: product.name as string,
         productIcon: `/icons/${product.cloud}/${product.icon}.svg`,
+        provider: providerOf(product.cloud),
       });
     }
   }
@@ -378,8 +386,11 @@ export function isGraph(value: unknown): value is GraphData {
   return true;
 }
 
-/** A person's correction of the name and type of a part. The reading itself is kept. */
-export type Correction = { name: string; kind: string };
+/**
+ * A person's correction of the name and type of a part. The reading itself is kept. The cloud
+ * follows the chosen type.
+ */
+export type Correction = { name: string; kind: string; provider: Provider };
 export type Corrections = Record<string, Correction>;
 
 /** The type of a part that is not a product in the catalog. */
@@ -394,13 +405,14 @@ export function isCorrections(value: unknown, graph: GraphData | null): value is
     ([id, correction]) =>
       ids.has(id) &&
       isRecord(correction) &&
-      hasOnlyKeys(correction, ["name", "kind"]) &&
+      hasOnlyKeys(correction, ["name", "kind", "provider"]) &&
       typeof correction.name === "string" &&
       !!correction.name.trim() &&
       correction.name.length <= 200 &&
       typeof correction.kind === "string" &&
       !!correction.kind.trim() &&
-      correction.kind.length <= 100,
+      correction.kind.length <= 100 &&
+      providers.includes(correction.provider as Provider),
   );
 }
 
@@ -416,6 +428,7 @@ export function applyCorrections(graph: GraphData, corrections: Corrections): Gr
             ...node,
             name: correction.name,
             kind: correction.kind,
+            provider: correction.provider,
             evidence: { source: correctionSource, status: "stated" },
           }
         : node;
