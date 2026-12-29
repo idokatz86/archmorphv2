@@ -605,6 +605,13 @@ p {
 .answer-count .count-stops {
   background: var(--color-danger);
 }
+.answer-count .count-unreachable {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-danger) 0 2px,
+    var(--color-rule) 2px 4px
+  );
+}
 .answer-count .count-weakened {
   background: #e3a92b;
 }

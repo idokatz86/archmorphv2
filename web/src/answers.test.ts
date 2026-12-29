@@ -395,3 +395,28 @@ test("change: does not claim what changed when the reply has no details", () => 
     "The new version has 6 parts. No details about the change were returned.",
   );
 });
+
+test("failure: parts that cannot be reached are counted and listed on their own", () => {
+  const summary = failureSummary(
+    graph,
+    { type: "node", value: "front" },
+    {
+      affected: [
+        { node_id: "front", status: "failed", path: ["front"] },
+        { node_id: "shop", status: "unreachable", path: ["front", "shop"] },
+      ],
+      unknown: [],
+      total: 6,
+      affected_count: 2,
+      unaffected_count: 4,
+    },
+  );
+  expect(summary.sentence).toBe(
+    "If Front door goes down, 1 of 6 parts stops and 1 cannot be reached.",
+  );
+  expect(summary.bar).toEqual(["stops", "unreachable", "fine", "fine", "fine", "fine"]);
+  expect(summary.groups.map((group) => group.title)).toEqual(["Stops", "Cannot be reached"]);
+  expect(summary.groups[1]?.lines.map((line) => [line.name, line.reason, line.tag])).toEqual([
+    ["Shop", "Reached through Front door", "unreachable"],
+  ]);
+});

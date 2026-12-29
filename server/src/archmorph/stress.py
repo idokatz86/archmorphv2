@@ -1,4 +1,5 @@
-from collections import defaultdict, deque
+import heapq
+from collections import defaultdict
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -6,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from archmorph.graph import (
     Graph,
+    LinkKind,
     Node,
     location_key,
     parent_path,
@@ -37,18 +39,23 @@ class FailureRequest(BaseModel):
     failure: Failure
 
 
+Status = Literal["failed", "unreachable", "degraded"]
+
+
 class Effect(BaseModel):
     node_id: str
-    status: Literal["failed", "degraded"]
+    status: Status
     path: list[str]
     path_shortened: bool = path_shortened_field()
 
 
 class FailureResult(BaseModel):
-    """Paths run from the directly impacted node to the affected node.
+    """Paths run from the directly impacted node to the affected node, along the links.
 
+    An unreachable node's path reaches it along the requests from a failed node.
     Unknown nodes are not included in the unaffected count. A node can be both
-    unknown by location and affected through a dependency.
+    unknown by location and affected through a dependency. A node that is unknown
+    only because of a link appears in ``unknown`` only when nothing certain is known.
     """
 
     affected: list[Effect]
@@ -105,38 +112,138 @@ def analyze_failure(graph: Graph, failure: Failure) -> FailureResult:
     if not failed and not degraded:
         raise ValueError("failure does not match any node")
 
-    dependents: dict[str, list[str]] = defaultdict(list)
-    for connection in graph.connections:
-        dependents[connection.target].append(connection.source)
-    for nodes in dependents.values():
-        nodes.sort()
+    return _spread(graph, failed, degraded, unknown)
 
+
+def _spread(graph: Graph, failed: set[str], degraded: set[str], unknown: set[str]) -> FailureResult:
+    """Follow the links from the parts hit first, by the rules in "What a link means".
+
+    Failure spreads first, then weakening, then "we cannot tell", and reachability last,
+    so it never changes who fails. Every step takes the shortest path and breaks ties by
+    ID, so the answer does not depend on the order of parts and links.
+    """
+    kinds = {node.id: node.kind for node in graph.nodes}
+    incoming: dict[str, set[tuple[str, LinkKind]]] = defaultdict(set)
+    sends_to: dict[str, set[str]] = defaultdict(set)
+    senders: dict[str, set[str]] = defaultdict(set)
+    places: dict[tuple[str, str], int] = defaultdict(int)
+    for link in graph.connections:
+        if (link.source, link.kind) in incoming[link.target]:
+            continue
+        incoming[link.target].add((link.source, link.kind))
+        if link.kind == "sends_to":
+            sends_to[link.source].add(link.target)
+            senders[link.target].add(link.source)
+        elif link.kind == "placed_in":
+            places[(link.source, kinds[link.target])] += 1
+    sources = {target: sorted(links) for target, links in incoming.items()}
+
+    statuses: dict[str, Status] = {}
     parents: dict[str, str | None] = {}
-    statuses: dict[str, Literal["failed", "degraded"]] = {}
+    depths: dict[str, int] = {}
+    lost_targets: dict[str, int] = defaultdict(int)
+    lost_places: dict[tuple[str, str], int] = defaultdict(int)
 
-    def propagate(roots: set[str], status: Literal["failed", "degraded"]) -> None:
-        queue = deque(sorted(roots - statuses.keys()))
-        for node_id in queue:
-            parents[node_id] = None
-            statuses[node_id] = status
+    def settle(queue: list[tuple[int, str, str]], status: Status) -> None:
+        """Give parts a status in order of path length, then ID, then the ID of the cause."""
+        heapq.heapify(queue)
         while queue:
-            node_id = queue.popleft()
-            for dependent in dependents[node_id]:
-                if dependent not in statuses:
-                    parents[dependent] = node_id
-                    statuses[dependent] = status
-                    queue.append(dependent)
+            depth, node_id, parent = heapq.heappop(queue)
+            if node_id in statuses:
+                continue
+            statuses[node_id] = status
+            parents[node_id] = parent or None
+            depths[node_id] = depth
+            for source, kind in sources.get(node_id, []):
+                if source in statuses or kind == "unknown":
+                    continue
+                if status == "failed" and kind == "sends_to":
+                    lost_targets[source] += 1
+                    if lost_targets[source] < len(sends_to[source]):
+                        continue
+                elif status == "failed" and kind == "placed_in":
+                    place = (source, kinds[node_id])
+                    lost_places[place] += 1
+                    if lost_places[place] < places[place]:
+                        continue
+                heapq.heappush(queue, (depth + 1, source, node_id))
 
-    propagate(failed, "failed")
-    propagate(degraded, "degraded")
+    settle([(0, node_id, "") for node_id in failed], "failed")
+    hit = set(statuses)
 
-    affected = []
-    for node_id in sorted(statuses):
-        path, shortened = parent_path(node_id, parents)
-        affected.append(
-            Effect(node_id=node_id, status=statuses[node_id], path=path, path_shortened=shortened)
+    # A failed target weakens a load balancer or what is placed in it, unless that fails too.
+    weakened = [(0, node_id, "") for node_id in degraded]
+    for node_id in hit:
+        for source, kind in sources.get(node_id, []):
+            if kind in {"sends_to", "placed_in"} and source not in statuses:
+                weakened.append((depths[node_id] + 1, source, node_id))
+    settle(weakened, "degraded")
+
+    # A link of unknown meaning to an affected part, and everything that relies on that part.
+    cannot_tell: set[str] = set()
+    queue = [
+        source
+        for node_id in statuses
+        for source, kind in sources.get(node_id, [])
+        if kind == "unknown" and source not in statuses
+    ]
+    while queue:
+        node_id = queue.pop()
+        if node_id not in cannot_tell:
+            cannot_tell.add(node_id)
+            queue.extend(source for source, _ in sources.get(node_id, []) if source not in statuses)
+
+    paths = {node_id: parent_path(node_id, parents) for node_id in statuses}
+
+    # Requests stop at a failed part. Behind it, a part cannot be reached when all its
+    # senders have failed or cannot be reached. A part that cannot be reached still works.
+    cut: set[str] = set()
+    queue = list(hit)
+    while queue:
+        for target in sends_to[queue.pop()]:
+            if target not in hit and target not in cut:
+                cut.add(target)
+                queue.append(target)
+    queue = [n for n in cut if any(s not in hit and s not in cut for s in senders[n])]
+    while queue:
+        node_id = queue.pop()
+        if node_id in cut:
+            cut.discard(node_id)
+            queue.extend(target for target in sends_to[node_id] if target in cut)
+
+    reach = [(depths[s] + 1, n, s) for s in hit for n in sends_to[s] if n in cut]
+    heapq.heapify(reach)
+    while reach:
+        depth, node_id, parent = heapq.heappop(reach)
+        if statuses.get(node_id) == "unreachable":
+            continue
+        statuses[node_id] = "unreachable"
+        parents[node_id] = parent
+        depths[node_id] = depth
+        paths[node_id] = parent_path(node_id, parents)
+        for target in sends_to[node_id]:
+            if target in cut and statuses.get(target) != "unreachable":
+                heapq.heappush(reach, (depth + 1, target, node_id))
+
+    # A part that lost some of its ways in is weakened.
+    for node_id in senders.keys() - statuses.keys():
+        causes = [(depths[s], s) for s in senders[node_id] if s in hit or s in cut]
+        if causes:
+            sender = min(causes)[1]
+            statuses[node_id] = "degraded"
+            parents[node_id] = sender
+            paths[node_id] = parent_path(node_id, parents)
+
+    affected = [
+        Effect(
+            node_id=node_id,
+            status=statuses[node_id],
+            path=paths[node_id][0],
+            path_shortened=paths[node_id][1],
         )
-
+        for node_id in sorted(statuses)
+    ]
+    unknown = unknown | (cannot_tell - statuses.keys())
     return FailureResult(
         affected=affected,
         unknown=sorted(unknown),
