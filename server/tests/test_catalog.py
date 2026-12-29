@@ -31,7 +31,8 @@ def test_catalog_contents_and_lookup() -> None:
             assert all(difference.strip() for difference in comparison.differences)
         for cloud, service in capability.services.items():
             assert str(service.documentation).startswith("https://")
-            assert service.scaling.mode in {"automatic", "configured", "fixed", "not_applicable"}
+            if service.terraform_type != "google_compute_backend_service":
+                assert service.scaling.mode != "unknown"
             assert service.scaling.note.strip()
             assert service.terraform_type not in resource_types
             resource_types.add(service.terraform_type)
@@ -79,6 +80,8 @@ def test_plan_dependent_scaling_is_configured(terraform_type: str) -> None:
         ("azurerm_container_app", "automatic", "HTTP ingress"),
         ("aws_efs_file_system", "configured", "Elastic throughput"),
         ("azurerm_nat_gateway", "automatic", "SNAT port"),
+        ("aws_db_instance", "fixed", "Aurora Serverless v2"),
+        ("google_compute_backend_service", "unknown", "only apply when CDN is enabled"),
     ],
 )
 def test_scaling_facts_match_service_behavior(
@@ -169,6 +172,21 @@ def test_corrected_catalog_targets_and_unsupported_mysql() -> None:
             assert "SQL pool" in " ".join(comparison.differences)
 
 
+@pytest.mark.parametrize(
+    ("name", "clouds", "fragments"),
+    [
+        ("load_balancer", {"aws", "azure"}, ["layer 7", "Application Gateway is the closer"]),
+        ("nat_gateway", {"aws", "azure"}, ["zonal and regional NAT gateways"]),
+        ("cdn", {"aws", "gcp"}, ["assumes Cloud CDN is enabled"]),
+        ("postgresql_database", {"aws", "azure"}, ["MySQL and other engines are not"]),
+    ],
+)
+def test_facts_that_were_wrong_before(name: str, clouds: set[str], fragments: list[str]) -> None:
+    capability = next(item for item in catalog.capabilities if item.name == name)
+    comparison = next(item for item in capability.comparisons if set(item.clouds) == clouds)
+    assert all(fragment in comparison.differences[0] for fragment in fragments)
+
+
 def test_products_without_a_match_are_shown_but_never_moved() -> None:
     types = [item for product in catalog.products for item in product.terraform_types]
     assert "azurerm_linux_web_app" in types
@@ -242,7 +260,7 @@ def test_invalid_catalog_is_rejected(mutation: str) -> None:
     elif mutation == "missing_scaling":
         del first["services"]["aws"]["scaling"]
     elif mutation == "invalid_scaling":
-        first["services"]["aws"]["scaling"]["mode"] = "unknown"
+        first["services"]["aws"]["scaling"]["mode"] = "sometimes"
     elif mutation == "blank_scaling_note":
         first["services"]["aws"]["scaling"]["note"] = "  "
     elif mutation == "duplicate_product_resource":

@@ -9,6 +9,7 @@ import archmorph.ship as ship_module
 from archmorph.app import create_app
 from archmorph.catalog import Cloud, catalog
 from archmorph.graph import Graph
+from archmorph.morph import morph_cloud
 from archmorph.ship import ship_graph
 
 
@@ -212,3 +213,13 @@ def test_empty_graph_and_api_validation() -> None:
     loads(body["files"]["versions.tf"])
     assert client.post("/api/ship", json={"graph": {}, "unexpected": True}).status_code == 422
     assert client.post("/api/ship", json={"graph": {"connections": [{}]}}).status_code == 422
+
+
+def test_a_moved_database_asks_to_check_the_engine() -> None:
+    evidence = {"source": "main.tf:1", "status": "observed"}
+    node = {"id": "db", "name": "db", "kind": "aws_db_instance", "provider": "aws"}
+    graph = Graph.model_validate({"nodes": [{**node, "evidence": evidence}]})
+    moved = morph_cloud(graph, "azure").graph
+    question = "check that db really is PostgreSQL"
+    assert question not in ship_graph(graph).files["decision.md"]
+    assert question in ship_graph(moved).files["decision.md"]
