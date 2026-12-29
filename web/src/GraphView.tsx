@@ -300,6 +300,8 @@ function layoutNodes(
           }),
       width,
       height: nodeHeight,
+      // React Flow also waits for this before it fits the view.
+      measured: { width, height: nodeHeight },
       handles: fixedHandles(width),
       data: {
         label: readableName(node.name),
