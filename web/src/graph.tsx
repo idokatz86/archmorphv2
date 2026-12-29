@@ -265,16 +265,39 @@ function isEvidence(value: unknown): value is Evidence {
   );
 }
 
+/** The server's limit on settings for one part. */
+const maxSettings = 200;
+
 function isSetting(value: unknown): value is Setting {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["name", "value", "ports", "source"]) ||
+    !settingNames.includes(value.name as SettingName) ||
+    typeof value.source !== "string" ||
+    !value.source.trim()
+  )
+    return false;
+  const known = value.value;
+  if (value.name === "inbound_rule")
+    return (
+      (known === null || typeof known === "string") &&
+      (value.ports === undefined || value.ports === null || typeof value.ports === "string")
+    );
   return (
-    isRecord(value) &&
-    hasOnlyKeys(value, ["name", "value", "ports", "source"]) &&
-    settingNames.includes(value.name as SettingName) &&
-    (value.value === null || ["boolean", "number", "string"].includes(typeof value.value)) &&
-    (value.ports === undefined || value.ports === null || typeof value.ports === "string") &&
-    typeof value.source === "string" &&
-    value.source.trim().length > 0
+    (value.ports === undefined || value.ports === null) &&
+    (known === null ||
+      typeof known === "boolean" ||
+      typeof known === "string" ||
+      Number.isInteger(known))
   );
+}
+
+/** Settings as the server allows them: within the limit, each name once except inbound rules. */
+function isSettings(value: unknown): value is Setting[] {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > maxSettings || !value.every(isSetting)) return false;
+  const names = value.map((setting) => setting.name).filter((name) => name !== "inbound_rule");
+  return new Set(names).size === names.length;
 }
 
 export function isGraph(value: unknown): value is GraphData {
@@ -315,10 +338,7 @@ export function isGraph(value: unknown): value is GraphData {
         (Array.isArray(item.zones) &&
           item.zones.every((zone: unknown) => typeof zone === "string" && zone.trim().length > 0))
       ) ||
-      !(
-        item.settings === undefined ||
-        (Array.isArray(item.settings) && item.settings.every(isSetting))
-      ) ||
+      !isSettings(item.settings) ||
       !isEvidence(item.evidence) ||
       ids.has(item.id)
     ) {
@@ -338,10 +358,6 @@ export function isGraph(value: unknown): value is GraphData {
       typeof item.target !== "string" ||
       !nodeIds.has(item.source) ||
       !nodeIds.has(item.target) ||
-      !(
-        item.settings === undefined ||
-        (Array.isArray(item.settings) && item.settings.every(isSetting))
-      ) ||
       !isEvidence(item.evidence) ||
       ids.has(item.id)
     ) {

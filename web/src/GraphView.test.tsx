@@ -672,3 +672,28 @@ test("accepts a part with settings and refuses unknown setting fields", () => {
   expect(isGraph(withSettings({ ...rule, name: "colour" }))).toBe(false);
   expect(isGraph(withSettings({ ...rule, source: "" }))).toBe(false);
 });
+
+test("refuses settings the server would refuse", () => {
+  const withSettings = (...settings: Record<string, unknown>[]) => ({
+    nodes: [
+      {
+        id: "sg",
+        name: "Firewall",
+        kind: "aws_security_group",
+        provider: "aws",
+        region: null,
+        settings,
+        evidence: { source: "main.tf", status: "observed" },
+      },
+    ],
+    connections: [],
+  });
+  const rule = { name: "inbound_rule", value: "0.0.0.0/0", ports: "22", source: "main.tf" };
+  const encryption = { name: "encryption", value: true, source: "main.tf" };
+  expect(isGraph(withSettings(rule, rule, encryption))).toBe(true);
+  expect(isGraph(withSettings({ ...rule, value: true }))).toBe(false);
+  expect(isGraph(withSettings({ ...encryption, ports: "22" }))).toBe(false);
+  expect(isGraph(withSettings({ ...encryption, value: 1.5 }))).toBe(false);
+  expect(isGraph(withSettings(encryption, { ...encryption, value: false }))).toBe(false);
+  expect(isGraph(withSettings(...Array.from({ length: 201 }, () => rule)))).toBe(false);
+});
