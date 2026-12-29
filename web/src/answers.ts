@@ -193,7 +193,7 @@ export function failureSummary(
       reason = `It runs in zone ${failure.value} and in other zones`;
     }
     const notes = inferred(graph, effect.path) ? [inferredNote] : [];
-    if (effect.status === "degraded" && unknownIds.has(effect.node_id)) {
+    if (effect.status !== "failed" && unknownIds.has(effect.node_id)) {
       notes.push(`Its ${location} not recorded, so it might stop too`);
     }
     const line: Line = {

@@ -420,3 +420,24 @@ test("failure: parts that cannot be reached are counted and listed on their own"
     ["Shop", "Reached through Front door", "unreachable"],
   ]);
 });
+
+test("failure: a part that cannot be reached with an unknown location says it might stop", () => {
+  const summary = failureSummary(
+    graph,
+    { type: "zone", value: "a" },
+    {
+      affected: [
+        { node_id: "front", status: "failed", path: ["front"] },
+        { node_id: "shop", status: "unreachable", path: ["front", "shop"] },
+      ],
+      unknown: ["shop"],
+      total: 6,
+      affected_count: 2,
+      unaffected_count: 4,
+    },
+  );
+  expect(summary.groups.map((group) => group.title)).toEqual(["Stops", "Cannot be reached"]);
+  expect(summary.groups[1]?.lines[0]?.notes).toEqual([
+    "Its zones are not recorded, so it might stop too",
+  ]);
+});
