@@ -332,3 +332,33 @@ test("explains changed settings in plain words, an open firewall first with a wa
   expect(screen.getByText("Encryption: now off")).toBeTruthy();
   expect(screen.getByText("Backup retention: 7 days → 14 days")).toBeTruthy();
 });
+
+test("a new part that is open to the internet comes first, with a warning", async () => {
+  const part = (id: string, value?: string) => ({
+    ...graph.nodes[0],
+    id,
+    name: id,
+    ...(value && {
+      settings: [{ name: "inbound_rule", value, ports: "22", source: "main.tf:1" }],
+    }),
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: {
+          added: [part("queue"), part("office", "10.0.0.0/8"), part("door", "0.0.0.0/0")],
+          removed: [],
+          changed: [],
+        },
+      }),
+    ),
+  );
+  render(<CompareDesigns original={graph} variant={graph} onSelect={() => {}} />);
+  const added = await screen.findByRole("region", { name: "Added" });
+  const names = [...added.querySelectorAll("button")].map((button) => button.textContent);
+  expect(names[0]).toContain("Door");
+  expect(names[0]).toContain("Firewall: now open to the internet on port 22");
+  expect(names.join()).not.toContain("10.0.0.0/8");
+});

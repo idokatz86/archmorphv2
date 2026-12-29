@@ -1184,8 +1184,11 @@ def _rule_settings(kind: str, body: Tree[Any], filename: str, line: int) -> list
     return settings
 
 
-def _settings(kind: str, block: Tree[Any], body: Tree[Any], filename: str) -> list[Setting]:
-    """Read the fixed list of settings that matter for a decision, and no other attribute."""
+def _settings(kind: str, block: Tree[Any], body: Tree[Any], filename: str) -> list[Setting] | None:
+    """Read the fixed list of settings that matter for a decision, and no other attribute.
+
+    None means that there is nothing to say. A firewall without a rule gives an empty list.
+    """
     settings: list[Setting] = []
     for path, (name, words) in _SETTINGS.get(kind, {}).items():
         current: Tree[Any] | None = body
@@ -1251,7 +1254,8 @@ def _settings(kind: str, block: Tree[Any], body: Tree[Any], filename: str) -> li
                     source=f"{filename}:{rule_attribute.meta.line}",
                 )
             )
-    return settings
+    reads_rules = kind in _RULE_RESOURCES or kind in _RULE_BLOCKS
+    return settings if settings or reads_rules else None
 
 
 def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:

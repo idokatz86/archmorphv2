@@ -481,11 +481,31 @@ def node_data(**extra: Any) -> dict[str, Any]:
     }
 
 
-def test_settings_are_optional_and_omitted_when_empty() -> None:
+def test_settings_are_optional_and_omitted_when_they_were_not_read() -> None:
     node = Node.model_validate(node_data())
 
-    assert node.settings == []
+    assert node.settings is None
     assert "settings" not in node.model_dump()
+
+
+def test_a_closed_firewall_that_opens_is_reported_even_when_nothing_else_has_settings() -> None:
+    closed = 'resource "aws_security_group" "web" { name = "web" }'
+    opened = """resource "aws_security_group" "web" {
+      ingress {
+        from_port   = 22
+        to_port     = 22
+        protocol    = "tcp"
+        cidr_blocks = ["0.0.0.0/0"]
+      }
+    }"""
+    before = capture_terraform({"main.tf": closed})
+    after = capture_terraform({"main.tf": opened})
+
+    [change] = compare_graphs(before, after).nodes.changed
+    assert [item.after and item.after.value for item in change.settings] == ["0.0.0.0/0"]
+
+    before.nodes[0].settings = None  # a design saved before settings were read
+    assert compare_graphs(before, after).nodes.changed == []
 
 
 def test_unknown_setting_fields_and_names_are_refused() -> None:
@@ -599,12 +619,8 @@ def test_compare_skips_rules_when_a_design_records_no_settings() -> None:
     assert compare_graphs(old, opened).nodes.changed == []
     assert compare_graphs(opened, old).nodes.changed == []
 
-    database = node_data(
-        id="db", settings=[{"name": "encryption", "value": True, "source": "main.tf:9"}]
-    )
-    old = Graph.model_validate({"nodes": [node_data(), database]})
-    opened = Graph.model_validate({"nodes": [*opened.model_dump(mode="json")["nodes"], database]})
-    [change] = compare_graphs(old, opened).nodes.changed
+    closed = Graph.model_validate({"nodes": [node_data(settings=[])]})
+    [change] = compare_graphs(closed, opened).nodes.changed
     assert change.settings[0].after and change.settings[0].after.value == "0.0.0.0/0"
 
 
@@ -621,7 +637,7 @@ def test_morph_does_not_copy_settings_and_lists_them() -> None:
 
     result = morph_cloud(graph, "azure")
 
-    assert result.graph.nodes[0].settings == []
+    assert result.graph.nodes[0].settings is None
     assert result.report.entries[0].settings_to_set == ["engine", "inbound_rule"]
     assert morph_cloud(graph, "aws").graph.nodes[0].settings == graph.nodes[0].settings
     assert morph_cloud(graph, "aws").report.entries[0].settings_to_set == []

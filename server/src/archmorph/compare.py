@@ -96,29 +96,29 @@ def _rule_changes(before: list[Setting], after: list[Setting]) -> list[SettingCh
     ]
 
 
-def _setting_changes(old: Node, new: Node, rules_known: bool) -> list[SettingChange]:
+def _setting_changes(old: Node, new: Node) -> list[SettingChange]:
     """List settings whose known value changed. A setting that is missing is not known.
 
-    Inbound rules are compared only when both designs record settings: a part with no rule
-    is then closed, not unknown.
+    Inbound rules are compared only when they were read in both versions.
     """
+    if old.settings is None or new.settings is None:
+        return []
     before = {setting.name: setting for setting in old.settings if setting.name != "inbound_rule"}
     after = {setting.name: setting for setting in new.settings if setting.name != "inbound_rule"}
-    changes = [
-        SettingChange(name=name, before=before[name], after=after[name])
-        for name in sorted(before.keys() & after.keys())
-        if before[name].value is not None
-        and after[name].value is not None
-        and (type(before[name].value), before[name].value)
-        != (type(after[name].value), after[name].value)
+    return [
+        *_rule_changes(
+            [setting for setting in old.settings if setting.name == "inbound_rule"],
+            [setting for setting in new.settings if setting.name == "inbound_rule"],
+        ),
+        *(
+            SettingChange(name=name, before=before[name], after=after[name])
+            for name in sorted(before.keys() & after.keys())
+            if before[name].value is not None
+            and after[name].value is not None
+            and (type(before[name].value), before[name].value)
+            != (type(after[name].value), after[name].value)
+        ),
     ]
-    if not rules_known:
-        return changes
-    rules = _rule_changes(
-        [setting for setting in old.settings if setting.name == "inbound_rule"],
-        [setting for setting in new.settings if setting.name == "inbound_rule"],
-    )
-    return [*rules, *changes]
 
 
 class ConnectionChange(BaseModel):
@@ -159,11 +159,6 @@ def compare_graphs(before: Graph, after: Graph) -> CompareResult:
     before_connections = {connection.id: connection for connection in before.connections}
     after_connections = {connection.id: connection for connection in after.connections}
 
-    # A design with no setting at all, such as one saved before settings were read, did not
-    # record its inbound rules; it does not say they were closed.
-    rules_known = any(node.settings for node in before.nodes) and any(
-        node.settings for node in after.nodes
-    )
     changed_nodes: list[NodeChange] = []
     unchanged_nodes = 0
     evidence_changes: list[EvidenceChange] = []
@@ -176,7 +171,7 @@ def compare_graphs(before: Graph, after: Graph) -> CompareResult:
             if field not in {"id", "evidence", "settings"}
             if not _same_field(field, old, new)
         }
-        settings = _setting_changes(old, new, rules_known)
+        settings = _setting_changes(old, new)
         if fields or settings:
             changed_nodes.append(NodeChange(id=node_id, fields=fields, settings=settings))
         else:

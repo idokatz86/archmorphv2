@@ -214,7 +214,12 @@ class Node(_GraphModel):
     provider: Provider
     region: Label | None = None
     zones: list[Zone] = Field(default_factory=list)
-    settings: list[Setting] = Field(default_factory=list, exclude_if=lambda settings: not settings)
+    settings: list[Setting] | None = Field(
+        default=None,
+        exclude_if=lambda settings: settings is None,
+        description="Left out when the part's settings were not read. An empty list means that "
+        "they were read and there are none, such as a firewall that is open to nobody.",
+    )
     evidence: Evidence
 
     @field_validator("settings", mode="before")
@@ -226,7 +231,7 @@ class Node(_GraphModel):
 
     @model_validator(mode="after")
     def one_value_per_setting(self) -> Self:
-        names = [setting.name for setting in self.settings if setting.name != "inbound_rule"]
+        names = [item.name for item in self.settings or [] if item.name != "inbound_rule"]
         if len(names) != len(set(names)):
             raise ValueError("a part can have each setting only once, except inbound rules")
         return self

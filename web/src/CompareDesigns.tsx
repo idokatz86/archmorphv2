@@ -88,6 +88,13 @@ function settingReasons(changes: SettingChange[] = []): Reason[] {
   return [...reasons.filter((reason) => reason.warning), ...reasons.filter((r) => !r.warning)];
 }
 
+/** A new part that lets the internet in is as important as a rule that was changed. */
+function openings(node: GraphNode): Reason[] {
+  return settingReasons(
+    node.settings?.map((after) => ({ name: after.name, before: null, after })),
+  ).filter((reason) => reason.warning);
+}
+
 function cloud(value: unknown) {
   return typeof value === "string" ? (cloudNames[value] ?? value) : "no cloud";
 }
@@ -240,6 +247,9 @@ export function CompareDesigns({
         Number(b.settings.some((reason) => reason.warning)) -
         Number(a.settings.some((reason) => reason.warning)),
     );
+  const added = [...(result?.nodes.added ?? [])].sort(
+    (a, b) => Number(openings(b).length > 0) - Number(openings(a).length > 0),
+  );
   const changedConnections = [...connectionFields].map(([id, fields]) => ({ id, fields }));
   const connectionById = new Map(
     [...original.connections, ...variant.connections].map((connection) => [
@@ -304,17 +314,18 @@ export function CompareDesigns({
       {result && (
         <div className="comparison-results">
           <h4 className="answer-sentence">
-            {sentence(result.nodes.added.length, result.nodes.removed.length, changed.length)}
+            {sentence(added.length, result.nodes.removed.length, changed.length)}
           </h4>
-          {result.nodes.added.length > 0 && (
+          {added.length > 0 && (
             <section aria-label="Added">
               <h4>Added</h4>
               <ul className="answer-list">
-                {result.nodes.added.map((node) => (
+                {added.map((node) => (
                   <Part
                     key={node.id}
                     name={readableName(node.name)}
                     product={<PartProduct node={node} catalog={catalog} />}
+                    reasons={openings(node)}
                     onOpen={() => onSelect(node.id, "variant")}
                   >
                     <details>

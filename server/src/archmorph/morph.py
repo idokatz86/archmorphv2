@@ -91,8 +91,8 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             node.provider = target_cloud
             node.region = None
             node.zones = []
-            settings_to_set = sorted({setting.name for setting in node.settings})
-            node.settings = []
+            settings_to_set = sorted({setting.name for setting in node.settings or []})
+            node.settings = None
             node.evidence = Evidence(
                 source=_provenance(node.id, node.name, original_kind, capability.name),
                 status="inferred",
