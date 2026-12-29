@@ -1,4 +1,4 @@
-from collections import defaultdict, deque
+from collections import defaultdict
 from math import isfinite
 from typing import Literal
 
@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from archmorph.catalog import resolve_terraform_type
-from archmorph.graph import Graph, parent_path, path_shortened_field
+from archmorph.graph import Graph, follow_requests, parent_path, path_shortened_field
 
 router = APIRouter(prefix="/api/stress", tags=["stress"])
 
@@ -58,9 +58,13 @@ class TrafficEffect(BaseModel):
 
 
 class TrafficResult(BaseModel):
+    """``possible`` holds the sorted IDs of parts reached only through a link of unknown
+    meaning. They are not in ``affected``."""
+
     multiplier: float
     assumption: str
     affected: list[TrafficEffect]
+    possible: list[str]
 
 
 def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficResult:
@@ -70,23 +74,14 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
     if node_id not in nodes:
         raise ValueError("node_id does not match any node")
 
-    dependencies: dict[str, list[str]] = defaultdict(list)
-    dependents: dict[str, list[str]] = defaultdict(list)
-    for connection in graph.connections:
-        dependencies[connection.source].append(connection.target)
-        dependents[connection.target].append(connection.source)
-    for targets in dependencies.values():
-        targets.sort()
-    dependents = {target: sorted(set(sources)) for target, sources in dependents.items()}
-
-    parents: dict[str, str | None] = {node_id: None}
-    pending = deque([node_id])
-    while pending:
-        current = pending.popleft()
-        for target in dependencies[current]:
-            if target not in parents:
-                parents[target] = current
-                pending.append(target)
+    parents, possible = follow_requests(graph, node_id)
+    # A part that sends requests somewhere says where. Otherwise a part that needs it may
+    # also receive its traffic.
+    senders = {link.source for link in graph.connections if link.kind == "sends_to"}
+    dependents: dict[str, set[str]] = defaultdict(set)
+    for link in graph.connections:
+        if link.kind == "needs" and link.target not in senders:
+            dependents[link.target].add(link.source)
 
     affected = []
     crosses_buffer: dict[str, bool] = {}
@@ -105,7 +100,7 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
         possible_receivers = (
             [
                 PossibleReceiver(node_id=source, depends_on=current)
-                for source in dependents.get(current, [])
+                for source in sorted(dependents.get(current, ()))
                 if source not in parents
             ]
             if match and match[0].name in POSSIBLE_RECEIVER_CAPABILITIES
@@ -136,11 +131,14 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
         assumption=(
             "The multiplier is passed on unchanged as a worst case because the graph does not "
             "know about caching, batching or queues. Scaling notes describe the catalog's main "
-            "Terraform type; other types may differ. Possible receivers may also receive the "
-            "load; run the test again starting at one of them. The graph cannot distinguish "
-            "producers from consumers."
+            "Terraform type; other types may differ. Growth follows requests and needs, not "
+            "placement such as a subnet or a network. Where the design does not say where a "
+            "part sends its requests, the graph cannot distinguish producers from consumers, "
+            "so possible receivers may also receive the load; run the test again starting at "
+            "one of them. Parts behind a link of unknown meaning are listed separately."
         ),
         affected=affected,
+        possible=possible,
     )
 
 

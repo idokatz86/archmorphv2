@@ -1,19 +1,20 @@
-from collections import defaultdict, deque
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from archmorph.catalog import SENSITIVE_CAPABILITIES, lookup_terraform_type
-from archmorph.graph import Graph, parent_path, path_shortened_field
+from archmorph.graph import Graph, follow_requests, parent_path, path_shortened_field
 
 router = APIRouter(prefix="/api/stress", tags=["stress"])
 
 LIMITS = [
-    "Reach is based on dependencies only.",
+    "Reach follows requests and needs, not placement such as a subnet or a network.",
     "Network rules, permissions and software flaws are not checked.",
-    "Components that only depend on this one, such as a service behind a load balancer, "
-    "are not listed.",
+    "A service behind a load balancer is listed only when the design says that requests "
+    "are sent to it.",
+    "Parts behind a link of unknown meaning are listed separately. An attacker might or "
+    "might not reach them.",
 ]
 
 
@@ -35,40 +36,33 @@ class ReachableNode(BaseModel):
 
 
 class CompromiseResult(BaseModel):
+    """``possible`` holds the sorted IDs of parts reached only through a link of unknown
+    meaning. They are not in ``reachable``."""
+
     reachable: list[ReachableNode]
+    possible: list[str]
     limits: list[str]
 
 
 def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
-    """Return shortest source-to-target dependency paths from a compromised node."""
+    """Return shortest source-to-target paths along requests and needs from a compromised node."""
     nodes = {node.id: node for node in graph.nodes}
     if node_id not in nodes:
         raise ValueError("node_id does not match any node in the graph.")
 
-    adjacency: dict[str, set[str]] = defaultdict(set)
-    for connection in graph.connections:
-        adjacency[connection.source].add(connection.target)
-
-    parents: dict[str, str | None] = {node_id: None}
-    depths = {node_id: 0}
-    root_kind = nodes[node_id].kind
-    crosses_tool_gateway = {node_id: root_kind == "archmorph_tool_gateway"}
-    crosses_approval_step = {node_id: root_kind == "archmorph_approval_step"}
-    queue = deque([node_id])
-    while queue:
-        current = queue.popleft()
-        for target in sorted(adjacency[current]):
-            if target not in parents:
-                parents[target] = current
-                depths[target] = depths[current] + 1
-                kind = nodes[target].kind
-                crosses_tool_gateway[target] = (
-                    crosses_tool_gateway[current] or kind == "archmorph_tool_gateway"
-                )
-                crosses_approval_step[target] = (
-                    crosses_approval_step[current] or kind == "archmorph_approval_step"
-                )
-                queue.append(target)
+    parents, possible = follow_requests(graph, node_id)
+    depths: dict[str, int] = {}
+    crosses_tool_gateway: dict[str, bool] = {}
+    crosses_approval_step: dict[str, bool] = {}
+    for target, parent in parents.items():
+        kind = nodes[target].kind
+        depths[target] = 0 if parent is None else depths[parent] + 1
+        crosses_tool_gateway[target] = (
+            parent is not None and crosses_tool_gateway[parent]
+        ) or kind == "archmorph_tool_gateway"
+        crosses_approval_step[target] = (
+            parent is not None and crosses_approval_step[parent]
+        ) or kind == "archmorph_approval_step"
 
     reachable = []
     for target in sorted(parents, key=lambda item: (depths[item], item)):
@@ -92,7 +86,7 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
             )
         )
 
-    return CompromiseResult(reachable=reachable, limits=LIMITS)
+    return CompromiseResult(reachable=reachable, possible=possible, limits=LIMITS)
 
 
 @router.post("/compromise", response_model=CompromiseResult)
