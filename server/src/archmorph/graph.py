@@ -9,6 +9,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
+    StrictInt,
     ValidationError,
     ValidationInfo,
     field_validator,
@@ -30,6 +32,7 @@ MAX_NAME_LENGTH = 200
 MAX_LABEL_LENGTH = 100  # kind, region and zone names
 MAX_SOURCE_LENGTH = 500
 MAX_ZONES = 10
+MAX_SETTINGS = 200
 # Answers show at most this many parts of a path: the first and the last halves.
 MAX_PATH_LENGTH = 20
 
@@ -158,6 +161,52 @@ class Evidence(_GraphModel):
         return value
 
 
+# The only settings a design keeps: the ones that matter for a decision. Nothing else is read,
+# so no secret can be stored.
+SettingName = Literal[
+    "inbound_rule",
+    "public_access",
+    "encryption",
+    "deletion_protection",
+    "backup_retention_days",
+    "multi_zone",
+    "engine",
+    "engine_version",
+    "size",
+    "copies",
+]
+
+
+class Setting(_GraphModel):
+    name: SettingName
+    value: StrictBool | StrictInt | Label | None = Field(
+        description="The value as written, or null when it is not known, such as a variable. "
+        "For an inbound rule, the address range it is open to."
+    )
+    ports: Label | None = Field(
+        default=None,
+        description="Inbound rules only: a port such as 22, a range such as 80-443, or all. "
+        "Null when it is not known.",
+    )
+    source: Source
+
+    @field_validator("source")
+    @classmethod
+    def source_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("setting source must not be blank")
+        return value
+
+    @model_validator(mode="after")
+    def ports_only_for_rules(self) -> Self:
+        if self.name == "inbound_rule":
+            if isinstance(self.value, bool | int):
+                raise ValueError("an inbound rule's value is an address range")
+        elif self.ports is not None:
+            raise ValueError("only an inbound rule has ports")
+        return self
+
+
 class Node(_GraphModel):
     id: Id
     name: Name
@@ -165,7 +214,22 @@ class Node(_GraphModel):
     provider: Provider
     region: Label | None = None
     zones: list[Zone] = Field(default_factory=list)
+    settings: list[Setting] = Field(default_factory=list, exclude_if=lambda settings: not settings)
     evidence: Evidence
+
+    @field_validator("settings", mode="before")
+    @classmethod
+    def settings_within_limit(cls, value: Any) -> Any:
+        if isinstance(value, list) and len(value) > MAX_SETTINGS:
+            raise _limit("A part", MAX_SETTINGS, "settings", len(value))
+        return value
+
+    @model_validator(mode="after")
+    def one_value_per_setting(self) -> Self:
+        names = [setting.name for setting in self.settings if setting.name != "inbound_rule"]
+        if len(names) != len(set(names)):
+            raise ValueError("a part can have each setting only once, except inbound rules")
+        return self
 
     @field_validator("zones", mode="before")
     @classmethod

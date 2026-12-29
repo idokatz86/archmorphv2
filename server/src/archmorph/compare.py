@@ -1,9 +1,10 @@
+from collections import Counter
 from typing import Any, Literal
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from archmorph.graph import Connection, Evidence, Graph, Node, location_key
+from archmorph.graph import Connection, Evidence, Graph, Node, Setting, SettingName, location_key
 
 router = APIRouter(prefix="/api/compare", tags=["compare"])
 
@@ -30,9 +31,96 @@ class FieldChange(BaseModel):
     after: Any
 
 
+class SettingChange(BaseModel):
+    name: SettingName
+    before: Setting | None = Field(description="Null when an inbound rule is new.")
+    after: Setting | None = Field(description="Null when an inbound rule was removed.")
+
+
 class NodeChange(BaseModel):
     id: str
     fields: dict[str, FieldChange]
+    settings: list[SettingChange] = Field(default_factory=list)
+
+
+_RuleKey = tuple[str | None, str | None]
+
+
+def _rule_changes(before: list[Setting], after: list[Setting]) -> list[SettingChange]:
+    """Compare inbound rules as sets. A rule that only became known or unknown is no change.
+
+    A known rule that appears is not reported when the old version had a rule that is not
+    known and could be the same one, and the same the other way round.
+    """
+
+    def split(
+        rules: list[Setting],
+    ) -> tuple[Counter[_RuleKey], Counter[_RuleKey], dict[_RuleKey, Setting]]:
+        known: Counter[_RuleKey] = Counter()
+        unknown: Counter[_RuleKey] = Counter()
+        first: dict[_RuleKey, Setting] = {}
+        for rule in rules:
+            key = (rule.value if isinstance(rule.value, str) else None, rule.ports)
+            if key[0] is None or key[1] is None:
+                unknown[key] += 1
+            else:
+                known[key] += 1
+                first.setdefault(key, rule)
+        return known, unknown, first
+
+    known_before, unknown_before, first_before = split(before)
+    known_after, unknown_after, first_after = split(after)
+
+    def remaining(changes: Counter[_RuleKey], spare: Counter[_RuleKey]) -> list[_RuleKey]:
+        result = []
+        candidates = sorted(spare, key=lambda key: (key.count(None), repr(key)))
+        for key in sorted(changes.elements(), key=repr):
+            match = next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if spare[candidate] > 0
+                    and all(
+                        part is None or part == known
+                        for part, known in zip(candidate, key, strict=True)
+                    )
+                ),
+                None,
+            )
+            if match is None:
+                result.append(key)
+            else:
+                spare[match] -= 1
+        return result
+
+    added = remaining(known_after - known_before, unknown_before - unknown_after)
+    removed = remaining(known_before - known_after, unknown_after - unknown_before)
+    return [
+        *(SettingChange(name="inbound_rule", before=None, after=first_after[key]) for key in added),
+        *(
+            SettingChange(name="inbound_rule", before=first_before[key], after=None)
+            for key in removed
+        ),
+    ]
+
+
+def _setting_changes(old: Node, new: Node) -> list[SettingChange]:
+    """List settings whose known value changed. A setting that is missing is not known."""
+    before = {setting.name: setting for setting in old.settings if setting.name != "inbound_rule"}
+    after = {setting.name: setting for setting in new.settings if setting.name != "inbound_rule"}
+    changes = [
+        SettingChange(name=name, before=before[name], after=after[name])
+        for name in sorted(before.keys() & after.keys())
+        if before[name].value is not None
+        and after[name].value is not None
+        and (type(before[name].value), before[name].value)
+        != (type(after[name].value), after[name].value)
+    ]
+    rules = _rule_changes(
+        [setting for setting in old.settings if setting.name == "inbound_rule"],
+        [setting for setting in new.settings if setting.name == "inbound_rule"],
+    )
+    return [*rules, *changes]
 
 
 class ConnectionChange(BaseModel):
@@ -82,11 +170,12 @@ def compare_graphs(before: Graph, after: Graph) -> CompareResult:
         fields = {
             field: FieldChange(before=getattr(old, field), after=getattr(new, field))
             for field in Node.model_fields
-            if field not in {"id", "evidence"}
+            if field not in {"id", "evidence", "settings"}
             if not _same_field(field, old, new)
         }
-        if fields:
-            changed_nodes.append(NodeChange(id=node_id, fields=fields))
+        settings = _setting_changes(old, new)
+        if fields or settings:
+            changed_nodes.append(NodeChange(id=node_id, fields=fields, settings=settings))
         else:
             unchanged_nodes += 1
         if old.evidence != new.evidence:
