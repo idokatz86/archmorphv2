@@ -620,7 +620,8 @@ p {
   font-size: 0.875rem;
   color: var(--color-muted);
 }
-.studio-step button.answer-item {
+.studio-step button.answer-item,
+.comparison button.answer-item {
   display: flex;
   width: 100%;
   align-items: flex-start;
@@ -633,11 +634,18 @@ p {
   font-weight: 400;
 }
 .studio-step button.answer-item:hover,
-.studio-step button.answer-item.on {
+.studio-step button.answer-item.on,
+.comparison button.answer-item:hover {
   background: var(--color-page);
 }
 .studio-step button.answer-item.on {
   border-color: var(--color-accent);
+}
+.part-swap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
 .answer-item b,
 .answer-line b,
@@ -701,6 +709,9 @@ p {
   margin-top: 2px;
   padding-top: 0;
   border-top: 0;
+}
+.comparison .answer-item + details {
+  padding-inline: 13px;
 }
 .export-file summary small {
   color: var(--color-muted);

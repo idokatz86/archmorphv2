@@ -368,6 +368,9 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "What changed" })).toHaveCount(0);
   const shopChange = changed.locator(".answer-line").filter({ hasText: "Shop" });
+  const shopButton = shopChange.getByRole("button", { name: /^Shop\b/ });
+  await expect(shopButton).toHaveClass(/\banswer-item\b/);
+  await expect(shopButton).toContainText(" → ");
   await expect(shopChange.getByText(/aws_ecs_service.*azurerm/)).toBeHidden();
   await shopChange.getByText("Details", { exact: true }).click();
   await expect(shopChange.getByText(/aws_ecs_service.*azurerm/)).toBeVisible();
@@ -377,7 +380,7 @@ test("compares, saves and reopens a design without storing it", async ({ page },
     "aria-pressed",
     "true",
   );
-  await changed.getByRole("button", { name: "Shop", exact: true }).click();
+  await changed.getByRole("button", { name: /^Shop\b/ }).click();
   await expect(versions(page).getByRole("button", { name: "New version" })).toHaveAttribute(
     "aria-pressed",
     "true",

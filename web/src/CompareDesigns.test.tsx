@@ -134,3 +134,129 @@ test("names a connection whose evidence changed, counts it and shows product ico
   expect(icon?.getAttribute("alt")).toBe("");
   expect(icon?.nextElementSibling?.textContent).toBe("Amazon ECS");
 });
+
+const queues = new Map([
+  [
+    "aws_sqs_queue",
+    {
+      capability: "messages" as const,
+      serviceName: "Amazon SQS",
+      productIcon: "/icons/aws/queue.svg",
+    },
+  ],
+  [
+    "azure_servicebus_queue",
+    {
+      capability: "messages" as const,
+      serviceName: "Azure Service Bus queues",
+      productIcon: "/icons/azure/queue.svg",
+    },
+  ],
+]);
+const queue = (kind: string, provider: "aws" | "azure", region: string | null): GraphData => ({
+  nodes: [
+    { ...graph.nodes[0], id: "q", name: "Orders queue", kind, provider, region },
+  ] as GraphData["nodes"],
+  connections: [],
+});
+
+test("a part that moves to another service shows both services with their icons", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: {
+          added: [],
+          removed: [],
+          changed: [
+            {
+              id: "q",
+              fields: {
+                kind: { before: "aws_sqs_queue", after: "azure_servicebus_queue" },
+                provider: { before: "aws", after: "azure" },
+              },
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  render(
+    <CompareDesigns
+      original={queue("aws_sqs_queue", "aws", null)}
+      variant={queue("azure_servicebus_queue", "azure", null)}
+      catalog={queues}
+      onSelect={() => {}}
+    />,
+  );
+  const part = await screen.findByRole("button", { name: /^Orders queue/ });
+  expect(part.textContent).toContain("Amazon SQS → Azure Service Bus queues");
+  expect(part.querySelectorAll(".part-icon")).toHaveLength(2);
+  expect(screen.queryByText(/Uses a different service/)).toBeNull();
+  expect(screen.queryByText(/Moves from/)).toBeNull();
+});
+
+test("a part that only changes region keeps its service, icon and location line", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: {
+          added: [],
+          removed: [],
+          changed: [{ id: "q", fields: { region: { before: "us-east-1", after: "us-west-2" } } }],
+        },
+      }),
+    ),
+  );
+  render(
+    <CompareDesigns
+      original={queue("aws_sqs_queue", "aws", "us-east-1")}
+      variant={queue("aws_sqs_queue", "aws", "us-west-2")}
+      catalog={queues}
+      onSelect={() => {}}
+    />,
+  );
+  const part = await screen.findByRole("button", { name: /^Orders queue/ });
+  expect(part.querySelectorAll(".part-icon")).toHaveLength(1);
+  expect(part.querySelector(".part-product")?.textContent).toBe("Amazon SQS");
+  expect(part.textContent).not.toContain("→");
+  expect(part.querySelector(".answer-reason")?.textContent).toMatch(/us-east-1|us-west-2/);
+});
+
+test("a part's name, service and changes are one answer item, in that order", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: {
+          added: [],
+          removed: [],
+          changed: [{ id: "q", fields: { region: { before: "us-east-1", after: "us-west-2" } } }],
+        },
+      }),
+    ),
+  );
+  render(
+    <CompareDesigns
+      original={queue("aws_sqs_queue", "aws", "us-east-1")}
+      variant={queue("aws_sqs_queue", "aws", "us-west-2")}
+      catalog={queues}
+      onSelect={() => {}}
+    />,
+  );
+  const part = await screen.findByRole("button", { name: /^Orders queue/ });
+  expect(part.matches("button.answer-item")).toBe(true);
+  const name = part.querySelector("b");
+  const product = part.querySelector(".part-product");
+  const reason = part.querySelector(".answer-reason");
+  expect(name?.textContent).toBe("Orders queue");
+  expect(part.querySelector("b, .part-product, .answer-reason")).toBe(name);
+  if (!name || !product || !reason) throw new Error("A piece of the part is missing");
+  expect(name.compareDocumentPosition(product) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(product.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(part.nextElementSibling?.matches("details")).toBe(true);
+});
