@@ -211,28 +211,30 @@ def _spread(graph: Graph, failed: set[str], degraded: set[str], unknown: set[str
             cut.discard(node_id)
             queue.extend(target for target in sends_to[node_id] if target in cut)
 
-    reach = [(depths[s] + 1, n, s) for s in hit for n in sends_to[s] if n in cut]
+    # These paths begin at a failed part and follow the requests.
+    requests: dict[str, str | None] = dict.fromkeys(hit)
+    steps = dict.fromkeys(hit, 0)
+    reach = [(1, n, s) for s in hit for n in sends_to[s] if n in cut]
     heapq.heapify(reach)
     while reach:
         depth, node_id, parent = heapq.heappop(reach)
-        if statuses.get(node_id) == "unreachable":
+        if node_id in steps:
             continue
         statuses[node_id] = "unreachable"
-        parents[node_id] = parent
-        depths[node_id] = depth
-        paths[node_id] = parent_path(node_id, parents)
+        requests[node_id] = parent
+        steps[node_id] = depth
+        paths[node_id] = parent_path(node_id, requests)
         for target in sends_to[node_id]:
-            if target in cut and statuses.get(target) != "unreachable":
+            if target in cut and target not in steps:
                 heapq.heappush(reach, (depth + 1, target, node_id))
 
     # A part that lost some of its ways in is weakened.
     for node_id in senders.keys() - statuses.keys():
-        causes = [(depths[s], s) for s in senders[node_id] if s in hit or s in cut]
+        causes = [(steps[s], s) for s in senders[node_id] if s in steps]
         if causes:
-            sender = min(causes)[1]
             statuses[node_id] = "degraded"
-            parents[node_id] = sender
-            paths[node_id] = parent_path(node_id, parents)
+            requests[node_id] = min(causes)[1]
+            paths[node_id] = parent_path(node_id, requests)
 
     affected = [
         Effect(

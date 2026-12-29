@@ -497,3 +497,21 @@ def test_large_graph_with_every_kind_finishes_quickly() -> None:
     for value in ("n0000", "n0001", "n1999"):
         analyze_failure(graph, Failure(type="node", value=value))
     assert perf_counter() - start < 5
+
+
+def test_paths_behind_a_failed_sender_begin_at_that_sender() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["cert", "front", "app", "inner", "other"]],
+        connections=[
+            link("front", "needs", "cert"),
+            link("front", "sends_to", "app"),
+            link("app", "sends_to", "inner"),
+            link("other", "sends_to", "inner"),
+        ],
+    )
+    assert effects(graph, Failure(type="node", value="cert")) == [
+        ("app", "unreachable", ["front", "app"]),
+        ("cert", "failed", ["cert"]),
+        ("front", "failed", ["cert", "front"]),
+        ("inner", "degraded", ["front", "app", "inner"]),
+    ]
