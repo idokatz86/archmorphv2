@@ -40,7 +40,7 @@ Fixed or mocked model output answers only the first. Never present it as evidenc
 
 - Do not lower a gate to make a release pass.
 - Do not load-test production without approval.
-- Fix the cause of a flaky test; do not add retries.
+- Fix the cause of a flaky test; do not add retries or longer waits. First make it fail every time, for example by switching off what it depends on. If it fails in unrelated pull requests, it gets its own issue.
 
 **Skills:** `model-selection`, `agent-security`, `copilot-cloud-agents`
 

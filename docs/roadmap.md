@@ -33,7 +33,7 @@ Known defects:
 |---|---|
 | People can correct a misread design | A person fixes a part, link or direction, the tests run again, and the fix is marked "stated" |
 | Independent exam | At least 90% of 24 systems are right. Eight stay secret until the exam |
-| Decision report | One file shows what stops, what a change improves, the evidence, and what is unknown |
+| Decision report | One file that opens in any browser without a connection. The conclusion comes first, then one question for each section: what stops, what a change improves, what is unknown. Every claim has a numbered source |
 | Five watched sessions | All five are finished by 5 March |
 
 ## Later, only if the goal is met
