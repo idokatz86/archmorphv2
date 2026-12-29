@@ -239,6 +239,16 @@ def test_a_session_that_broke_off_is_continued(monkeypatch: pytest.MonkeyPatch, 
     assert "ended before" in world.started[0]["prompt"]
 
 
+@pytest.mark.parametrize("changes", [{"mergeable": "CONFLICTING"}, {"files": ["infra/app.bicep"]}])
+def test_does_not_wait_for_checks_that_never_start(
+    monkeypatch: pytest.MonkeyPatch, changes: dict
+) -> None:
+    fresh = replace(PR, checks=[], reviewed_heads=set(), pushed_at=NOW, **changes)
+    world = World(monkeypatch, notes=[note("t1")], tasks=[task()], pulls=[fresh])
+    world.run()
+    assert [s["head_ref"] for s in world.started] == ["copilot/x"]
+
+
 def test_two_lanes_never_start_twice_on_one_issue_or_branch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

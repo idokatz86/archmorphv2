@@ -164,8 +164,11 @@ def unfinished(pr: PullRequest, protected: list[str]) -> list[str]:
     return found
 
 
-def waiting(pr: PullRequest) -> str:
+def waiting(pr: PullRequest, protected: list[str]) -> str:
     """What GitHub still has to do before anyone can judge the newest commit."""
+    # GitHub starts no checks for these two, so there is nothing to wait for.
+    if pr.mergeable == "CONFLICTING" or any(is_protected(f, protected) for f in pr.files):
+        return ""
     running = [
         c["name"]
         for c in pr.checks
@@ -338,7 +341,7 @@ class TaskQueue:
             prompt = NEW_TASK.format(number=number, title=title, body=body)
             return self.start(issue, agent, prompt)
 
-        pause = waiting(pr)
+        pause = waiting(pr, self.github.protected)
         times = [
             pr.pushed_at,
             last.at if last else None,

@@ -1293,3 +1293,42 @@ test("lines are drawn even when the browser never reports the size of a card", a
   await showWebShop(page);
   await expect(page.locator(".react-flow__edge")).toHaveCount(5);
 });
+
+test("Zoom to fit shows every part of a tall system", async ({ page }) => {
+  // The browser never reports the size of a card, so fitting cannot work by lucky timing.
+  await page.addInitScript(() => {
+    const observe = ResizeObserver.prototype.observe;
+    ResizeObserver.prototype.observe = function (element, options) {
+      if (!element.closest(".react-flow__node")) observe.call(this, element, options);
+    };
+  });
+  await page.goto("/");
+  const functions = [...Array(30).keys()].map(
+    (i) => `resource "aws_lambda_function" "f${i}" {\n  queue = aws_sqs_queue.q.arn\n}`,
+  );
+  await page
+    .getByRole("textbox")
+    .first()
+    .fill([...functions, 'resource "aws_sqs_queue" "q" {}'].join("\n"));
+  await page.getByRole("button", { name: "Show my system" }).click();
+  // The names arrive later and update every card. Fitting has to work after that too.
+  await expect(page.locator(".react-flow__node", { hasText: "AWS Lambda" })).toHaveCount(30);
+  await page.getByRole("button", { name: "Zoom to fit" }).click();
+  await expect
+    .poll(() =>
+      page.locator(".react-flow__node").evaluateAll((nodes) => {
+        const canvas = document.querySelector(".react-flow")?.getBoundingClientRect();
+        return nodes.filter((node) => {
+          const card = node.getBoundingClientRect();
+          return (
+            canvas &&
+            card.top >= canvas.top &&
+            card.bottom <= canvas.bottom &&
+            card.left >= canvas.left &&
+            card.right <= canvas.right
+          );
+        }).length;
+      }),
+    )
+    .toBe(31);
+});
