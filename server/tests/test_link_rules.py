@@ -1,7 +1,7 @@
 import pytest
 
 from archmorph.capture import CaptureError, capture_terraform
-from archmorph.link_rules import RULES
+from archmorph.link_rules import MAX_NAME, RULES, _rules_for
 
 
 def links(text: str) -> set[tuple[str, str, str, str]]:
@@ -378,3 +378,13 @@ resource "aws_sns_topic_subscription" "send" {
     )
     [link] = graph.connections
     assert (link.kind, link.evidence.source) == ("sends_to", "main.tf:7")
+
+
+def test_a_very_long_path_is_not_kept_in_memory() -> None:
+    before = _rules_for.cache_info().currsize
+    found = links(f"""
+resource "aws_vpc" "net" {{}}
+resource "aws_subnet" "app" {{ {"x" * (MAX_NAME + 1)}vpc_id = aws_vpc.net.id }}
+""")
+    assert found == {("aws_subnet.app", "unknown", "aws_vpc.net", "observed")}
+    assert _rules_for.cache_info().currsize == before

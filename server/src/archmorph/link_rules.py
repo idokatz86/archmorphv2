@@ -29,6 +29,7 @@ class Rule(NamedTuple):
     alone: bool = False
 
 
+MAX_NAME = 256
 S: LinkKind = "sends_to"
 P: LinkKind = "placed_in"
 
@@ -248,6 +249,8 @@ def _rules_for(source: str, path: str) -> tuple[Rule, ...]:
 
 def rules(source: str, path: str, target: str) -> list[Rule]:
     """Return every rule for a reference from ``source`` to ``target`` in ``path``."""
+    if len(source) > MAX_NAME or len(path) > MAX_NAME:
+        return []  # No real name is this long, and the cache would keep it.
     return [rule for rule in _rules_for(source, path) if fnmatchcase(target, rule.target)]
 
 
