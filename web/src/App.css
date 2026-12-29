@@ -524,6 +524,16 @@ p {
   font-weight: 650;
 }
 .choice-copy small,
+.answer-sources {
+  margin: 8px 0 0;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+.answer-sources a {
+  color: inherit;
+  display: inline-block;
+  padding: 4px 0;
+}
 .answer-reason,
 .answer-note {
   display: block;

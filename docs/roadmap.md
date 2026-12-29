@@ -15,7 +15,7 @@ Nobody uses Archmorph yet. More features cannot fix that; correct answers and re
 | Safe to keep online | A hostile 1 MB file is refused or finished within 2 seconds. Model calls have a daily limit. Files that control access and spending need a person |
 | Correct answers | Each known defect below has a passing test. The same system gives the same answers from Terraform and from a picture |
 | New look | All three design steps are merged and the owner is happy with them on a laptop and a phone |
-| Honest catalog | All 81 comparisons are checked against vendor documents |
+| Honest catalog | All 81 comparisons are checked against vendor documents. Done on 29 December; the proof is in `evals/catalog/` |
 | First reactions | Two architects have seen a sample report that was checked by hand |
 
 Known defects:

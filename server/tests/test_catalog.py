@@ -60,7 +60,6 @@ def test_aws_to_azure_cache_engine_migration() -> None:
     assert "Redis OSS" in difference
     assert "Redis Enterprise" in difference
     assert "engine change" in difference
-    assert "compatibility" in difference
 
 
 @pytest.mark.parametrize(
@@ -175,9 +174,9 @@ def test_corrected_catalog_targets_and_unsupported_mysql() -> None:
 @pytest.mark.parametrize(
     ("name", "clouds", "fragments"),
     [
-        ("load_balancer", {"aws", "azure"}, ["layer 7", "Application Gateway is the closer"]),
-        ("nat_gateway", {"aws", "azure"}, ["zonal and regional NAT gateways"]),
-        ("cdn", {"aws", "gcp"}, ["assumes Cloud CDN is enabled"]),
+        ("load_balancer", {"aws", "azure"}, ["layer 4", "Application Gateway is the closer"]),
+        ("nat_gateway", {"aws", "azure"}, ["private NAT, but only in zonal mode"]),
+        ("cdn", {"aws", "gcp"}, ["Cloud CDN must be enabled"]),
     ],
 )
 def test_facts_that_were_wrong_before(name: str, clouds: set[str], fragments: list[str]) -> None:

@@ -130,3 +130,37 @@ test("opens a design whose connections have a kind, keeps it, and refuses bad co
   }
   expect(onOpen).toHaveBeenCalledTimes(2);
 });
+
+test("opens a report with sources, but refuses one that is not an ordinary web link", async () => {
+  const report = (source: string) => ({
+    ...design,
+    original: { nodes: [], connections: [] },
+    variant: {
+      graph: { nodes: [], connections: [] },
+      report: {
+        entries: [
+          {
+            node_id: "db",
+            original_kind: "a",
+            new_kind: "b",
+            verdict: "works_with_changes",
+            differences: ["Different."],
+            location_required: true,
+            sources: [source],
+          },
+        ],
+      },
+    },
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const onOpen = vi.fn();
+  render(<DesignFiles design={design} onOpen={onOpen} />);
+  for (const source of ["https://learn.microsoft.com/a", "javascript:alert(1)", "not a link"]) {
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("Open design"), {
+        target: { files: [new File([JSON.stringify(report(source))], "design.json")] },
+      });
+    });
+  }
+  expect(onOpen).toHaveBeenCalledTimes(1);
+});

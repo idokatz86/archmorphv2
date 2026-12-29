@@ -119,6 +119,7 @@ export function MorphStep({
                         ))}
                       </ul>
                     )}
+                    {line.sources && <Sources urls={line.sources} />}
                   </li>
                 ))}
               </ul>
@@ -130,6 +131,40 @@ export function MorphStep({
         </div>
       )}
     </section>
+  );
+}
+
+const publishers: [string, string][] = [
+  ["aws.amazon.com", "AWS"],
+  ["microsoft.com", "Microsoft"],
+  ["google.com", "Google"],
+  ["mariadb.com", "MariaDB"],
+];
+
+/** Links to the vendor pages behind the differences, such as "AWS 1, AWS 2, Google". */
+export function Sources({ urls }: { urls: string[] }) {
+  const byPublisher = new Map<string, string[]>();
+  for (const url of urls) {
+    const { hostname } = new URL(url);
+    const match = publishers.find(([host]) => hostname === host || hostname.endsWith(`.${host}`));
+    const name = match?.[1] ?? hostname;
+    byPublisher.set(name, [...(byPublisher.get(name) ?? []), url]);
+  }
+  const links = [...byPublisher].flatMap(([name, pages]) =>
+    pages.map((url, index) => ({ url, label: pages.length > 1 ? `${name} ${index + 1}` : name })),
+  );
+  return (
+    <details className="answer-sources">
+      <summary>Sources ({urls.length})</summary>
+      {links.map(({ url, label }, index) => (
+        <span key={url}>
+          {index > 0 && ", "}
+          <a href={url} target="_blank" rel="noreferrer">
+            {label} <span className="visually-hidden">documentation, opens in a new tab</span>
+          </a>
+        </span>
+      ))}
+    </details>
   );
 }
 

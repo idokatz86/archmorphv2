@@ -32,6 +32,9 @@ class MorphEntry(BaseModel):
     verdict: Verdict
     differences: list[str]
     location_required: bool
+    sources: list[str] = Field(
+        default_factory=list, description="The vendor pages that the differences come from."
+    )
     settings_to_set: list[SettingName] = Field(
         default_factory=list,
         description="Settings the part had that are not copied to the new cloud. "
@@ -94,6 +97,7 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
         match = resolve_terraform_type(original_kind)
         verdict: Verdict
         differences: list[str] = []
+        sources: list[str] = []
         location_required = False
         settings_to_set: list[SettingName] = []
         is_database = match is not None and match[0].name == "postgresql_database"
@@ -126,8 +130,10 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             )
             verdict = comparison.verdict
             differences = list(comparison.differences)
+            sources = [str(source) for source in comparison.sources]
             if engine and engine.difference:
                 differences.insert(0, engine.difference)
+                sources.extend([str(engine.source)] if engine.source else [])
             elif is_database and not written:
                 differences.insert(0, catalog.databases.unknown_engine)
             node.kind = family.services[target_cloud].terraform_type
@@ -153,6 +159,7 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
                 new_kind=node.kind,
                 verdict=verdict,
                 differences=differences,
+                sources=sources,
                 location_required=location_required,
                 settings_to_set=settings_to_set,
             )

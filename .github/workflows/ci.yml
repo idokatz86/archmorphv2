@@ -71,6 +71,7 @@ jobs:
       - run: |
           git fetch --quiet --depth=1 origin main
           git diff --quiet FETCH_HEAD HEAD -- server/src/archmorph/catalog.json || python3 scripts/check_catalog.py
+      - run: python3 scripts/check_sources.py
       - run: uv run --no-project --with pytest==9.2.0 --with 'pyyaml>=6,<7' pytest scripts/tests
 
   dependencies:
