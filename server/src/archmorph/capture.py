@@ -1344,16 +1344,17 @@ def _links(
         return list(targets.values())
 
     # A joining part whose other side is not in the files keeps ordinary links.
+    named = {
+        key: {item[0] for item in found}
+        for key, found in references.items()
+        if link_rules.joins(types[key[0]])
+    }
     joining = {
         address
-        for (address, path), found in references.items()
-        if link_rules.joins(types[address])
-        and any(
-            rule.via
-            and any(other[0] != item[0] for other in references.get((address, rule.via), []))
-            for item in found
-            for rule in link_rules.rules(types[address], path, types[item[0]])
-        )
+        for (address, path), targets in named.items()
+        for target in targets
+        for rule in link_rules.rules(types[address], path, types[target])
+        if rule.via and named.get((address, rule.via), {target}) != {target}
     }
 
     for (address, path), found in references.items():
