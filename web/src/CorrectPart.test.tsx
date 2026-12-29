@@ -142,50 +142,68 @@ test("the type is searched and chosen from the catalog, or something else", () =
   });
 });
 
-test("choosing another database changes the engine and not only the name", () => {
-  const map = capabilityMap(
-    JSON.parse(readFileSync("../server/src/archmorph/catalog.json", "utf8")),
-  );
-  const db: GraphNode = {
-    id: "db",
-    name: "orders",
-    kind: "aws_db_instance",
-    provider: "aws",
-    region: null,
-    settings: [
-      { name: "engine", value: "mysql", source: "main.tf:2" },
-      { name: "engine_version", value: "8.0", source: "main.tf:3" },
-      { name: "encryption", value: true, source: "main.tf:4" },
-    ],
-    evidence: { source: "main.tf:1", status: "observed" },
-  };
+const databases = capabilityMap(
+  JSON.parse(readFileSync("../server/src/archmorph/catalog.json", "utf8")),
+);
+/** Correct a database: open the form, pick a product if one is given, and save. */
+function correctDatabase(node: GraphNode, product?: string) {
   const onSave = vi.fn();
-  render(<CorrectPart node={db} catalog={map} onSave={onSave} onCancel={() => {}} />);
-  expect(
-    (screen.getByRole("radio", { name: "Amazon RDS for MySQL" }) as HTMLInputElement).checked,
-  ).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
-  const same = onSave.mock.lastCall?.[0];
-  expect(applyCorrections({ nodes: [db], connections: [] }, { db: same }).nodes[0]?.settings).toBe(
-    db.settings,
-  );
-
-  fireEvent.click(screen.getByRole("radio", { name: "Amazon RDS for PostgreSQL" }));
+  render(<CorrectPart node={node} catalog={databases} onSave={onSave} onCancel={() => {}} />);
+  const checked = screen.queryByRole("radio", { checked: true })?.closest("label")?.textContent;
+  if (product) fireEvent.click(screen.getByRole("radio", { name: product }));
   fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
   const correction = onSave.mock.lastCall?.[0];
-  expect(correction).toEqual({
-    name: "orders",
-    kind: "aws_db_instance",
-    provider: "aws",
-    engine: "postgres",
-  });
-  const graph = { nodes: [db], connections: [] };
+  const graph = { nodes: [node], connections: [] };
   expect(isCorrections({ db: correction }, graph)).toBe(true);
-  const [node] = applyCorrections(graph, { db: correction }).nodes;
-  expect(node?.settings?.map(({ name, value }) => [name, value])).toEqual([
-    ["encryption", true],
-    ["engine", "postgres"],
+  const [corrected] = applyCorrections(graph, { db: correction }).nodes;
+  const engine = corrected?.settings?.map(({ name, value }) => [name, value]);
+  cleanup();
+  return { checked, kind: corrected?.kind, settings: engine };
+}
+const database = (engine: string | null, version = "8.0"): GraphNode => ({
+  id: "db",
+  name: "orders",
+  kind: "aws_db_instance",
+  provider: "aws",
+  region: null,
+  settings: [
+    { name: "engine", value: engine, source: "main.tf:2" },
+    { name: "engine_version", value: version, source: "main.tf:3" },
+  ],
+  evidence: { source: "main.tf:1", status: "observed" },
+});
+
+test("a database keeps what the file says when only its name is corrected", () => {
+  for (const [engine, checked] of [
+    ["mysql", "Amazon RDS for MySQL"],
+    ["oracle-ee", "Amazon RDS for Oracle"],
+    ["mysql-fork", undefined],
+    [null, undefined],
+  ] as const) {
+    expect(correctDatabase(database(engine))).toEqual({
+      checked,
+      kind: "aws_db_instance",
+      settings: [
+        ["engine", engine],
+        ["engine_version", "8.0"],
+      ],
+    });
+  }
+});
+
+test("choosing another database changes its engine and drops the old version", () => {
+  for (const engine of ["mysql", "postgresql", null]) {
+    expect(correctDatabase(database(engine), "Amazon RDS for PostgreSQL")).toMatchObject({
+      kind: "aws_db_instance",
+      settings: [["engine", "postgres"]],
+    });
+  }
+  expect(correctDatabase(database("mysql-fork"), "Amazon RDS for MySQL").settings).toEqual([
+    ["engine", "mysql"],
   ]);
+  expect(
+    correctDatabase(database("mysql"), "Azure Database for PostgreSQL Flexible Server"),
+  ).toMatchObject({ kind: "azurerm_postgresql_flexible_server", settings: [] });
 });
 
 test("a type that nobody touched stays, even when the products arrive late", () => {

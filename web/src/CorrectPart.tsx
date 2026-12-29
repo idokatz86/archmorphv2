@@ -9,6 +9,7 @@ import {
   productOf,
   readable,
   somethingElse,
+  writtenEngine,
 } from "./graph";
 
 /** A form to correct the name and the type of a part that was read wrongly. */
@@ -27,15 +28,21 @@ export function CorrectPart({
   const products = useMemo(() => catalogProducts(catalog), [catalog]);
   // A type that the catalog lists under another name of the same product stays as it was read.
   const current = productOf(catalog, node);
+  const recorded = writtenEngine(node);
   const read = products.find(
     ({ kind, engine, match }) =>
       (kind === node.kind && !engine) ||
       (!!current?.serviceName &&
+        (!current.engines || !!recorded) &&
         match.serviceName === current.serviceName &&
         match.productIcon === current.productIcon),
   );
   // "Something else" keeps a type the catalog does not know, so a name can be fixed alone.
-  const otherKind = read ? somethingElse : node.kind;
+  const otherKind = current ? somethingElse : node.kind;
+  const unread =
+    current?.engines && !recorded
+      ? `${current.generalName ?? current.serviceName} (engine not known)`
+      : current?.serviceName;
   const [name, setName] = useState(node.name);
   // Undefined until the person picks a type, because the list of products may still be loading.
   const [picked, setPicked] = useState<CatalogProduct | null>();
@@ -73,7 +80,7 @@ export function CorrectPart({
       name: trimmed,
       kind: chosen === read || picked === undefined ? node.kind : (chosen?.kind ?? otherKind),
       provider: chosen?.match.provider ?? node.provider,
-      ...(chosen?.engine ? { engine: chosen.engine } : {}),
+      ...(chosen?.engine ? { engine: chosen === read ? recorded : chosen.engine } : {}),
     });
   }
 
@@ -110,7 +117,10 @@ export function CorrectPart({
           onChange={(event) => setQuery(event.target.value)}
         />
         <p className="correct-chosen" aria-live="polite">
-          Chosen: {chosen?.match.serviceName ?? "Something else"}
+          Chosen:{" "}
+          {chosen?.match.serviceName ??
+            (picked === undefined ? unread : undefined) ??
+            "Something else"}
         </p>
         {!products.length && (
           <p>The list of products is unavailable. You can still correct the name.</p>
@@ -136,7 +146,7 @@ export function CorrectPart({
               <input
                 type="radio"
                 name={`${id}-kind`}
-                checked={!chosen}
+                checked={picked === null || (picked === undefined && !current)}
                 onChange={() => setPicked(null)}
               />
               <PartIcon />

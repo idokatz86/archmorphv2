@@ -234,7 +234,7 @@ const engineOfType: Record<string, string> = {
 };
 
 /** The database engine as it was read, or undefined when it is not known. */
-function writtenEngine(node: GraphNode): string | undefined {
+export function writtenEngine(node: GraphNode): string | undefined {
   const value = (name: SettingName) => node.settings?.find((item) => item.name === name)?.value;
   const written =
     engineOfType[node.kind] ??
@@ -464,6 +464,9 @@ export type Correction = {
 };
 export type Corrections = Record<string, Correction>;
 
+/** The server's limit on the length of a setting's value. */
+const maxEngine = 100;
+
 /** The type of a part that is not a product in the catalog. */
 export const somethingElse = "unknown";
 export const correctionSource = "Corrected by you in Archmorph.";
@@ -478,7 +481,9 @@ export function isCorrections(value: unknown, graph: GraphData | null): value is
       isRecord(correction) &&
       hasOnlyKeys(correction, ["name", "kind", "provider", "engine"]) &&
       (correction.engine === undefined ||
-        (typeof correction.engine === "string" && /^[a-z0-9-]{1,40}$/.test(correction.engine))) &&
+        (typeof correction.engine === "string" &&
+          !!correction.engine.trim() &&
+          correction.engine.length <= maxEngine)) &&
       typeof correction.name === "string" &&
       !!correction.name.trim() &&
       correction.name.length <= 200 &&
@@ -489,13 +494,19 @@ export function isCorrections(value: unknown, graph: GraphData | null): value is
   );
 }
 
-/** The settings with the engine that the person chose. The version of another engine is dropped. */
+/**
+ * The settings with the engine that the person chose. What the file says stays when the type and
+ * the engine are the same. Otherwise the old engine and its version no longer apply.
+ */
 function correctedEngine(node: GraphNode, { kind, engine }: Correction): Partial<GraphNode> {
-  if (!engine || (node.kind === kind && writtenEngine(node)?.startsWith(engine))) return {};
-  const others = (node.settings ?? []).filter(
+  if (node.kind === kind && (!engine || writtenEngine(node) === engine)) return {};
+  const others = node.settings?.filter(
     (setting) => setting.name !== "engine" && setting.name !== "engine_version",
   );
-  return { settings: [...others, { name: "engine", value: engine, source: correctionSource }] };
+  if (!engine) return others ? { settings: others } : {};
+  return {
+    settings: [...(others ?? []), { name: "engine", value: engine, source: correctionSource }],
+  };
 }
 
 /** The reading with the person's corrections on top. Corrected parts are stated by the person. */
