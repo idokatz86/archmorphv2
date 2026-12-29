@@ -91,6 +91,9 @@ class Comparison(CatalogModel):
     clouds: tuple[Cloud, Cloud]
     verdict: Literal["equivalent", "works_with_changes"]
     differences: list[str] = Field(min_length=1)
+    sources: list[AnyHttpUrl] = Field(
+        default_factory=list, description="The vendor pages that the differences come from."
+    )
 
     @field_validator("differences")
     @classmethod
@@ -130,23 +133,33 @@ class Capability(ServiceSet):
     name: CapabilityName
 
 
+class EngineProduct(CatalogModel):
+    name: str = Field(min_length=1)
+    terraform_type: str = Field(min_length=1)
+
+
 class DatabaseEngine(CatalogModel):
     """An engine that a general database type, such as ``aws_db_instance``, can run."""
 
+    id: str = Field(pattern=r"^[a-z0-9-]+$")
     name: str = Field(min_length=1)
     written_as: list[Annotated[str, Field(pattern=r"^[a-z0-9_-]+\*?$")]] = Field(
-        min_length=1,
-        description="The value in the file in lower case. A star at the end matches any text.",
+        default_factory=list,
+        description="Other values in the file, in lower case. A star at the end matches any text.",
     )
-    products: dict[Cloud, str]
+    products: dict[Cloud, EngineProduct]
     moves_as: Literal["postgres", "mysql"] | None = Field(
         description="The engine to use in another cloud. Null when there is no match yet."
     )
     difference: str | None = Field(default=None, min_length=1)
+    source: AnyHttpUrl | None = None
 
 
 class Databases(CatalogModel):
     unknown_engine: str = Field(min_length=1)
+    products: dict[Cloud, str] = Field(
+        description="The name of the product when its engine is not in this list."
+    )
     engines: list[DatabaseEngine]
     mysql: ServiceSet
 
@@ -218,7 +231,7 @@ def find_engine(written: str) -> DatabaseEngine | None:
     """Return the engine for a value such as ``aurora-mysql`` or ``MYSQL_8_0``."""
     value = written.lower()
     for engine in catalog.databases.engines:
-        for pattern in engine.written_as:
+        for pattern in (engine.id, *engine.written_as):
             if value == pattern or (pattern.endswith("*") and value.startswith(pattern[:-1])):
                 return engine
     return None

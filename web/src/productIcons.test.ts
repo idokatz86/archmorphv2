@@ -40,6 +40,7 @@ test.each([
   ["google_sql_database_instance", { engine_version: "MYSQL_8_0" }, "Cloud SQL for MySQL"],
   ["google_sql_database_instance", { engine: "mysql" }, "Cloud SQL for MySQL"],
   ["aws_db_instance", { engine_version: "8.0" }, "Amazon RDS for PostgreSQL"],
+  ["aws_db_instance", { engine: "something-new" }, "Amazon RDS (something-new)"],
 ])("%s with %o is called %s", (kind, settings, name) => {
   expect(productOf(map, database(kind, settings))?.serviceName).toBe(name);
 });

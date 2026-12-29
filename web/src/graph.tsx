@@ -154,9 +154,16 @@ export type CatalogMatch = {
   provider?: Provider;
   /** The products of a database type that can run several engines. */
   engines?: DatabaseEngine[];
+  /** The name of such a type when its engine is not in the catalog. */
+  generalName?: string;
 };
 
-type DatabaseEngine = { written_as: string[]; products: Record<string, string>; moves_as?: string };
+type DatabaseEngine = {
+  id: string;
+  written_as?: string[];
+  products: Record<string, { name: string; terraform_type: string }>;
+  moves_as?: string | null;
+};
 export type Catalog = Map<string, CatalogMatch>;
 
 function providerOf(cloud: unknown): Provider | undefined {
@@ -197,7 +204,13 @@ export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
   if (Array.isArray(databases.engines)) {
     for (const kind of ["aws_db_instance", "aws_rds_cluster", "google_sql_database_instance"]) {
       const match = map.get(kind);
-      if (match) map.set(kind, { ...match, engines: databases.engines as DatabaseEngine[] });
+      const names = isRecord(databases.products) ? databases.products : {};
+      if (match)
+        map.set(kind, {
+          ...match,
+          engines: databases.engines as DatabaseEngine[],
+          generalName: names[match.provider ?? ""] as string | undefined,
+        });
     }
   }
   for (const product of Array.isArray(value.products) ? value.products : []) {
@@ -214,6 +227,22 @@ export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
   return map;
 }
 
+// These types can only be one engine.
+const engineOfType: Record<string, string> = {
+  azurerm_postgresql_flexible_server: "postgres",
+  azurerm_mysql_flexible_server: "mysql",
+};
+
+/** The database engine as it was read, or undefined when it is not known. */
+function writtenEngine(node: GraphNode): string | undefined {
+  const value = (name: SettingName) => node.settings?.find((item) => item.name === name)?.value;
+  const written =
+    engineOfType[node.kind] ??
+    value("engine") ??
+    (node.kind.startsWith("google_") ? value("engine_version") : undefined);
+  return typeof written === "string" ? written.toLowerCase() : undefined;
+}
+
 /**
  * The product of a part. A type such as `aws_db_instance` can run several databases, so its name
  * depends on the engine in the settings. `kind` asks what the part is called as another type.
@@ -224,23 +253,19 @@ export function productOf(
   kind = node.kind,
 ): CatalogMatch | undefined {
   const match = catalog?.get(kind);
-  if (!match?.engines) return match;
-  const value = (name: SettingName) => node.settings?.find((item) => item.name === name)?.value;
-  const written =
-    value("engine") ??
-    (node.kind.startsWith("google_") ? value("engine_version") : undefined) ??
-    (node.kind === "azurerm_mysql_flexible_server" ? "mysql" : undefined);
-  if (typeof written !== "string") return match;
+  const written = writtenEngine(node);
+  if (!match?.engines || !written) return match;
   const find = (text: string) =>
     match.engines?.find((engine) =>
-      engine.written_as.some((pattern) =>
+      [engine.id, ...(engine.written_as ?? [])].some((pattern) =>
         pattern.endsWith("*") ? text.startsWith(pattern.slice(0, -1)) : text === pattern,
       ),
     );
-  const engine = find(written.toLowerCase());
+  const engine = find(written);
   const cloud = match.provider ?? "";
-  const serviceName = engine?.products[cloud] ?? find(engine?.moves_as ?? "")?.products[cloud];
-  return serviceName ? { ...match, serviceName } : match;
+  const product = engine?.products[cloud] ?? find(engine?.moves_as ?? "")?.products[cloud];
+  const general = match.generalName ?? match.serviceName;
+  return { ...match, serviceName: product?.name ?? `${general} (${written.slice(0, 40)})` };
 }
 
 export const capabilityIcons: Record<CapabilityKind, LucideIcon> = {
@@ -430,7 +455,13 @@ export function isGraph(value: unknown): value is GraphData {
  * A person's correction of the name and type of a part. The reading itself is kept. The cloud
  * follows the chosen type.
  */
-export type Correction = { name: string; kind: string; provider: Provider };
+export type Correction = {
+  name: string;
+  kind: string;
+  provider: Provider;
+  /** The database engine, for a type that can run several. */
+  engine?: string;
+};
 export type Corrections = Record<string, Correction>;
 
 /** The type of a part that is not a product in the catalog. */
@@ -445,7 +476,9 @@ export function isCorrections(value: unknown, graph: GraphData | null): value is
     ([id, correction]) =>
       ids.has(id) &&
       isRecord(correction) &&
-      hasOnlyKeys(correction, ["name", "kind", "provider"]) &&
+      hasOnlyKeys(correction, ["name", "kind", "provider", "engine"]) &&
+      (correction.engine === undefined ||
+        (typeof correction.engine === "string" && /^[a-z0-9-]{1,40}$/.test(correction.engine))) &&
       typeof correction.name === "string" &&
       !!correction.name.trim() &&
       correction.name.length <= 200 &&
@@ -454,6 +487,15 @@ export function isCorrections(value: unknown, graph: GraphData | null): value is
       correction.kind.length <= 100 &&
       providers.includes(correction.provider as Provider),
   );
+}
+
+/** The settings with the engine that the person chose. The version of another engine is dropped. */
+function correctedEngine(node: GraphNode, { kind, engine }: Correction): Partial<GraphNode> {
+  if (!engine || (node.kind === kind && writtenEngine(node)?.startsWith(engine))) return {};
+  const others = (node.settings ?? []).filter(
+    (setting) => setting.name !== "engine" && setting.name !== "engine_version",
+  );
+  return { settings: [...others, { name: "engine", value: engine, source: correctionSource }] };
 }
 
 /** The reading with the person's corrections on top. Corrected parts are stated by the person. */
@@ -469,6 +511,7 @@ export function applyCorrections(graph: GraphData, corrections: Corrections): Gr
             name: correction.name,
             kind: correction.kind,
             provider: correction.provider,
+            ...correctedEngine(node, correction),
             evidence: { source: correctionSource, status: "stated" },
           }
         : node;
@@ -476,18 +519,25 @@ export function applyCorrections(graph: GraphData, corrections: Corrections): Gr
   };
 }
 
-export type CatalogProduct = { kind: string; match: CatalogMatch };
+export type CatalogProduct = { kind: string; match: CatalogMatch; engine?: string };
 
 /** Each product of the catalog once, under its main Terraform type, by name. */
 export function catalogProducts(catalog: Catalog): CatalogProduct[] {
   const seen = new Set<string>();
   const products: CatalogProduct[] = [];
-  for (const [kind, match] of catalog) {
-    if (!match.serviceName) continue;
+  const add = (kind: string, match: CatalogMatch, engine?: string) => {
+    if (!match.serviceName) return;
     const key = `${match.serviceName}\n${match.productIcon}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key)) return;
     seen.add(key);
-    products.push({ kind, match });
+    products.push({ kind, match, engine });
+  };
+  for (const [kind, match] of catalog) {
+    if (!match.engines) add(kind, match);
+    for (const { id, products } of match.engines ?? []) {
+      const product = products[match.provider ?? ""];
+      if (product?.terraform_type === kind) add(kind, { ...match, serviceName: product.name }, id);
+    }
   }
   return products.sort((a, b) =>
     (a.match.serviceName ?? "").localeCompare(b.match.serviceName ?? ""),

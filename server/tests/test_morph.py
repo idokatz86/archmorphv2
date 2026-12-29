@@ -279,8 +279,9 @@ def test_a_database_keeps_its_engine(
 @pytest.mark.parametrize("engine", ["mysql", "postgres"])
 def test_a_database_that_goes_around_the_clouds_comes_back_as_it_was(engine: str) -> None:
     graph = database(engine)
-    for target in ("azure", "gcp", "azure", "aws"):
-        graph = morph_cloud(graph, target).graph  # type: ignore[arg-type]
+    route: list[Cloud] = ["azure", "gcp", "azure", "aws"]
+    for target in route:
+        graph = morph_cloud(graph, target).graph
     assert graph.nodes[0].kind == "aws_db_instance"
     assert [setting.value for setting in graph.nodes[0].settings or []] == [engine]
 
@@ -324,3 +325,4 @@ def test_an_engine_that_is_not_known_is_said_first() -> None:
         [entry] = morph_cloud(graph, "azure").report.entries
         assert entry.new_kind == "azurerm_postgresql_flexible_server"
         assert entry.differences[0] == catalog.databases.unknown_engine
+        assert "engine" not in entry.settings_to_set

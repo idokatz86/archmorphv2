@@ -436,15 +436,16 @@
   ],
   "databases": {
     "unknown_engine": "We do not know which database this is, so this assumes PostgreSQL. Check it: MySQL and other engines are not like-for-like matches.",
+    "products": {"aws": "Amazon RDS", "gcp": "Cloud SQL"},
     "engines": [
-      {"name": "PostgreSQL", "written_as": ["postgres", "postgres_*"], "products": {"aws": "Amazon RDS for PostgreSQL", "gcp": "Cloud SQL for PostgreSQL"}, "moves_as": "postgres"},
-      {"name": "Aurora PostgreSQL", "written_as": ["aurora-postgresql"], "products": {"aws": "Amazon Aurora PostgreSQL"}, "moves_as": "postgres"},
-      {"name": "MySQL", "written_as": ["mysql", "mysql_*"], "products": {"aws": "Amazon RDS for MySQL", "gcp": "Cloud SQL for MySQL"}, "moves_as": "mysql"},
-      {"name": "Aurora MySQL", "written_as": ["aurora", "aurora-mysql"], "products": {"aws": "Amazon Aurora MySQL"}, "moves_as": "mysql", "difference": "Aurora readers and failover must be set up again."},
-      {"name": "MariaDB", "written_as": ["mariadb"], "products": {"aws": "Amazon RDS for MariaDB"}, "moves_as": "mysql", "difference": "MariaDB and MySQL are different products, and the differences grow with each MariaDB version. Test the application on MySQL first."},
-      {"name": "SQL Server", "written_as": ["sqlserver-*", "custom-sqlserver-*", "sqlserver_*"], "products": {"aws": "Amazon RDS for SQL Server", "gcp": "Cloud SQL for SQL Server"}, "moves_as": null},
-      {"name": "Oracle", "written_as": ["oracle-*", "custom-oracle-*"], "products": {"aws": "Amazon RDS for Oracle"}, "moves_as": null},
-      {"name": "Db2", "written_as": ["db2-*"], "products": {"aws": "Amazon RDS for Db2"}, "moves_as": null}
+      {"id": "postgres", "name": "PostgreSQL", "written_as": ["postgres_*"], "products": {"aws": {"name": "Amazon RDS for PostgreSQL", "terraform_type": "aws_db_instance"}, "gcp": {"name": "Cloud SQL for PostgreSQL", "terraform_type": "google_sql_database_instance"}}, "moves_as": "postgres"},
+      {"id": "aurora-postgresql", "name": "Aurora PostgreSQL", "products": {"aws": {"name": "Amazon Aurora PostgreSQL", "terraform_type": "aws_rds_cluster"}}, "moves_as": "postgres"},
+      {"id": "mysql", "name": "MySQL", "written_as": ["mysql_*"], "products": {"aws": {"name": "Amazon RDS for MySQL", "terraform_type": "aws_db_instance"}, "gcp": {"name": "Cloud SQL for MySQL", "terraform_type": "google_sql_database_instance"}}, "moves_as": "mysql"},
+      {"id": "aurora-mysql", "name": "Aurora MySQL", "written_as": ["aurora"], "products": {"aws": {"name": "Amazon Aurora MySQL", "terraform_type": "aws_rds_cluster"}}, "moves_as": "mysql", "difference": "Aurora readers and failover must be set up again."},
+      {"id": "mariadb", "name": "MariaDB", "products": {"aws": {"name": "Amazon RDS for MariaDB", "terraform_type": "aws_db_instance"}}, "moves_as": "mysql", "difference": "MariaDB and MySQL are different products, and the differences grow with each MariaDB version. Test the application on MySQL first.", "source": "https://mariadb.com/docs/release-notes/community-server/about/compatibility-and-differences/mariadb-vs-mysql-compatibility"},
+      {"id": "sqlserver", "name": "SQL Server", "written_as": ["sqlserver-*", "custom-sqlserver-*", "sqlserver_*"], "products": {"aws": {"name": "Amazon RDS for SQL Server", "terraform_type": "aws_db_instance"}, "gcp": {"name": "Cloud SQL for SQL Server", "terraform_type": "google_sql_database_instance"}}, "moves_as": null},
+      {"id": "oracle", "name": "Oracle", "written_as": ["oracle-*", "custom-oracle-*"], "products": {"aws": {"name": "Amazon RDS for Oracle", "terraform_type": "aws_db_instance"}}, "moves_as": null},
+      {"id": "db2", "name": "Db2", "written_as": ["db2-*"], "products": {"aws": {"name": "Amazon RDS for Db2", "terraform_type": "aws_db_instance"}}, "moves_as": null}
     ],
     "mysql": {
       "services": {
@@ -453,9 +454,9 @@
         "gcp": {"name": "Cloud SQL for MySQL", "terraform_type": "google_sql_database_instance", "scaling": {"mode": "fixed", "note": "Check machine tier; automatic storage increase is optional."}, "documentation": "https://cloud.google.com/sql/docs/mysql/introduction"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Amazon RDS can keep table names case-sensitive. Azure stores or compares them in lower case, and you choose how when you create the server.", "Azure does not support MyISAM tables. Use InnoDB.", "In Azure, zone-redundant high availability must be chosen when you create the server, and the Burstable tier does not have it."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud SQL supports only InnoDB tables, so no MyISAM or MEMORY tables.", "Cloud SQL does not run SELECT ... INTO OUTFILE, and LOAD DATA INFILE only with LOCAL."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud SQL supports only InnoDB tables. Azure supports MEMORY tables too.", "Azure stores or compares table names in lower case, and you choose how when you create the server.", "In Azure, zone-redundant high availability must be chosen when you create the server, and the Burstable tier does not have it."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Amazon RDS can keep table names case-sensitive. Azure stores or compares them in lower case, and you choose how when you create the server.", "Azure does not support MyISAM tables. Use InnoDB.", "In Azure, zone-redundant high availability must be chosen when you create the server, and the Burstable tier does not have it."], "sources": ["https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-limitations", "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/MySQL.KnownIssuesAndLimitations.html", "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/MySQL.Concepts.FeatureSupport.html"]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud SQL supports only InnoDB tables, so no MyISAM or MEMORY tables.", "Cloud SQL does not run SELECT ... INTO OUTFILE, and LOAD DATA INFILE only with LOCAL."], "sources": ["https://cloud.google.com/sql/docs/mysql/features", "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/MySQL.Concepts.FeatureSupport.html"]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud SQL supports only InnoDB tables. Azure supports MEMORY tables too.", "Azure stores or compares table names in lower case, and you choose how when you create the server.", "In Azure, zone-redundant high availability must be chosen when you create the server, and the Burstable tier does not have it."], "sources": ["https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-limitations", "https://cloud.google.com/sql/docs/mysql/features"]}
       ]
     }
   },

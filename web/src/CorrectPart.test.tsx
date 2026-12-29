@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { CorrectPart } from "./CorrectPart";
@@ -139,4 +140,60 @@ test("the type is searched and chosen from the catalog, or something else", () =
     kind: "custom_thing",
     provider: "other",
   });
+});
+
+test("choosing another database changes the engine and not only the name", () => {
+  const map = capabilityMap(
+    JSON.parse(readFileSync("../server/src/archmorph/catalog.json", "utf8")),
+  );
+  const db: GraphNode = {
+    id: "db",
+    name: "orders",
+    kind: "aws_db_instance",
+    provider: "aws",
+    region: null,
+    settings: [
+      { name: "engine", value: "mysql", source: "main.tf:2" },
+      { name: "engine_version", value: "8.0", source: "main.tf:3" },
+      { name: "encryption", value: true, source: "main.tf:4" },
+    ],
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  const onSave = vi.fn();
+  render(<CorrectPart node={db} catalog={map} onSave={onSave} onCancel={() => {}} />);
+  expect(
+    (screen.getByRole("radio", { name: "Amazon RDS for MySQL" }) as HTMLInputElement).checked,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  const same = onSave.mock.lastCall?.[0];
+  expect(applyCorrections({ nodes: [db], connections: [] }, { db: same }).nodes[0]?.settings).toBe(
+    db.settings,
+  );
+
+  fireEvent.click(screen.getByRole("radio", { name: "Amazon RDS for PostgreSQL" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  const correction = onSave.mock.lastCall?.[0];
+  expect(correction).toEqual({
+    name: "orders",
+    kind: "aws_db_instance",
+    provider: "aws",
+    engine: "postgres",
+  });
+  const graph = { nodes: [db], connections: [] };
+  expect(isCorrections({ db: correction }, graph)).toBe(true);
+  const [node] = applyCorrections(graph, { db: correction }).nodes;
+  expect(node?.settings?.map(({ name, value }) => [name, value])).toEqual([
+    ["encryption", true],
+    ["engine", "postgres"],
+  ]);
+});
+
+test("a type that nobody touched stays, even when the products arrive late", () => {
+  const onSave = vi.fn();
+  const node = reading.nodes[0] as GraphNode;
+  const props = { node, onSave, onCancel: () => {} };
+  const { rerender } = render(<CorrectPart {...props} catalog={new Map()} />);
+  rerender(<CorrectPart {...props} catalog={catalog} />);
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  expect(onSave.mock.lastCall?.[0]).toMatchObject({ kind: node.kind, provider: "azure" });
 });

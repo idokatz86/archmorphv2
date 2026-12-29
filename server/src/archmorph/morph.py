@@ -138,11 +138,11 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             node.settings = None
             source = _provenance(node.id, node.name, original_kind, family_name)
             node.evidence = Evidence(source=source, status="inferred")
-            if engine and engine.moves_as:
+            if node.kind in _ENGINE_OF_TYPE:
                 to_set.discard("engine")
-                if node.kind not in _ENGINE_OF_TYPE:
-                    to_set.add("engine")
-                    node.settings = [Setting(name="engine", value=engine.moves_as, source=source)]
+            elif engine and engine.moves_as:
+                to_set.add("engine")
+                node.settings = [Setting(name="engine", value=engine.moves_as, source=source)]
             settings_to_set = sorted(to_set)
             location_required = True
 
