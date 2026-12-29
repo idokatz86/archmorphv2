@@ -10,7 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { applyTheme, savedTheme, type Theme } from "./theme";
+import { applyTheme, shownTheme, type Theme } from "./theme";
 
 export type Panel =
   "change" | "test" | "compare" | "export" | "warnings" | "details" | "list" | "search" | null;
@@ -43,7 +43,7 @@ export function Workspace({
   onSave: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [theme, setTheme] = useState<Theme>(savedTheme);
+  const [theme, setTheme] = useState<Theme>(shownTheme);
   const [sheetLowered, setSheetLowered] = useState(false);
   const [sheetDrag, setSheetDrag] = useState(0);
   const dragStart = useRef<number | null>(null);
@@ -82,6 +82,17 @@ export function Workspace({
     previousPanel.current = panel;
     setSheetLowered(false);
   }, [panel]);
+
+  // A sheet lowered on a phone is raised again when the window becomes wide.
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 700px)");
+    if (!media) return;
+    const update = () => {
+      if (!media.matches) setSheetLowered(false);
+    };
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
 
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";
@@ -282,7 +293,9 @@ export function Workspace({
         >
           <span aria-hidden="true" />
         </button>
-        {panelContent}
+        <div className="panel-body" inert={sheetLowered}>
+          {panelContent}
+        </div>
       </aside>
     </main>
   );

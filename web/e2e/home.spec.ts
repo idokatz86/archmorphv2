@@ -866,6 +866,30 @@ test("on a phone the test sheet lowers and rises by tap, drag and keyboard", asy
   await expect(panel.getByRole("button", { name: question.failure })).toBeVisible();
 });
 
+test("on a phone the content of a lowered sheet cannot take the focus", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await showWebShop(page);
+  await tools(page).getByRole("button", { name: "Test", exact: true }).click();
+  await page.getByRole("button", { name: "Lower the panel" }).click();
+  const raise = page.getByRole("button", { name: "Raise the panel" });
+  await expect(raise).toHaveAttribute("aria-expanded", "false");
+  await raise.focus();
+  for (let step = 0; step < 8; step++) {
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => !!document.activeElement?.closest(".panel-body"))).toBe(false);
+  }
+});
+
+test("a canvas that cannot load keeps Save and loads when tried again", async ({ page }) => {
+  await page.route("**/assets/GraphView-*.js", (route) => route.abort());
+  await showWebShop(page);
+  await expect(page.getByRole("alert")).toContainText("The picture of your system could not load.");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  await page.unroute("**/assets/GraphView-*.js");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(6);
+});
+
 // 640 pixels is a 1280 pixel window at 200% zoom.
 for (const width of [320, 640]) {
   test(`the start page and the workspace do not scroll sideways at ${width} pixels`, async ({

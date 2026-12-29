@@ -11,6 +11,11 @@ export function savedTheme(): Theme {
   }
 }
 
+/** The theme the page shows now. It can differ from the saved one when storage is blocked. */
+export function shownTheme(): Theme {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
 export function applyTheme(theme: Theme) {
   document.documentElement.dataset.theme = theme;
   try {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from "react";
+import { Component, lazy, type ReactNode, Suspense, useRef, useState } from "react";
 import {
   type Answer,
   type CompromiseData,
@@ -17,7 +17,42 @@ import { type Question, StressStep, type TestStage, validMultiplier } from "./St
 import { type Cloud, MorphStep, type RequestState, type ShipResult, ShipStep } from "./StudioSteps";
 import { type Panel, Workspace } from "./Workspace";
 
-const GraphView = lazy(() => import("./GraphView").then((m) => ({ default: m.GraphView })));
+const loadGraphView = () =>
+  lazy(() => import("./GraphView").then((m) => ({ default: m.GraphView })));
+
+/** A canvas that cannot load leaves the workspace, its panels and Save in place. */
+class CanvasBoundary extends Component<
+  { children: ReactNode; onRetry: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="graph-loading" role="alert">
+        <p>
+          The picture of your system could not load. Check your connection, then try again. Your
+          work is kept, and you can still save it.
+        </p>
+        <button
+          className="graph-retry"
+          type="button"
+          onClick={() => {
+            this.props.onRetry();
+            this.setState({ failed: false });
+          }}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+}
 
 type Capture = GraphData & { warnings: string[] };
 type Operation = "capture" | "morph" | "stress" | "ship";
@@ -58,6 +93,7 @@ export function App() {
   const [focusLine, setFocusLine] = useState<Line | null>(null);
   const [ship, setShip] = useState<ShipResult | null>(null);
   const [graphRevision, setGraphRevision] = useState(0);
+  const [GraphView, setGraphView] = useState(loadGraphView);
   const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const designFiles = useRef<{ save: () => void; open: () => void }>(null);
@@ -544,33 +580,35 @@ export function App() {
             </>
           }
         >
-          <Suspense
-            fallback={
-              <p className="graph-loading" role="status">
-                Loading your system…
-              </p>
-            }
-          >
-            <GraphView
-              key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
-              graph={graph}
-              annotations={annotations}
-              paths={summary ? paths : undefined}
-              focusPath={focusPath}
-              onPick={
-                panel === "test" && testStage === "pick" && graph
-                  ? (id) => runStress(id)
-                  : undefined
+          <CanvasBoundary onRetry={() => setGraphView(loadGraphView)}>
+            <Suspense
+              fallback={
+                <p className="graph-loading" role="status">
+                  Loading your system…
+                </p>
               }
-              initialSelectedId={selection?.id}
-              panelMode={
-                panel === "details" || panel === "list" || panel === "search" ? panel : "none"
-              }
-              onNodeSelect={(node) => setPanel(node ? "details" : null)}
-              onPanelClose={() => setPanel(null)}
-              onCatalog={setCatalog}
-            />
-          </Suspense>
+            >
+              <GraphView
+                key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
+                graph={graph}
+                annotations={annotations}
+                paths={summary ? paths : undefined}
+                focusPath={focusPath}
+                onPick={
+                  panel === "test" && testStage === "pick" && graph
+                    ? (id) => runStress(id)
+                    : undefined
+                }
+                initialSelectedId={selection?.id}
+                panelMode={
+                  panel === "details" || panel === "list" || panel === "search" ? panel : "none"
+                }
+                onNodeSelect={(node) => setPanel(node ? "details" : null)}
+                onPanelClose={() => setPanel(null)}
+                onCatalog={setCatalog}
+              />
+            </Suspense>
+          </CanvasBoundary>
         </Workspace>
       )}
     </>

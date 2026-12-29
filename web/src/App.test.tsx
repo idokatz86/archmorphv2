@@ -833,3 +833,87 @@ test("no connection says to check the connection", async () => {
     "Could not reach the server. Check your connection, then try again.",
   );
 });
+
+const oneService = {
+  nodes: [
+    {
+      id: "service",
+      name: "Service",
+      kind: "service",
+      provider: "aws",
+      region: null,
+      evidence: { source: "main.tf:1", status: "observed" },
+    },
+  ],
+  connections: [],
+  warnings: [],
+};
+
+test("with storage blocked, the dark mode switch still shows the dark page after it reopens", async () => {
+  document.documentElement.dataset.theme = "light";
+  const blocked = () => {
+    throw new DOMException("blocked", "SecurityError");
+  };
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+  const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        headers: new Headers(),
+        json: async () => (url === "/api/capture/terraform" ? oneService : []),
+      }),
+    ),
+  );
+  try {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+    await screen.findByRole("navigation", { name: "System tools" });
+    fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Dark mode" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Web shop on AWS" }));
+    await screen.findByRole("navigation", { name: "System tools" });
+    fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(screen.getByRole("switch", { name: "Dark mode" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+  } finally {
+    setItem.mockRestore();
+    getItem.mockRestore();
+    confirm.mockRestore();
+    document.documentElement.dataset.theme = "light";
+  }
+});
+
+test("a lowered panel keeps its content out of reach until it is raised", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        headers: new Headers(),
+        json: async () => (url === "/api/capture/terraform" ? oneService : []),
+      }),
+    ),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  const tools = await screen.findByRole("navigation", { name: "System tools" });
+  fireEvent.click(within(tools).getByRole("button", { name: "Test" }));
+  const question = screen.getByRole("button", { name: /^What stops if something fails\?/ });
+  expect(question.closest("[inert]")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Lower the panel" }));
+  expect(question.closest("[inert]")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Raise the panel" }).closest("[inert]")).toBeNull();
+  expect(screen.getByRole("button", { name: "Close panel" }).closest("[inert]")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Raise the panel" }));
+  expect(question.closest("[inert]")).toBeNull();
+});
