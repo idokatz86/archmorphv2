@@ -1,6 +1,6 @@
 {
   "about": "What a link means, as small systems with the exact expected result. Links are [source, kind, target]. null means that the link has no kind, as in an old design.",
-  "pending": ["failure", "compromise", "traffic", "terraform"],
+  "pending": ["terraform"],
   "failure": [
     {
       "name": "one of two zones",

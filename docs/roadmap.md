@@ -20,12 +20,12 @@ Nobody uses Archmorph yet. More features cannot fix that; correct answers and re
 
 Known defects:
 
-1. Terraform and pictures disagree on the direction of a link, for example around a load balancer.
-2. A load balancer in two zones counts as failed when one zone fails.
-3. Links through `locals` disappear without a warning.
-4. `West Europe` and `westeurope` count as two places.
-5. A firewall rule that is opened to the internet is reported as "no change".
-6. A MySQL database becomes PostgreSQL.
+1. Terraform and pictures disagree on the direction of a link, for example around a load balancer. In progress (#117).
+2. A load balancer in two zones counts as failed when one zone fails. Solved for a design that says what its links mean (#121); Terraform follows (#117).
+3. Links through `locals` disappear without a warning. Solved (#91).
+4. `West Europe` and `westeurope` count as two places. Solved (#105).
+5. A firewall rule that is opened to the internet is reported as "no change". Solved (#122).
+6. A MySQL database becomes PostgreSQL, with a warning. Next (#125).
 
 ## Next, 1 February to 22 March
 
