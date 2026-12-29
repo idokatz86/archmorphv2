@@ -105,6 +105,68 @@ def check_evidence(answer: dict[str, Any], body: dict[str, Any]) -> list[str]:
     )
 
 
+def link_graph(case: dict[str, Any]) -> dict[str, Any]:
+    """Write a small case as a full design."""
+    evidence = {"source": "case", "status": "stated"}
+    nodes = [
+        {"id": i, "name": i, "provider": "aws", "evidence": evidence, **node}
+        for i, node in case["nodes"].items()
+    ]
+    connections = []
+    for source, kind, target in case["links"]:
+        link = {"id": f"{source}->{target}", "source": source, "target": target}
+        connections.append(link | {"evidence": evidence} | ({"kind": kind} if kind else {}))
+    return {"nodes": nodes, "connections": connections}
+
+
+def check_links(client: TestClient, group: str, case: Any) -> list[str]:
+    if group == "terraform":
+        text = (HERE / "links" / case["name"] / "main.tf").read_text()
+        body = client.post("/api/capture/terraform", json={"files": {"main.tf": text}}).json()
+        if "connections" not in body:
+            return [f"capture: {body}"]
+        found = {(c["source"], c.get("kind"), c["target"]) for c in body["connections"]}
+        return compare("links", {tuple(link) for link in case["links"]}, found)
+
+    request: dict[str, Any] = {"graph": link_graph(case)}
+    if group == "failure":
+        request["failure"] = case["fail"]
+    else:
+        request["node_id"] = case["start"]
+    if group == "traffic":
+        request["multiplier"] = 3.0
+    response = client.post(f"/api/stress/{group}", json=request)
+    if response.status_code != 200:
+        return [f"{response.status_code} {response.text[:200]}"]
+    body = response.json()
+    if group == "failure":
+        affected = {(e["node_id"], e["status"]) for e in body["affected"]}
+        problems = compare("affected", set(case["affected"].items()), affected)
+        return problems + compare("unknown", set(case["unknown"]), set(body["unknown"]))
+    reached = {e["node_id"] for e in body["reachable" if group == "compromise" else "affected"]}
+    problems = compare("reached", set(case["reached"]), reached)
+    return problems + compare("possible", set(case["possible"]), set(body.get("possible", [])))
+
+
+def run_links(client: TestClient) -> bool:
+    """Check what links mean. The groups under "pending" are not built yet and may be wrong."""
+    expected = json.loads((HERE / "links" / "expected.json").read_text())
+    failed = False
+    for group in ("failure", "compromise", "traffic", "terraform"):
+        cases = expected[group]
+        if group == "terraform":
+            cases = [{"name": name, "links": links} for name, links in cases.items()]
+        pending = group in expected["pending"]
+        wrong = {c["name"]: p for c in cases if (p := check_links(client, group, c))}
+        state = "ok  " if not wrong else "todo" if pending else "FAIL"
+        print(f"{state} links, {group}: {len(cases) - len(wrong)} of {len(cases)} right")
+        for name, problems in wrong.items():
+            for problem in problems:
+                print(f"     {name}: {problem}")
+        failed = failed or (bool(wrong) and not pending)
+    return failed
+
+
 def main() -> int:
     client = TestClient(create_app())
     names = sorted(path.stem for path in (HERE / "answers").glob("*.json"))
@@ -118,6 +180,7 @@ def main() -> int:
         for problem in problems:
             print(f"     {problem}")
         failed = failed or bool(problems)
+    failed = run_links(client) or failed
     return int(failed)
 
 

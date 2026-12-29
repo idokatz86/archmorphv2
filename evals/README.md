@@ -16,4 +16,8 @@ Run them from `server/` with `uv run python ../evals/run.py`. CI runs them on ev
 
 The first four cases cover capture, failure of one resource and which resources the catalog cannot map to another cloud. That is a check of the catalog, not migration advice. The answers were drafted by an AI assistant before the features existed, and the owner approved them on 27 December 2026. Four small cases show that the basics are right. They do not measure quality on real systems.
 
+`links/` holds small systems for the meaning of links, with the exact result. The rules are in [the architecture](../docs/architecture.md#what-a-link-means). Groups under `pending` are not built yet: they are printed as `todo` and do not fail. The lead removes a group from `pending` when it is right. The answers were written before the code, by the AI lead with the CTO agent, and checked with a separate small program. The owner has not reviewed them yet.
+
 In `mixed-and-unclear`, a storage account is expected to be unsupported when moving to AWS, for the same reason as a resource group or a Service Bus namespace: it is a wrapper, and the container inside it is what maps to a bucket. The answer was changed after its first run, and the owner approved it on 27 December 2026.
+
+The failure in the same case starts at the storage account since 29 December 2026. Before, it started at `random_id.suffix` and expected the storage account to stop. A random name is used once, when the account is created, so that answer was wrong.
