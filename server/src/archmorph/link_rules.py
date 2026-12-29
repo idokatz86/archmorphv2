@@ -110,9 +110,6 @@ RULES: tuple[Rule, ...] = (
         S,
     ),
     Rule(
-        "azurerm_cdn_frontdoor_route", "cdn_frontdoor_origin_ids", "azurerm_cdn_frontdoor_origin", S
-    ),
-    Rule(
         "azurerm_cdn_frontdoor_origin",
         "cdn_frontdoor_origin_group_id",
         "azurerm_cdn_frontdoor_origin_group",
@@ -120,7 +117,6 @@ RULES: tuple[Rule, ...] = (
         turned=True,
     ),
     Rule("azurerm_cdn_frontdoor_origin", "host_name", "*", S),
-    Rule("azurerm_cdn_frontdoor_origin", "origin_host_header", "*", S),
     Rule("azurerm_cdn_frontdoor_*", "cdn_frontdoor_profile_id", "azurerm_cdn_frontdoor_profile", P),
     # Google Cloud: forwarding rule, proxy, URL map, backend service, group, then what runs
     Rule("google_compute_*forwarding_rule", "target", "google_compute_*target_*", S),
@@ -196,7 +192,7 @@ _NEEDED = _RUNS | {
     "data_warehouse",
 }
 _PRODUCTS = {
-    terraform_type: product.kind
+    terraform_type: product
     for product in catalog.products
     for terraform_type in product.terraform_types
 }
@@ -217,8 +213,13 @@ def _role(kind: str) -> str:
         if capability.name in _RUNS:
             return "runs"
         return "needed" if capability.name in _NEEDED else ""
-    product = _PRODUCTS.get(kind, "")
-    return "runs" if product == "runs" else "needed" if product in ("data", "messages") else ""
+    product = _PRODUCTS.get(kind)
+    if product is None:
+        return ""
+    if product.kind == "runs":
+        return "runs"
+    # A product's icon names its capability, such as ``secret_store`` for a secret version.
+    return "needed" if product.kind in ("data", "messages") or product.icon in _NEEDED else ""
 
 
 def infer_needs(source: str, target: str) -> bool:

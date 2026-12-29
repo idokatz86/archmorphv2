@@ -1,4 +1,6 @@
-from archmorph.capture import capture_terraform
+import pytest
+
+from archmorph.capture import CaptureError, capture_terraform
 from archmorph.link_rules import RULES
 
 
@@ -241,3 +243,94 @@ resource "aws_ecs_service" "api" {
 }
 """)
     assert found == {("aws_lb_target_group.api", "sends_to", "aws_ecs_service.api", "observed")}
+
+
+def test_a_front_door_route_does_not_skip_its_origin_group() -> None:
+    found = links("""
+resource "azurerm_cdn_frontdoor_origin_group" "web" {}
+resource "azurerm_cdn_frontdoor_origin" "app" {
+  cdn_frontdoor_origin_group_id = azurerm_cdn_frontdoor_origin_group.web.id
+  origin_host_header            = azurerm_linux_web_app.app.default_hostname
+}
+resource "azurerm_cdn_frontdoor_route" "web" {
+  cdn_frontdoor_origin_group_id = azurerm_cdn_frontdoor_origin_group.web.id
+  cdn_frontdoor_origin_ids      = [azurerm_cdn_frontdoor_origin.app.id]
+}
+resource "azurerm_linux_web_app" "app" {}
+""")
+    assert {(source, kind, target) for source, kind, target, _ in found} == {
+        ("azurerm_cdn_frontdoor_route.web", "sends_to", "azurerm_cdn_frontdoor_origin_group.web"),
+        ("azurerm_cdn_frontdoor_origin_group.web", "sends_to", "azurerm_cdn_frontdoor_origin.app"),
+        ("azurerm_cdn_frontdoor_route.web", "unknown", "azurerm_cdn_frontdoor_origin.app"),
+        ("azurerm_cdn_frontdoor_origin.app", "unknown", "azurerm_linux_web_app.app"),
+    }
+
+
+def test_a_rule_still_matches_after_an_earlier_reference_to_the_same_part() -> None:
+    found = links("""
+resource "aws_ecs_task_definition" "app" {}
+resource "aws_ecs_service" "app" {
+  tags            = { task = aws_ecs_task_definition.app.arn }
+  task_definition = aws_ecs_task_definition.app.arn
+}
+""")
+    assert found == {("aws_ecs_service.app", "needs", "aws_ecs_task_definition.app", "observed")}
+
+
+def test_a_worked_out_need_against_the_direction_of_a_rule_stays() -> None:
+    found = links("""
+resource "aws_sns_topic" "paid" {}
+resource "aws_lambda_function" "send" {
+  environment { variables = { TOPIC = aws_sns_topic.paid.arn } }
+}
+resource "aws_sns_topic_subscription" "send" {
+  topic_arn = aws_sns_topic.paid.arn
+  endpoint  = aws_lambda_function.send.arn
+}
+""")
+    assert found == {
+        ("aws_sns_topic.paid", "sends_to", "aws_lambda_function.send", "observed"),
+        ("aws_lambda_function.send", "needs", "aws_sns_topic.paid", "inferred"),
+    }
+
+
+def test_address_pools_under_several_load_balancers_keep_their_links() -> None:
+    found = links("""
+locals { lb = var.blue ? azurerm_lb.blue.id : azurerm_lb.green.id }
+resource "azurerm_lb" "blue" {}
+resource "azurerm_lb" "green" {}
+resource "azurerm_lb_backend_address_pool" "shop" { loadbalancer_id = local.lb }
+""")
+    assert {(source, kind, target) for source, kind, target, _ in found} == {
+        ("azurerm_lb.blue", "sends_to", "azurerm_lb_backend_address_pool.shop"),
+        ("azurerm_lb.green", "sends_to", "azurerm_lb_backend_address_pool.shop"),
+    }
+
+
+def test_a_running_part_needs_the_secret_version_it_names() -> None:
+    found = links("""
+resource "aws_secretsmanager_secret_version" "db" {}
+resource "aws_lambda_function" "api" {
+  environment { variables = { DB = aws_secretsmanager_secret_version.db.arn } }
+}
+""")
+    assert found == {
+        ("aws_lambda_function.api", "needs", "aws_secretsmanager_secret_version.db", "inferred")
+    }
+
+
+def test_a_join_that_would_make_too_many_links_is_refused() -> None:
+    count = 80
+    text = "".join(
+        f'resource "aws_instance" "vm{n}" {{}}\nresource "aws_lb_target_group" "tg{n}" {{}}\n'
+        for n in range(count)
+    )
+    targets = ", ".join(f"aws_instance.vm{n}.id" for n in range(count))
+    groups = ", ".join(f"aws_lb_target_group.tg{n}.arn" for n in range(count))
+    text += f"""resource "aws_lb_target_group_attachment" "all" {{
+  target_group_arn = [{groups}]
+  target_id        = [{targets}]
+}}
+"""
+    with pytest.raises(CaptureError, match="at most 5,000 links"):
+        capture_terraform({"main.tf": text})

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from archmorph import link_rules
 from archmorph.graph import (
+    MAX_CONNECTIONS,
     MAX_LABEL_LENGTH,
     MAX_SETTINGS,
     Connection,
@@ -1321,21 +1322,41 @@ def _links(
     """
     best: dict[tuple[str, str, LinkKind], tuple[int, int, str, bool]] = {}
     ruled: set[frozenset[str]] = set()
+    ruled_ordered: set[tuple[str, str]] = set()
     alone: set[tuple[str, str]] = set()
 
     def add(source: str, target: str, kind: LinkKind, found: _Found, by_rule: bool) -> None:
         key = (source, target, kind)
-        if key not in best or found[1:3] < best[key][:2]:
-            best[key] = (found[1], found[2], found[3], by_rule)
+        if key in best:
+            # A rule match stays a rule match, whichever reference came first.
+            by_rule = by_rule or best[key][3]
+            if found[1:3] >= best[key][:2]:
+                best[key] = (*best[key][:3], by_rule)
+                return
+        best[key] = (found[1], found[2], found[3], by_rule)
+
+    def first(found: list[_Found]) -> list[_Found]:
+        targets: dict[str, _Found] = {}
+        for item in found:
+            if item[0] not in targets or item[1:3] < targets[item[0]][1:3]:
+                targets[item[0]] = item
+        return list(targets.values())
 
     for (address, path), found in references.items():
         source_type = types[address]
         if link_rules.joins(source_type):
-            for item in found:
+            for item in first(found):
                 for rule in link_rules.rules(source_type, path, types[item[0]]):
-                    for other in references.get((address, rule.via), []) if rule.via else []:
+                    for other in first(references.get((address, rule.via), [])):
                         if other[0] != item[0]:
                             ruled.add(frozenset((other[0], item[0])))
+                            ruled_ordered.add((other[0], item[0]))
+                            # Every pair a joining part makes stays, so stop before it is too many.
+                            if len(ruled_ordered) - len(alone) > MAX_CONNECTIONS:
+                                raise CaptureError(
+                                    f"A design can have at most {MAX_CONNECTIONS:,} links; "
+                                    "this one has more"
+                                )
                             rank = max(item[1], other[1])
                             add(other[0], item[0], rule.kind, (item[0], rank, *item[2:]), True)
             continue
@@ -1347,6 +1368,7 @@ def _links(
             for rule in matched:
                 ends = (target, address) if rule.turned else (address, target)
                 ruled.add(frozenset(ends))
+                ruled_ordered.add(ends)
                 if rule.alone:
                     alone.add(ends)
                 add(*ends, rule.kind, item, True)
@@ -1357,23 +1379,28 @@ def _links(
             else:
                 add(address, target, "unknown", item, False)
 
-    senders: dict[str, set[str]] = {}
-    for source, target, kind in best:
-        if kind == "sends_to":
-            senders.setdefault(target, set()).add(source)
+    # Targets that get requests from a link that is not only a fallback, such as a rule.
+    sent = {
+        target
+        for source, target, kind in best
+        if kind == "sends_to" and (source, target) not in alone
+    }
     # A reference of unknown meaning adds nothing where the same parts have a link with a kind.
     known = {key[:2] for key in best if key[2] != "unknown"}
 
     def dropped_link(key: tuple[str, str, LinkKind], by_rule: bool) -> bool:
-        return not by_rule and (
-            frozenset(key[:2]) in ruled or (key[2] == "unknown" and key[:2] in known)
-        )
+        if by_rule:
+            return False
+        if key[2] == "unknown":
+            return frozenset(key[:2]) in ruled or key[:2] in known
+        # A link worked out from a reference only adds nothing where a rule links the same way.
+        return key[:2] in ruled_ordered
 
     kept = sorted(
         key
         for key, (_, _, _, by_rule) in best.items()
         if not dropped_link(key, by_rule)
-        and not (key[2] == "sends_to" and key[:2] in alone and len(senders[key[1]]) > 1)
+        and not (key[2] == "sends_to" and key[:2] in alone and key[1] in sent)
     )
     pairs = Counter(key[:2] for key in kept)
     dropped: dict[tuple[str, str], tuple[int, int, str]] = {}
