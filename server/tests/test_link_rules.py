@@ -2,10 +2,7 @@ import pytest
 
 from archmorph.capture import CaptureError, capture_terraform
 from archmorph.link_rules import MAX_NAME, RULES, _rules_for
-<<<<<<< HEAD
 from archmorph.stress import Failure, analyze_failure
-=======
->>>>>>> origin/main
 
 
 def links(text: str) -> set[tuple[str, str, str, str]]:
@@ -384,7 +381,6 @@ resource "aws_sns_topic_subscription" "send" {
     assert (link.kind, link.evidence.source) == ("sends_to", "main.tf:7")
 
 
-<<<<<<< HEAD
 def kinds(text: str) -> set[tuple[str, str, str]]:
     return {(source, kind, target) for source, kind, target, _ in links(text)}
 
@@ -544,8 +540,6 @@ resource "google_cloud_run_v2_service" "shop" {
     assert result.unknown == []
 
 
-=======
->>>>>>> origin/main
 def test_a_very_long_path_is_not_kept_in_memory() -> None:
     before = _rules_for.cache_info().currsize
     found = links(f"""

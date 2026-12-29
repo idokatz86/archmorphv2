@@ -64,7 +64,6 @@ RULES: tuple[Rule, ...] = (
     Rule("aws_ecs_service", "task_definition", "aws_ecs_task_definition", "needs"),
     Rule("aws_lambda_event_source_mapping", "function_name", "aws_lambda_function", "needs"),
     Rule("aws_lambda_event_source_mapping", "event_source_arn", "*", "needs"),
-<<<<<<< HEAD
     Rule("aws_elb", "instances", "aws_instance", S),
     Rule("aws_autoscaling_group", "load_balancers", "aws_elb", S, turned=True),
     # Amazon API Gateway: API, route, integration, then what runs
@@ -117,8 +116,6 @@ RULES: tuple[Rule, ...] = (
     Rule("aws_s3_bucket_notification", "lambda_function.lambda_function_arn", "*", S, via="bucket"),
     Rule("aws_s3_bucket_notification", "queue.queue_arn", "*", S, via="bucket"),
     Rule("aws_s3_bucket_notification", "topic.topic_arn", "*", S, via="bucket"),
-=======
->>>>>>> origin/main
     # Azure load balancer: load balancer, rule, address pool, network interface, machine
     Rule("azurerm_lb_rule", "loadbalancer_id", "azurerm_lb", S, turned=True),
     Rule("azurerm_lb_rule", "backend_address_pool_ids", "azurerm_lb_backend_address_pool", S),
@@ -174,7 +171,6 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule("azurerm_cdn_frontdoor_origin", "host_name", "*", S),
     Rule("azurerm_cdn_frontdoor_*", "cdn_frontdoor_profile_id", "azurerm_cdn_frontdoor_profile", P),
-<<<<<<< HEAD
     # Azure Application Gateway, API Management, Traffic Manager, DNS and events
     Rule("azurerm_application_gateway", "backend_address_pool.fqdns", "*", S),
     Rule(
@@ -212,8 +208,6 @@ RULES: tuple[Rule, ...] = (
     Rule("azurerm_dns_*_record", "target_resource_id", "*", S),
     Rule("azurerm_dns_*_record", "zone_name", "azurerm_dns_zone", P),
     Rule("azurerm_eventgrid_*subscription", "*endpoint*", "*", S, via="scope"),
-=======
->>>>>>> origin/main
     # Google Cloud: forwarding rule, proxy, URL map, backend service, group, then what runs
     Rule("google_compute_*forwarding_rule", "target", "google_compute_*target_*", S),
     Rule(
@@ -247,7 +241,6 @@ RULES: tuple[Rule, ...] = (
         S,
     ),
     Rule("google_compute_instance_group", "instances", "google_compute_instance", S),
-<<<<<<< HEAD
     Rule("google_compute_backend_bucket", "bucket_name", "google_storage_bucket", S),
     Rule("google_compute_target_pool", "instances", "google_compute_instance", S),
     # Google Cloud DNS and events
@@ -261,9 +254,6 @@ RULES: tuple[Rule, ...] = (
     Rule("google_eventarc_trigger", "destination.cloud_run_service.service", "*", S),
     Rule("google_cloud_scheduler_job", "http_target.uri", "*", S),
     Rule("google_cloud_scheduler_job", "pubsub_target.topic_name", "google_pubsub_topic", S),
-=======
-    Rule("google_pubsub_subscription", "topic", "google_pubsub_topic", S, turned=True),
->>>>>>> origin/main
     # Placement: networks, subnets, resource groups, clusters, namespaces and servers
     Rule("*", "vpc_id", "aws_vpc", P),
     Rule("*", "*subnet_id", "aws_subnet", P),
@@ -283,10 +273,7 @@ RULES: tuple[Rule, ...] = (
         "azurerm_kubernetes_cluster",
         P,
     ),
-<<<<<<< HEAD
     Rule("azurerm_key_vault_*", "key_vault_id", "azurerm_key_vault", P),
-=======
->>>>>>> origin/main
     Rule("*", "namespace_id", "azurerm_*namespace", P),
     Rule("*", "namespace_name", "azurerm_*namespace", P),
     Rule("*", "topic_id", "azurerm_servicebus_topic", P),
@@ -355,7 +342,6 @@ def infer_needs(source: str, target: str) -> bool:
     )
 
 
-<<<<<<< HEAD
 def _current_name(kind: str) -> str:
     """Terraform still accepts the older names of the AWS load balancer types."""
     return "aws_lb" + kind.removeprefix("aws_alb") if kind.startswith("aws_alb") else kind
@@ -364,10 +350,6 @@ def _current_name(kind: str) -> str:
 @lru_cache(maxsize=4096)
 def _rules_for(source: str, path: str) -> tuple[Rule, ...]:
     source = _current_name(source)
-=======
-@lru_cache(maxsize=4096)
-def _rules_for(source: str, path: str) -> tuple[Rule, ...]:
->>>>>>> origin/main
     return tuple(
         rule for rule in RULES if fnmatchcase(source, rule.source) and fnmatchcase(path, rule.path)
     )
@@ -377,18 +359,12 @@ def rules(source: str, path: str, target: str) -> list[Rule]:
     """Return every rule for a reference from ``source`` to ``target`` in ``path``."""
     if len(source) > MAX_NAME or len(path) > MAX_NAME:
         return []  # No real name is this long, and the cache would keep it.
-<<<<<<< HEAD
     target = _current_name(target)
-=======
->>>>>>> origin/main
     return [rule for rule in _rules_for(source, path) if fnmatchcase(target, rule.target)]
 
 
 @lru_cache(maxsize=4096)
 def joins(source: str) -> bool:
     """True when the type only joins two other parts and has no links of its own."""
-<<<<<<< HEAD
     source = _current_name(source)
-=======
->>>>>>> origin/main
     return any(rule.via and fnmatchcase(source, rule.source) for rule in RULES)
