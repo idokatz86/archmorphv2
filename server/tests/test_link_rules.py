@@ -202,3 +202,11 @@ resource "aws_s3_bucket_policy" "logs" { bucket = aws_s3_bucket.logs.id }
         ("aws_lambda_function.api", "needs", "aws_sqs_queue.jobs", "inferred"),
         ("aws_s3_bucket_policy.logs", "unknown", "aws_s3_bucket.logs", "observed"),
     }
+
+
+def test_identity_and_permissions_keep_the_meaning_of_a_link_without_kind() -> None:
+    found = links("""
+resource "aws_iam_role" "app" {}
+resource "aws_lambda_function" "app" { role = aws_iam_role.app.arn }
+""")
+    assert found == {("aws_lambda_function.app", "needs", "aws_iam_role.app", "inferred")}

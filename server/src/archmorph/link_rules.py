@@ -202,9 +202,17 @@ _PRODUCTS = {
 }
 
 
+# Identity and permissions have no kind yet, so a link to them stays as in a design without kind.
+_IDENTITY = ("aws_iam_*", "*_iam_*", "azurerm_role_*", "google_service_account*")
+
+
 @lru_cache(maxsize=4096)
 def _role(kind: str) -> str:
     capability = lookup_terraform_type(kind)
+    if (capability is not None and capability.name == "workload_identity") or any(
+        fnmatchcase(kind, pattern) for pattern in _IDENTITY
+    ):
+        return "identity"
     if capability is not None:
         if capability.name in _RUNS:
             return "runs"
@@ -214,8 +222,13 @@ def _role(kind: str) -> str:
 
 
 def infer_needs(source: str, target: str) -> bool:
-    """True when a part that runs something refers to a part it most likely cannot work without."""
-    return _role(source) == "runs" and _role(target) in ("runs", "needed")
+    """True when a part that runs something refers to a part it most likely cannot work without.
+
+    A link to an identity or permission is also ``needs``, marked as inferred, as before.
+    """
+    return _role(target) == "identity" or (
+        _role(source) == "runs" and _role(target) in ("runs", "needed")
+    )
 
 
 @lru_cache(maxsize=4096)

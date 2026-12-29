@@ -1345,16 +1345,24 @@ def _links(
     for source, target, kind in best:
         if kind == "sends_to":
             senders.setdefault(target, set()).add(source)
+    # A reference of unknown meaning adds nothing where the same parts have a link with a kind.
+    known = {key[:2] for key in best if key[2] != "unknown"}
+
+    def dropped_link(key: tuple[str, str, LinkKind], by_rule: bool) -> bool:
+        return not by_rule and (
+            frozenset(key[:2]) in ruled or (key[2] == "unknown" and key[:2] in known)
+        )
+
     kept = sorted(
         key
         for key, (_, _, _, by_rule) in best.items()
-        if (by_rule or frozenset(key[:2]) not in ruled)
+        if not dropped_link(key, by_rule)
         and not (key[2] == "sends_to" and key[:2] in alone and len(senders[key[1]]) > 1)
     )
     pairs = Counter(key[:2] for key in kept)
     dropped: dict[tuple[str, str], tuple[int, int, str]] = {}
-    for (source, target, _), (rank, line, evidence, by_rule) in sorted(best.items()):
-        if not by_rule and frozenset((source, target)) in ruled:
+    for (source, target, kind), (rank, line, evidence, by_rule) in sorted(best.items()):
+        if dropped_link((source, target, kind), by_rule):
             dropped[(source, target)] = min(
                 dropped.get((source, target), (rank, line, evidence)), (rank, line, evidence)
             )

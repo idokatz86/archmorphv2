@@ -178,7 +178,7 @@ test("asks all three test questions against the server", async ({ page }, testIn
   await pickPart(page, "Shop");
   await expect(
     panel.getByRole("heading", {
-      name: "If Shop is taken over, an attacker could reach 4 other parts, and 3 of them hold something sensitive.",
+      name: "If Shop is taken over, an attacker could reach 3 other parts, and 3 of them hold something sensitive. We cannot tell for 1 more part.",
     }),
   ).toBeVisible();
   await expect(panel.getByRole("region", { name: "Holds something sensitive" })).toBeVisible();
@@ -196,12 +196,9 @@ test("asks all three test questions against the server", async ({ page }, testIn
   ).toBeVisible();
   await panel.getByText("What this does not check").click();
   await expect(panel.getByText(/multiplier is passed on unchanged/)).toBeVisible();
-  await expect(panel.getByRole("region", { name: "May also receive this traffic" })).toBeVisible();
+  // The shop only names the front door in depends_on, which says nothing about requests.
+  await expect(panel.getByRole("region", { name: "May also receive this traffic" })).toHaveCount(0);
   await shot("traffic");
-  await panel.getByRole("button", { name: "Test from Shop" }).click();
-  await expect(
-    panel.getByRole("heading", { name: /^If traffic to Shop grows 5 times/ }),
-  ).toBeVisible();
 });
 
 const tools = (page: Page) => page.getByRole("navigation", { name: "System tools" });
