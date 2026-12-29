@@ -1,16 +1,19 @@
 """Check Archmorph against the held-out cases. Run in server/: uv run python ../evals/run.py"""
 
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
+from random_failures import random_cases
 
 from archmorph.app import create_app
 
 HERE = Path(__file__).resolve().parent
 EDGE = ("source", "target")
+RANDOM_SYSTEMS = 1000
 
 
 def graph_of(body: dict[str, Any]) -> dict[str, Any]:
@@ -164,11 +167,18 @@ def run_links(client: TestClient) -> bool:
             for problem in problems:
                 print(f"     {name}: {problem}")
         failed = failed or (bool(wrong) and not pending)
-    return failed
+    cases = random_cases(RANDOM_SYSTEMS)
+    wrong = {c["name"]: p for c in cases if (p := check_links(client, "failure", c))}
+    state = "FAIL" if wrong else "ok  "
+    print(f"{state} random failures: {len(cases) - len(wrong)} of {len(cases)} right")
+    for name, problems in list(wrong.items())[:3]:
+        print(f"     {name}: {problems}")
+    return failed or bool(wrong)
 
 
 def main() -> int:
     client = TestClient(create_app())
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
     names = sorted(path.stem for path in (HERE / "answers").glob("*.json"))
     cases = sorted(path.name for path in (HERE / "cases").iterdir() if path.is_dir())
     failed = not names or names != cases
