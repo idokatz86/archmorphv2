@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from archmorph.graph import (
     MAX_LABEL_LENGTH,
+    MAX_SETTINGS,
     Connection,
     Evidence,
     Graph,
@@ -986,7 +987,7 @@ _SETTINGS: dict[str, _SettingPaths] = {
     },
     "google_redis_instance": {
         ("tier",): ("multi_zone", {"standard_ha": True, "basic": False}),
-        ("engine_version",): ("engine_version", None),
+        ("redis_version",): ("engine_version", None),
     },
 }
 # Inbound rules: where they are, which attributes hold addresses and which hold ports.
@@ -1062,15 +1063,24 @@ def _ports(start: _Literal, end: _Literal) -> str | None:
     return str(start) if start == end else f"{start}-{end}"
 
 
+def _check_settings(count: int, source: str) -> None:
+    if count > MAX_SETTINGS:
+        raise CaptureError(
+            f"{source}: A part can have at most {MAX_SETTINGS:,} settings; this one has {count:,}"
+        )
+
+
 def _rules(
     addresses: list[_Literal],
     addresses_unknown: bool,
     ports: list[str | None],
     source: str,
 ) -> list[Setting]:
+    """One setting for each address range and port. An unknown list becomes one unknown rule."""
     ranges: list[str | None] = [str(value) for value in addresses]
     if addresses_unknown:
         ranges.append(None)
+    _check_settings(len(ranges) * len(ports), source)
     return [
         Setting(name="inbound_rule", value=address, ports=port, source=source)
         for address in ranges
@@ -1095,18 +1105,27 @@ def _rule_settings(kind: str, body: Tree[Any], filename: str, line: int) -> list
                 unknown = unknown or not_plain
         return found, unknown
 
+    def applies(*conditions: tuple[str, Callable[[_Literal], bool]]) -> bool | None:
+        """Whether the rule lets traffic in; None when that is not known.
+
+        A known value that rules the rule out wins over one that is not known.
+        """
+        results = [(value(key), included) for key, included in conditions]
+        if any(known and not included(written) for (known, written), included in results):
+            return False
+        return None if any(not known for (known, _), _ in results) else True
+
     source = f"{filename}:{line}"
+    unknown_rule = [Setting(name="inbound_rule", value=None, ports=None, source=source)]
     if kind in (
         "aws_security_group",
         "aws_security_group_rule",
         "aws_vpc_security_group_ingress_rule",
     ):
         if kind == "aws_security_group_rule":
-            known, rule_type = value("type")
-            if known and rule_type != "ingress":
-                return []
-            if not known:
-                return [Setting(name="inbound_rule", value=None, ports=None, source=source)]
+            ingress = applies(("type", lambda written: written == "ingress"))
+            if not ingress:
+                return [] if ingress is False else unknown_rule
         protocol_key = (
             "ip_protocol" if kind == "aws_vpc_security_group_ingress_rule" else "protocol"
         )
@@ -1123,12 +1142,12 @@ def _rule_settings(kind: str, body: Tree[Any], filename: str, line: int) -> list
         found, unknown = addresses(*keys)
         return _rules(found, unknown, [port], source)
     if kind in ("azurerm_network_security_group", "azurerm_network_security_rule"):
-        for key, wanted in (("direction", "inbound"), ("access", "allow")):
-            known, written = value(key)
-            if not known:
-                return [Setting(name="inbound_rule", value=None, ports=None, source=source)]
-            if str(written).lower() != wanted:
-                return []
+        allowed = applies(
+            ("direction", lambda written: str(written).lower() == "inbound"),
+            ("access", lambda written: str(written).lower() == "allow"),
+        )
+        if not allowed:
+            return [] if allowed is False else unknown_rule
         found, unknown = addresses("source_address_prefix", "source_address_prefixes")
         port_values, ports_unknown = addresses("destination_port_range", "destination_port_ranges")
         ports: list[str | None] = ["all" if str(item) == "*" else str(item) for item in port_values]
@@ -1136,11 +1155,12 @@ def _rule_settings(kind: str, body: Tree[Any], filename: str, line: int) -> list
             ports.append(None)
         return _rules(found, unknown, ports, source)
     # google_compute_firewall: one setting for each source range and each allowed port.
-    known, direction = value("direction")
-    if not known:
-        return [Setting(name="inbound_rule", value=None, ports=None, source=source)]
-    if direction is not None and str(direction).upper() != "INGRESS":
-        return []
+    active = applies(
+        ("direction", lambda written: written is None or str(written).upper() == "INGRESS"),
+        ("disabled", lambda written: written is None or written is False),
+    )
+    if not active:
+        return [] if active is False else unknown_rule
     found, unknown = addresses("source_ranges")
     settings: list[Setting] = []
     for block in _children(body, "block"):
@@ -1153,11 +1173,14 @@ def _rule_settings(kind: str, body: Tree[Any], filename: str, line: int) -> list
         if "ports" in allow:
             port_values, ports_unknown = _literal_list(_value(allow["ports"]))
             ports = [str(item) for item in port_values] + ([None] if ports_unknown else [])
+            if not ports:
+                ports = ["all"]
         else:
             ports = ["all"] if protocol_known else [None]
         if protocol_known and str(protocol).lower() == "all":
             ports = ["all"]
         settings.extend(_rules(found, unknown, ports, f"{filename}:{block.meta.line}"))
+        _check_settings(len(settings), source)
     return settings
 
 
@@ -1213,8 +1236,13 @@ def _settings(kind: str, block: Tree[Any], body: Tree[Any], filename: str) -> li
                 settings.extend(
                     _rule_settings(kind, _children(child, "body")[0], filename, child.meta.line)
                 )
+            _check_settings(len(settings), f"{filename}:{block.meta.line}")
         rule_attribute = _attributes(body).get(_RULE_BLOCKS[kind])
-        if rule_attribute is not None:
+        # A rule list written as an attribute is not read; an empty list holds no rule.
+        items, not_plain = (
+            _literal_list(_value(rule_attribute)) if rule_attribute is not None else ([], False)
+        )
+        if rule_attribute is not None and (items or not_plain):
             settings.append(
                 Setting(
                     name="inbound_rule",

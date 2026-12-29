@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from archmorph.app import create_app
-from archmorph.capture import capture_terraform
+from archmorph.capture import CaptureError, capture_terraform
 from archmorph.compare import compare_graphs
 from archmorph.graph import Graph, Node, Setting
 from archmorph.morph import morph_cloud
@@ -178,7 +178,7 @@ def settings_of(text: str) -> list[tuple[str, Any, str | None, str]]:
         ),
         (
             "google_redis_instance",
-            'tier = "STANDARD_HA"\n  engine_version = "REDIS_7_0"',
+            'tier = "STANDARD_HA"\n  redis_version = "REDIS_7_0"',
             {"multi_zone": True, "engine_version": "REDIS_7_0"},
         ),
     ],
@@ -406,6 +406,70 @@ def test_gcp_firewall_rules() -> None:
     )
 
 
+def test_gcp_firewall_disabled_unknown_and_empty_ports() -> None:
+    disabled = """resource "google_compute_firewall" "fw" {
+  disabled = true
+  direction = var.direction
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+  }
+}"""
+    assert rules(disabled) == []
+    assert rules(disabled.replace("disabled = true", "disabled = var.off")) == [(None, None)]
+    assert rules(
+        """resource "google_compute_firewall" "fw" {
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+    ports = []
+  }
+}"""
+    ) == [("0.0.0.0/0", "all")]
+
+
+def test_azure_known_deny_wins_over_unknown_direction() -> None:
+    assert (
+        rules(
+            """resource "azurerm_network_security_rule" "web" {
+  direction = var.direction
+  access = "Deny"
+  source_address_prefix = "*"
+  destination_port_range = "22"
+}"""
+        )
+        == []
+    )
+
+
+def test_aws_empty_ingress_list_holds_no_rule() -> None:
+    assert rules('resource "aws_security_group" "sg" {\n  ingress = []\n}') == []
+    assert rules('resource "aws_security_group" "sg" {\n  ingress = [{ from_port = 22 }]\n}') == [
+        (None, None)
+    ]
+
+
+def test_rule_expansion_is_limited_before_settings_are_made() -> None:
+    prefixes = ", ".join(f'"10.0.{i}.0/24"' for i in range(20))
+    ports = ", ".join(f'"{1000 + i}"' for i in range(20))
+    rule_block = f"""  security_rule {{
+    direction = "Inbound"
+    access = "Allow"
+    source_address_prefixes = [{prefixes}]
+    destination_port_ranges = [{ports}]
+  }}
+"""
+    with pytest.raises(CaptureError, match="at most 200 settings; this one has 400"):
+        capture_terraform(
+            {"main.tf": f'resource "azurerm_network_security_group" "nsg" {{\n{rule_block}}}\n'}
+        )
+    small = rule_block.replace(f"[{ports}]", '["22", "23", "24", "25", "26"]')
+    with pytest.raises(CaptureError, match="at most 200 settings"):
+        capture_terraform(
+            {"main.tf": f'resource "azurerm_network_security_group" "nsg" {{\n{small * 3}}}\n'}
+        )
+
+
 def node_data(**extra: Any) -> dict[str, Any]:
     return {
         "id": "sg",
@@ -517,6 +581,31 @@ def test_compare_still_shows_a_new_rule_next_to_an_unknown_one() -> None:
 
     assert len(result.nodes.changed) == 1
     assert result.nodes.changed[0].settings[0].after is not None
+
+
+def test_compare_lets_an_unknown_rule_stand_for_many() -> None:
+    result = compare_graphs(
+        graph_with(rule(None, None)),
+        graph_with(rule("0.0.0.0/0", "22"), rule("10.0.0.0/8", "443")),
+    )
+
+    assert result.nodes.changed == []
+
+
+def test_compare_skips_rules_when_a_design_records_no_settings() -> None:
+    old = Graph.model_validate({"nodes": [node_data()]})
+    opened = graph_with(rule("0.0.0.0/0", "22"))
+
+    assert compare_graphs(old, opened).nodes.changed == []
+    assert compare_graphs(opened, old).nodes.changed == []
+
+    database = node_data(
+        id="db", settings=[{"name": "encryption", "value": True, "source": "main.tf:9"}]
+    )
+    old = Graph.model_validate({"nodes": [node_data(), database]})
+    opened = Graph.model_validate({"nodes": [*opened.model_dump(mode="json")["nodes"], database]})
+    [change] = compare_graphs(old, opened).nodes.changed
+    assert change.settings[0].after and change.settings[0].after.value == "0.0.0.0/0"
 
 
 def test_compare_does_not_count_a_partly_known_rule_that_does_not_fit() -> None:

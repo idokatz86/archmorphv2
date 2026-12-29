@@ -50,7 +50,8 @@ def _rule_changes(before: list[Setting], after: list[Setting]) -> list[SettingCh
     """Compare inbound rules as sets. A rule that only became known or unknown is no change.
 
     A known rule that appears is not reported when the old version had a rule that is not
-    known and could be the same one, and the same the other way round.
+    known and could be the same one, and the same the other way round. A rule that is not
+    known may stand for any number of rules, such as a list held in a variable.
     """
 
     def split(
@@ -72,26 +73,17 @@ def _rule_changes(before: list[Setting], after: list[Setting]) -> list[SettingCh
     known_after, unknown_after, first_after = split(after)
 
     def remaining(changes: Counter[_RuleKey], spare: Counter[_RuleKey]) -> list[_RuleKey]:
-        result = []
-        candidates = sorted(spare, key=lambda key: (key.count(None), repr(key)))
-        for key in sorted(changes.elements(), key=repr):
-            match = next(
-                (
-                    candidate
-                    for candidate in candidates
-                    if spare[candidate] > 0
-                    and all(
-                        part is None or part == known
-                        for part, known in zip(candidate, key, strict=True)
-                    )
-                ),
-                None,
+        return [
+            key
+            for key in sorted(changes.elements(), key=repr)
+            if not any(
+                all(
+                    part is None or part == known
+                    for part, known in zip(candidate, key, strict=True)
+                )
+                for candidate in spare
             )
-            if match is None:
-                result.append(key)
-            else:
-                spare[match] -= 1
-        return result
+        ]
 
     added = remaining(known_after - known_before, unknown_before - unknown_after)
     removed = remaining(known_before - known_after, unknown_after - unknown_before)
@@ -104,8 +96,12 @@ def _rule_changes(before: list[Setting], after: list[Setting]) -> list[SettingCh
     ]
 
 
-def _setting_changes(old: Node, new: Node) -> list[SettingChange]:
-    """List settings whose known value changed. A setting that is missing is not known."""
+def _setting_changes(old: Node, new: Node, rules_known: bool) -> list[SettingChange]:
+    """List settings whose known value changed. A setting that is missing is not known.
+
+    Inbound rules are compared only when both designs record settings: a part with no rule
+    is then closed, not unknown.
+    """
     before = {setting.name: setting for setting in old.settings if setting.name != "inbound_rule"}
     after = {setting.name: setting for setting in new.settings if setting.name != "inbound_rule"}
     changes = [
@@ -116,6 +112,8 @@ def _setting_changes(old: Node, new: Node) -> list[SettingChange]:
         and (type(before[name].value), before[name].value)
         != (type(after[name].value), after[name].value)
     ]
+    if not rules_known:
+        return changes
     rules = _rule_changes(
         [setting for setting in old.settings if setting.name == "inbound_rule"],
         [setting for setting in new.settings if setting.name == "inbound_rule"],
@@ -161,6 +159,11 @@ def compare_graphs(before: Graph, after: Graph) -> CompareResult:
     before_connections = {connection.id: connection for connection in before.connections}
     after_connections = {connection.id: connection for connection in after.connections}
 
+    # A design with no setting at all, such as one saved before settings were read, did not
+    # record its inbound rules; it does not say they were closed.
+    rules_known = any(node.settings for node in before.nodes) and any(
+        node.settings for node in after.nodes
+    )
     changed_nodes: list[NodeChange] = []
     unchanged_nodes = 0
     evidence_changes: list[EvidenceChange] = []
@@ -173,7 +176,7 @@ def compare_graphs(before: Graph, after: Graph) -> CompareResult:
             if field not in {"id", "evidence", "settings"}
             if not _same_field(field, old, new)
         }
-        settings = _setting_changes(old, new)
+        settings = _setting_changes(old, new, rules_known)
         if fields or settings:
             changed_nodes.append(NodeChange(id=node_id, fields=fields, settings=settings))
         else:
