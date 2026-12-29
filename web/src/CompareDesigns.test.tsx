@@ -362,3 +362,43 @@ test("a new part that is open to the internet comes first, with a warning", asyn
   expect(names[0]).toContain("Firewall: now open to the internet on port 22");
   expect(names.join()).not.toContain("10.0.0.0/8");
 });
+
+test("a changed part newly open to the internet comes before added and removed parts", async () => {
+  const part = (id: string) => ({ ...graph.nodes[0], id, name: id });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: {
+          added: [part("queue")],
+          removed: [part("cache")],
+          changed: [
+            {
+              id: "a",
+              fields: {},
+              settings: [
+                {
+                  name: "inbound_rule",
+                  before: null,
+                  after: {
+                    name: "inbound_rule",
+                    value: "0.0.0.0/0",
+                    ports: "22",
+                    source: "main.tf",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  render(<CompareDesigns original={graph} variant={graph} onSelect={() => {}} />);
+  await screen.findByRole("region", { name: "Changed" });
+  const sections = [...document.querySelectorAll(".comparison-results section")].map((section) =>
+    section.getAttribute("aria-label"),
+  );
+  expect(sections).toEqual(["Changed", "Added", "Removed"]);
+});

@@ -250,6 +250,10 @@ export function CompareDesigns({
   const added = [...(result?.nodes.added ?? [])].sort(
     (a, b) => Number(openings(b).length > 0) - Number(openings(a).length > 0),
   );
+  // A part newly open to the internet comes first, even when it is only changed.
+  const changedFirst =
+    changed.some(({ settings }) => settings.some((reason) => reason.warning)) &&
+    !added.some((node) => openings(node).length > 0);
   const changedConnections = [...connectionFields].map(([id, fields]) => ({ id, fields }));
   const connectionById = new Map(
     [...original.connections, ...variant.connections].map((connection) => [
@@ -261,6 +265,45 @@ export function CompareDesigns({
     (result?.connections.added.length ?? 0) +
     (result?.connections.removed.length ?? 0) +
     changedConnections.length;
+
+  const changedSection = changed.length > 0 && (
+    <section aria-label="Changed">
+      <h4>Changed</h4>
+      <ul className="answer-list">
+        {changed.map(({ id, fields, settings }) => {
+          const { before, after } = fields.kind ?? {};
+          const swapped = typeof before === "string" && typeof after === "string";
+          return (
+            <Part
+              key={id}
+              name={afterName(id)}
+              product={
+                swapped ? (
+                  <Swap before={before} after={after} catalog={catalog} />
+                ) : (
+                  <PartProduct node={nodeById.get(id)} catalog={catalog} />
+                )
+              }
+              reasons={[
+                ...settings.filter((reason) => reason.warning),
+                ...Object.entries(fields)
+                  .filter(([field]) => !swapped || (field !== "kind" && field !== "provider"))
+                  .map(([field, value]) => ({ text: describe(field, value) })),
+                ...settings.filter((reason) => !reason.warning),
+              ]}
+              onOpen={() => onSelect(id, inVariant.has(id) ? "variant" : "original")}
+            >
+              <details>
+                <summary>Details</summary>
+                <p>ID: {id}</p>
+                <Values fields={fields} />
+              </details>
+            </Part>
+          );
+        })}
+      </ul>
+    </section>
+  );
 
   async function compare() {
     const current = ++sequence.current;
@@ -316,6 +359,7 @@ export function CompareDesigns({
           <h4 className="answer-sentence">
             {sentence(added.length, result.nodes.removed.length, changed.length)}
           </h4>
+          {changedFirst && changedSection}
           {added.length > 0 && (
             <section aria-label="Added">
               <h4>Added</h4>
@@ -367,46 +411,7 @@ export function CompareDesigns({
               </ul>
             </section>
           )}
-          {changed.length > 0 && (
-            <section aria-label="Changed">
-              <h4>Changed</h4>
-              <ul className="answer-list">
-                {changed.map(({ id, fields, settings }) => {
-                  const { before, after } = fields.kind ?? {};
-                  const swapped = typeof before === "string" && typeof after === "string";
-                  return (
-                    <Part
-                      key={id}
-                      name={afterName(id)}
-                      product={
-                        swapped ? (
-                          <Swap before={before} after={after} catalog={catalog} />
-                        ) : (
-                          <PartProduct node={nodeById.get(id)} catalog={catalog} />
-                        )
-                      }
-                      reasons={[
-                        ...settings.filter((reason) => reason.warning),
-                        ...Object.entries(fields)
-                          .filter(
-                            ([field]) => !swapped || (field !== "kind" && field !== "provider"),
-                          )
-                          .map(([field, value]) => ({ text: describe(field, value) })),
-                        ...settings.filter((reason) => !reason.warning),
-                      ]}
-                      onOpen={() => onSelect(id, inVariant.has(id) ? "variant" : "original")}
-                    >
-                      <details>
-                        <summary>Details</summary>
-                        <p>ID: {id}</p>
-                        <Values fields={fields} />
-                      </details>
-                    </Part>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
+          {!changedFirst && changedSection}
           {connectionCount > 0 && (
             <section aria-label="Connections">
               <h4>Connections</h4>
