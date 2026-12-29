@@ -1343,9 +1343,22 @@ def _links(
                 targets[item[0]] = item
         return list(targets.values())
 
+    # A joining part whose other side is not in the files keeps ordinary links.
+    joining = {
+        address
+        for (address, path), found in references.items()
+        if link_rules.joins(types[address])
+        and any(
+            rule.via
+            and any(other[0] != item[0] for other in references.get((address, rule.via), []))
+            for item in found
+            for rule in link_rules.rules(types[address], path, types[item[0]])
+        )
+    }
+
     for (address, path), found in references.items():
         source_type = types[address]
-        if link_rules.joins(source_type):
+        if address in joining:
             for item in first(found):
                 for rule in link_rules.rules(source_type, path, types[item[0]]):
                     for other in first(references.get((address, rule.via), [])):

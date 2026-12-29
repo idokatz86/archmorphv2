@@ -548,3 +548,71 @@ resource "aws_subnet" "app" {{ {"x" * (MAX_NAME + 1)}vpc_id = aws_vpc.net.id }}
 """)
     assert found == {("aws_subnet.app", "unknown", "aws_vpc.net", "observed")}
     assert _rules_for.cache_info().currsize == before
+
+
+def test_a_code_that_proves_a_domain_is_not_a_route() -> None:
+    assert kinds("""
+resource "aws_ses_domain_identity" "shop" {}
+resource "aws_eip" "shop" {}
+resource "aws_route53_record" "proof" {
+  type    = "TXT"
+  records = [aws_ses_domain_identity.shop.verification_token]
+}
+resource "aws_route53_record" "www" { records = [aws_eip.shop.public_ip] }
+""") == {
+        ("aws_route53_record.proof", "unknown", "aws_ses_domain_identity.shop"),
+        ("aws_route53_record.www", "sends_to", "aws_eip.shop"),
+    }
+
+
+def test_an_api_management_backend_is_not_used_only_because_it_is_registered() -> None:
+    assert kinds("""
+resource "azurerm_api_management" "apis" {}
+resource "azurerm_linux_web_app" "shop" {}
+resource "azurerm_api_management_backend" "shop" {
+  api_management_name = azurerm_api_management.apis.name
+  url                 = azurerm_linux_web_app.shop.default_hostname
+}
+""") == {
+        ("azurerm_api_management_backend.shop", "placed_in", "azurerm_api_management.apis"),
+        ("azurerm_api_management_backend.shop", "sends_to", "azurerm_linux_web_app.shop"),
+    }
+
+
+def test_event_grid_topics_send_to_what_their_subscription_names() -> None:
+    assert kinds("""
+resource "azurerm_eventgrid_system_topic" "files" {}
+resource "azurerm_servicebus_queue" "new" {}
+resource "azurerm_eventgrid_system_topic_event_subscription" "new" {
+  system_topic                  = azurerm_eventgrid_system_topic.files.name
+  service_bus_queue_endpoint_id = azurerm_servicebus_queue.new.id
+}
+""") == {("azurerm_eventgrid_system_topic.files", "sends_to", "azurerm_servicebus_queue.new")}
+
+
+def test_a_joining_part_with_one_known_side_keeps_an_unknown_link() -> None:
+    assert kinds("""
+resource "aws_sns_topic" "paid" {}
+resource "aws_sns_topic_subscription" "mail" {
+  topic_arn = aws_sns_topic.paid.arn
+  endpoint  = "orders@example.com"
+}
+""") == {("aws_sns_topic_subscription.mail", "unknown", "aws_sns_topic.paid")}
+
+
+def test_a_scheduler_keeps_nothing_so_its_job_fails_with_its_only_target() -> None:
+    graph = capture_terraform(
+        {
+            "main.tf": """resource "google_cloud_scheduler_job" "night" {
+  http_target { uri = google_cloud_run_v2_service.report.uri }
+}
+resource "google_cloud_run_v2_service" "report" {}
+"""
+        }
+    )
+    failure = Failure(type="node", value="google_cloud_run_v2_service.report")
+    affected = analyze_failure(graph, failure).affected
+    assert {effect.node_id: effect.status for effect in affected} == {
+        "google_cloud_run_v2_service.report": "failed",
+        "google_cloud_scheduler_job.night": "failed",
+    }

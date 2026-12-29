@@ -5,10 +5,11 @@ Each row reads: a ``source`` resource that refers to a ``target`` resource in th
 ``default_action.target_group_arn``. ``*`` in a type or path matches any text. ``turned``
 means that Terraform points against the request, so the link goes from target to source.
 
-``via`` is set for a part that only joins two others, such as an attachment: the link then
-goes from the part named in ``via`` to the part named in ``path``, and the joining part has
-no links of its own. ``alone`` keeps a link only when no other link sends requests to its
-target, such as an address pool without a rule, which hangs directly under its load balancer.
+``via`` is set for a part that only joins two others, such as an attachment: the link then goes
+from the part named in ``via`` to the part named in ``path``, and the joining part has no links
+of its own, unless one of the two is not in the files. ``alone`` keeps a link only when no other
+link sends requests to its target, such as an address pool without a rule, which hangs directly
+under its load balancer.
 """
 
 from fnmatch import fnmatchcase
@@ -33,7 +34,33 @@ MAX_NAME = 256
 S: LinkKind = "sends_to"
 P: LinkKind = "placed_in"
 
+# What a DNS record can send people to. Other values, such as a code that proves who owns a
+# domain, are not a route.
+_NAMED = (
+    "aws_apigatewayv2_*",
+    "aws_api_gateway_*",
+    "aws_cloudfront_distribution",
+    "aws_eip",
+    "aws_elb",
+    "aws_globalaccelerator_accelerator",
+    "aws_instance",
+    "aws_lb",
+    "azurerm_*function_app",
+    "azurerm_*web_app",
+    "azurerm_application_gateway",
+    "azurerm_cdn_frontdoor_endpoint",
+    "azurerm_container_app",
+    "azurerm_public_ip",
+    "azurerm_traffic_manager_profile",
+    "google_cloud_run_*",
+    "google_compute_*address",
+    "google_compute_instance",
+)
+
 RULES: tuple[Rule, ...] = (
+    *(Rule("aws_route53_record", "records", target, S) for target in _NAMED),
+    *(Rule("azurerm_dns_*_record", "record", target, S) for target in _NAMED),
+    *(Rule("google_dns_record_set", "rrdatas", target, S) for target in _NAMED),
     # AWS load balancer: load balancer, listener, listener rule, target group, then what runs
     Rule("aws_lb_listener", "load_balancer_arn", "aws_lb", S, turned=True),
     Rule("aws_lb_listener", "default_action.target_group_arn", "aws_lb_target_group", S),
@@ -110,7 +137,6 @@ RULES: tuple[Rule, ...] = (
     # Amazon CloudFront, DNS and events
     Rule("aws_cloudfront_distribution", "origin.domain_name", "*", S),
     Rule("aws_route53_record", "alias.name", "*", S),
-    Rule("aws_route53_record", "records", "*", S),
     Rule("aws_route53_record", "zone_id", "aws_route53_zone", P),
     Rule("aws_cloudwatch_event_target", "arn", "*", S, via="rule"),
     Rule("aws_s3_bucket_notification", "lambda_function.lambda_function_arn", "*", S, via="bucket"),
@@ -199,15 +225,20 @@ RULES: tuple[Rule, ...] = (
         "azurerm_api_management_backend",
         "api_management_name",
         "azurerm_api_management",
-        S,
-        turned=True,
+        P,
     ),
     Rule("azurerm_api_management_backend", "url", "*", S),
     Rule("azurerm_traffic_manager_azure_endpoint", "target_resource_id", "*", S, via="profile_id"),
-    Rule("azurerm_dns_*_record", "record", "*", S),
     Rule("azurerm_dns_*_record", "target_resource_id", "*", S),
     Rule("azurerm_dns_*_record", "zone_name", "azurerm_dns_zone", P),
-    Rule("azurerm_eventgrid_*subscription", "*endpoint*", "*", S, via="scope"),
+    Rule("azurerm_eventgrid_event_subscription", "*endpoint*", "*", S, via="scope"),
+    Rule(
+        "azurerm_eventgrid_system_topic_event_subscription",
+        "*endpoint*",
+        "*",
+        S,
+        via="system_topic",
+    ),
     # Google Cloud: forwarding rule, proxy, URL map, backend service, group, then what runs
     Rule("google_compute_*forwarding_rule", "target", "google_compute_*target_*", S),
     Rule(
@@ -244,7 +275,6 @@ RULES: tuple[Rule, ...] = (
     Rule("google_compute_backend_bucket", "bucket_name", "google_storage_bucket", S),
     Rule("google_compute_target_pool", "instances", "google_compute_instance", S),
     # Google Cloud DNS and events
-    Rule("google_dns_record_set", "rrdatas", "*", S),
     Rule("google_dns_record_set", "managed_zone", "google_dns_managed_zone", P),
     Rule("google_pubsub_subscription", "topic", "google_pubsub_topic", S, turned=True),
     Rule("google_pubsub_subscription", "push_config.push_endpoint", "*", S),
