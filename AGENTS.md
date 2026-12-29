@@ -24,9 +24,21 @@ uv run scripts/validate_agents.py
 uv run --no-project --with pytest==9.2.0 --with 'pyyaml>=6,<7' pytest scripts/tests
 ```
 
+## Before you write
+
+Write only what the task needs, and all of it.
+
+1. List every place the change must reach: callers, both sides of the API, tests, saved designs, documentation.
+2. Use what is already here. Then the standard library or the browser. Then an installed package. Write your own code last.
+3. Add no option, layer, format or field that the issue does not ask for. If the task seems to need one, say so in the pull request and leave it out. Never store data inside a text that is meant for people.
+4. Fix a cause once, where it starts, not in each place where it shows.
+5. Prefer deleting to adding. A new service, database, framework or abstraction needs a reason written in the issue.
+6. In the pull request, name what you left out and what you could not check.
+
+Never save code on checks of untrusted input, error handling, security, accessibility, or the test for new logic.
+
 ## Rules
 
-- **Stay simple.** Prefer deleting to adding. No new service, database, framework or abstraction without a reason written in the issue.
 - **One place for logic.** Web, REST, MCP and A2A call the same operations.
 - **One module per feature.** A server feature is a module with a `router`. `create_app` finds it, so do not edit `app.py`.
 - **Evidence.** Every fact in the graph records its source and whether it was observed, inferred or stated by the user.
@@ -53,3 +65,5 @@ If your task needs a change there, say so in the pull request and keep it separa
 ## Knowledge
 
 Agents are in `.github/agents/` and shared knowledge is in `.github/skills/`. Skills carry a `last-verified` date. If a fact matters and may have changed, check its source.
+
+"Before you write" is inspired by [Ponytail](https://github.com/DietrichGebert/ponytail), and the way Bug Master and QA Master handle random failures by [Matt Pocock's skills](https://github.com/mattpocock/skills). Both are MIT licensed. The words are ours.
