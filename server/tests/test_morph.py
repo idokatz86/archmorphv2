@@ -294,7 +294,7 @@ def test_mariadb_moves_to_mysql_and_says_that_it_is_different() -> None:
     )
     assert entry.differences[0].startswith("MariaDB and MySQL are different products")
     assert any(source.startswith("https://mariadb.com/") for source in entry.sources)
-    assert any("learn.microsoft.com" in source for source in entry.sources)
+    assert any(source.startswith("https://learn.microsoft.com/") for source in entry.sources)
     assert morph_cloud(database("oracle-ee"), "azure").report.entries[0].sources == []
 
 
