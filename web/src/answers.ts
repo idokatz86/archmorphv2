@@ -520,6 +520,21 @@ export type MorphEntry = {
   verdict: string;
   differences: string[];
   location_required: boolean;
+  settings_to_set?: string[];
+};
+
+/** Plain words for each setting a part can carry. */
+export const settingWords: Record<string, string> = {
+  inbound_rule: "firewall rules",
+  public_access: "public access",
+  encryption: "encryption",
+  deletion_protection: "deletion protection",
+  backup_retention_days: "backup retention",
+  multi_zone: "multiple zones",
+  engine: "engine",
+  engine_version: "engine version",
+  size: "size",
+  copies: "number of copies",
 };
 
 export const cloudNames: Record<string, string> = {
@@ -550,13 +565,22 @@ export function changeSummary(
     );
     const target = variant.cloud ?? nodes.get(moved[0]?.node_id ?? "")?.provider ?? fallbackCloud;
     const cloud = cloudNames[target] ?? target;
-    const line = (entry: MorphEntry, reason: string, notes: string[] = []): Line => ({
-      id: entry.node_id,
-      name: name(entry.node_id),
-      reason,
-      notes: inferredPart(entry.node_id) ? [...notes, inferredPartNote] : notes,
-      path: [entry.node_id],
-    });
+    const line = (entry: MorphEntry, reason: string, notes: string[] = []): Line => {
+      const settings = moved.includes(entry) ? (entry.settings_to_set ?? []) : [];
+      const all = settings.length
+        ? [
+            ...notes,
+            `Set again in ${cloud}: ${settings.map((setting) => settingWords[setting] ?? setting.replaceAll("_", " ")).join(", ")}`,
+          ]
+        : notes;
+      return {
+        id: entry.node_id,
+        name: name(entry.node_id),
+        reason,
+        notes: inferredPart(entry.node_id) ? [...all, inferredPartNote] : all,
+        path: [entry.node_id],
+      };
+    };
     const unsupported = entries.filter((entry) => entry.verdict === "unsupported");
     const total = entries.length;
     const u = unsupported.length;

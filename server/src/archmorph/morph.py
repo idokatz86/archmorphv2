@@ -1,10 +1,10 @@
 from typing import Literal
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from archmorph.catalog import Cloud, resolve_terraform_type
-from archmorph.graph import MAX_SOURCE_LENGTH, Evidence, Graph
+from archmorph.graph import MAX_SOURCE_LENGTH, Evidence, Graph, SettingName
 
 router = APIRouter(prefix="/api/morph", tags=["morph"])
 
@@ -25,6 +25,11 @@ class MorphEntry(BaseModel):
     verdict: Verdict
     differences: list[str]
     location_required: bool
+    settings_to_set: list[SettingName] = Field(
+        default_factory=list,
+        description="Settings the part had that are not copied to the new cloud. "
+        "Set them again there.",
+    )
 
 
 class MorphReport(BaseModel):
@@ -65,6 +70,7 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
         verdict: Verdict
         differences: list[str] = []
         location_required = False
+        settings_to_set: list[SettingName] = []
 
         if node.provider == target_cloud:
             verdict = "unchanged"
@@ -85,6 +91,8 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             node.provider = target_cloud
             node.region = None
             node.zones = []
+            settings_to_set = sorted({setting.name for setting in node.settings or []})
+            node.settings = None
             node.evidence = Evidence(
                 source=_provenance(node.id, node.name, original_kind, capability.name),
                 status="inferred",
@@ -99,6 +107,7 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
                 verdict=verdict,
                 differences=differences,
                 location_required=location_required,
+                settings_to_set=settings_to_set,
             )
         )
         totals[verdict] += 1

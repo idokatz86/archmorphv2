@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -8,7 +8,18 @@ from lark import Token, Tree
 from lark.exceptions import UnexpectedInput
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from archmorph.graph import Connection, Evidence, Graph, Node, limit_message, link_id
+from archmorph.graph import (
+    MAX_LABEL_LENGTH,
+    MAX_SETTINGS,
+    Connection,
+    Evidence,
+    Graph,
+    Node,
+    Setting,
+    SettingName,
+    limit_message,
+    link_id,
+)
 
 router = APIRouter()
 
@@ -887,6 +898,378 @@ def _provider(kind: str) -> Literal["aws", "azure", "gcp", "other"]:
     return "other"
 
 
+_FLAGS = {"public_access", "encryption", "deletion_protection", "multi_zone"}
+_COUNTS = {"backup_retention_days", "copies"}
+# A path is attribute names, with blocks first. A map turns written words into yes or no;
+# a word that is not in it is not known.
+_SettingPaths = dict[tuple[str, ...], tuple[SettingName, dict[str, bool] | None]]
+_RDS: _SettingPaths = {
+    ("publicly_accessible",): ("public_access", None),
+    ("storage_encrypted",): ("encryption", None),
+    ("deletion_protection",): ("deletion_protection", None),
+    ("backup_retention_period",): ("backup_retention_days", None),
+    ("multi_az",): ("multi_zone", None),
+    ("engine",): ("engine", None),
+    ("engine_version",): ("engine_version", None),
+}
+_AZURE_DATABASE: _SettingPaths = {
+    ("public_network_access_enabled",): ("public_access", None),
+    ("version",): ("engine_version", None),
+    ("sku_name",): ("size", None),
+    ("backup_retention_days",): ("backup_retention_days", None),
+    ("high_availability", "mode"): ("multi_zone", {"zoneredundant": True, "samezone": False}),
+}
+_AZURE_VM: _SettingPaths = {("size",): ("size", None)}
+_AZURE_SCALE_SET: _SettingPaths = {("sku",): ("size", None), ("instances",): ("copies", None)}
+_GCP_GROUP: _SettingPaths = {("target_size",): ("copies", None)}
+_SETTINGS: dict[str, _SettingPaths] = {
+    "aws_db_instance": {**_RDS, ("instance_class",): ("size", None)},
+    "aws_rds_cluster": {**_RDS, ("db_cluster_instance_class",): ("size", None)},
+    "aws_instance": {("instance_type",): ("size", None)},
+    "aws_autoscaling_group": {("desired_capacity",): ("copies", None)},
+    "aws_ecs_service": {("desired_count",): ("copies", None)},
+    "aws_ebs_volume": {("encrypted",): ("encryption", None)},
+    "aws_dynamodb_table": {("deletion_protection_enabled",): ("deletion_protection", None)},
+    "aws_elasticache_replication_group": {
+        ("at_rest_encryption_enabled",): ("encryption", None),
+        ("multi_az_enabled",): ("multi_zone", None),
+        ("snapshot_retention_limit",): ("backup_retention_days", None),
+        ("engine",): ("engine", None),
+        ("engine_version",): ("engine_version", None),
+        ("node_type",): ("size", None),
+        ("num_cache_clusters",): ("copies", None),
+    },
+    "azurerm_postgresql_flexible_server": _AZURE_DATABASE,
+    "azurerm_mysql_flexible_server": _AZURE_DATABASE,
+    "azurerm_mssql_server": {
+        ("public_network_access_enabled",): ("public_access", None),
+        ("version",): ("engine_version", None),
+    },
+    "azurerm_mssql_database": {
+        ("sku_name",): ("size", None),
+        ("zone_redundant",): ("multi_zone", None),
+        ("transparent_data_encryption_enabled",): ("encryption", None),
+        ("short_term_retention_policy", "retention_days"): ("backup_retention_days", None),
+    },
+    "azurerm_storage_account": {("public_network_access_enabled",): ("public_access", None)},
+    "azurerm_key_vault": {
+        ("public_network_access_enabled",): ("public_access", None),
+        ("purge_protection_enabled",): ("deletion_protection", None),
+    },
+    "azurerm_linux_virtual_machine": _AZURE_VM,
+    "azurerm_windows_virtual_machine": _AZURE_VM,
+    "azurerm_linux_virtual_machine_scale_set": _AZURE_SCALE_SET,
+    "azurerm_windows_virtual_machine_scale_set": _AZURE_SCALE_SET,
+    "azurerm_kubernetes_cluster": {
+        ("default_node_pool", "vm_size"): ("size", None),
+        ("default_node_pool", "node_count"): ("copies", None),
+    },
+    "google_sql_database_instance": {
+        ("database_version",): ("engine_version", None),
+        ("deletion_protection",): ("deletion_protection", None),
+        ("settings", "tier"): ("size", None),
+        ("settings", "availability_type"): ("multi_zone", {"regional": True, "zonal": False}),
+        ("settings", "ip_configuration", "ipv4_enabled"): ("public_access", None),
+    },
+    "google_compute_instance": {
+        ("machine_type",): ("size", None),
+        ("deletion_protection",): ("deletion_protection", None),
+    },
+    "google_compute_instance_group_manager": _GCP_GROUP,
+    "google_compute_region_instance_group_manager": _GCP_GROUP,
+    "google_container_node_pool": {
+        ("node_config", "machine_type"): ("size", None),
+        ("node_count",): ("copies", None),
+    },
+    "google_container_cluster": {("deletion_protection",): ("deletion_protection", None)},
+    "google_storage_bucket": {
+        ("public_access_prevention",): ("public_access", {"enforced": False})
+    },
+    "google_redis_instance": {
+        ("tier",): ("multi_zone", {"standard_ha": True, "basic": False}),
+        ("redis_version",): ("engine_version", None),
+    },
+}
+# Inbound rules: where they are, which attributes hold addresses and which hold ports.
+_RULE_BLOCKS = {
+    "aws_security_group": "ingress",
+    "azurerm_network_security_group": "security_rule",
+    "google_compute_firewall": "allow",
+}
+_RULE_RESOURCES = {
+    "aws_security_group_rule",
+    "aws_vpc_security_group_ingress_rule",
+    "azurerm_network_security_rule",
+}
+
+_Literal = str | int | bool | None
+
+
+def _literal(tree: Tree[Any]) -> tuple[bool, _Literal]:
+    """Return whether a value is a plain text, number or yes/no, and the value."""
+    tree = _single(tree)
+    if tree.data == "identifier" and str(tree.children[0]) in ("true", "false"):
+        return True, str(tree.children[0]) == "true"
+    if tree.data == "int_lit" and all(isinstance(child, Token) for child in tree.children):
+        try:
+            return True, int("".join(str(child) for child in tree.children))
+        except ValueError:
+            return False, None
+    text = _literal_string(tree)
+    if text is not None and len(text) <= MAX_LABEL_LENGTH and text.strip():
+        return True, text
+    return False, None
+
+
+def _literal_list(tree: Tree[Any]) -> tuple[list[_Literal], bool]:
+    """Return the plain values in a value or list, and whether any value is not plain."""
+    tree = _single(tree)
+    if tree.data != "tuple":
+        known, value = _literal(tree)
+        return ([value], False) if known else ([], True)
+    values: list[_Literal] = []
+    unknown = False
+    for child in tree.children:
+        if not isinstance(child, Tree):
+            unknown = True
+        elif child.data != "new_line_or_comment":
+            known, value = _literal(child)
+            if known:
+                values.append(value)
+            else:
+                unknown = True
+    return values, unknown
+
+
+def _setting_value(
+    name: SettingName, value: _Literal, words: dict[str, bool] | None
+) -> str | int | bool | None:
+    if words is not None:
+        return words.get(value.lower()) if isinstance(value, str) else None
+    if name in _FLAGS:
+        if isinstance(value, str):
+            return {"true": True, "false": False}.get(value.lower())
+        return value if isinstance(value, bool) else None
+    if name in _COUNTS:
+        if isinstance(value, str) and value.isdigit():
+            return int(value)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def _port(value: _Literal) -> int | None:
+    """Terraform also accepts a port in quotes."""
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,5}", value):
+        return int(value)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _ports(first: _Literal, last: _Literal) -> str | None:
+    start, end = _port(first), _port(last)
+    if start is None or end is None:
+        return None
+    return str(start) if start == end else f"{start}-{end}"
+
+
+def _check_settings(count: int, source: str) -> None:
+    if count > MAX_SETTINGS:
+        raise CaptureError(
+            f"{source}: A part can have at most {MAX_SETTINGS:,} settings; this one has {count:,}"
+        )
+
+
+def _rules(
+    addresses: list[_Literal],
+    addresses_unknown: bool,
+    ports: list[str | None],
+    source: str,
+) -> list[Setting]:
+    """One setting for each address range and port. An unknown list becomes one unknown rule."""
+    ranges: list[str | None] = [str(value) for value in addresses]
+    if addresses_unknown:
+        ranges.append(None)
+    _check_settings(len(ranges) * len(ports), source)
+    return [
+        Setting(name="inbound_rule", value=address, ports=port, source=source)
+        for address in ranges
+        for port in ports
+    ]
+
+
+def _rule_settings(kind: str, body: Tree[Any], filename: str, line: int) -> list[Setting]:
+    """Read inbound rules open to address ranges. A rule from a group, not a range, is left out."""
+    attrs = _attributes(body)
+
+    def value(key: str) -> tuple[bool, _Literal]:
+        return _literal(_value(attrs[key])) if key in attrs else (True, None)
+
+    def addresses(*keys: str) -> tuple[list[_Literal], bool]:
+        found: list[_Literal] = []
+        unknown = False
+        for key in keys:
+            if key in attrs:
+                values, not_plain = _literal_list(_value(attrs[key]))
+                found.extend(values)
+                unknown = unknown or not_plain
+        return found, unknown
+
+    def applies(*conditions: tuple[str, Callable[[_Literal], bool]]) -> bool | None:
+        """Whether the rule lets traffic in; None when that is not known.
+
+        A known value that rules the rule out wins over one that is not known.
+        """
+        results = [(value(key), included) for key, included in conditions]
+        if any(known and not included(written) for (known, written), included in results):
+            return False
+        return None if any(not known for (known, _), _ in results) else True
+
+    source = f"{filename}:{line}"
+    unknown_rule = [Setting(name="inbound_rule", value=None, ports=None, source=source)]
+    if kind in (
+        "aws_security_group",
+        "aws_security_group_rule",
+        "aws_vpc_security_group_ingress_rule",
+    ):
+        if kind == "aws_security_group_rule":
+            ingress = applies(("type", lambda written: written == "ingress"))
+            if not ingress:
+                return [] if ingress is False else unknown_rule
+        protocol_key = (
+            "ip_protocol" if kind == "aws_vpc_security_group_ingress_rule" else "protocol"
+        )
+        protocol_known, protocol = value(protocol_key)
+        if protocol_known and str(protocol).lower() in ("-1", "all"):
+            port: str | None = "all"
+        else:
+            port = _ports(value("from_port")[1], value("to_port")[1]) if protocol_known else None
+        keys = (
+            ("cidr_ipv4", "cidr_ipv6")
+            if kind == "aws_vpc_security_group_ingress_rule"
+            else ("cidr_blocks", "ipv6_cidr_blocks")
+        )
+        found, unknown = addresses(*keys)
+        return _rules(found, unknown, [port], source)
+    if kind in ("azurerm_network_security_group", "azurerm_network_security_rule"):
+        allowed = applies(
+            ("direction", lambda written: str(written).lower() == "inbound"),
+            ("access", lambda written: str(written).lower() == "allow"),
+        )
+        if not allowed:
+            return [] if allowed is False else unknown_rule
+        found, unknown = addresses("source_address_prefix", "source_address_prefixes")
+        port_values, ports_unknown = addresses("destination_port_range", "destination_port_ranges")
+        ports: list[str | None] = ["all" if str(item) == "*" else str(item) for item in port_values]
+        if ports_unknown or not ports:
+            ports.append(None)
+        return _rules(found, unknown, ports, source)
+    # google_compute_firewall: one setting for each source range and each allowed port.
+    active = applies(
+        ("direction", lambda written: written is None or str(written).upper() == "INGRESS"),
+        ("disabled", lambda written: written is None or str(written).lower() == "false"),
+    )
+    allow_blocks = [
+        block
+        for block in _children(body, "block")
+        if _identifier(_children(block, "identifier")[0]) == "allow"
+    ]
+    if not active:
+        # A firewall that only denies lets nothing in, whether it is active or not.
+        return unknown_rule if active is None and allow_blocks else []
+    found, unknown = addresses("source_ranges")
+    settings: list[Setting] = []
+    for block in allow_blocks:
+        allow = _attributes(_children(block, "body")[0])
+        protocol_known, protocol = (
+            _literal(_value(allow["protocol"])) if "protocol" in allow else (False, None)
+        )
+        if "ports" in allow:
+            port_values, ports_unknown = _literal_list(_value(allow["ports"]))
+            ports = [str(item) for item in port_values] + ([None] if ports_unknown else [])
+            if not ports:
+                ports = ["all"]
+        else:
+            ports = ["all"] if protocol_known else [None]
+        if protocol_known and str(protocol).lower() == "all":
+            ports = ["all"]
+        settings.extend(_rules(found, unknown, ports, f"{filename}:{block.meta.line}"))
+        _check_settings(len(settings), source)
+    return settings
+
+
+def _settings(kind: str, block: Tree[Any], body: Tree[Any], filename: str) -> list[Setting] | None:
+    """Read the fixed list of settings that matter for a decision, and no other attribute.
+
+    None means that there is nothing to say. A firewall without a rule gives an empty list.
+    """
+    settings: list[Setting] = []
+    for path, (name, words) in _SETTINGS.get(kind, {}).items():
+        current: Tree[Any] | None = body
+        for step in path[:-1]:
+            found = (
+                [
+                    child
+                    for child in _children(current, "block")
+                    if _identifier(_children(child, "identifier")[0]) == step
+                ]
+                if current is not None
+                else []
+            )
+            current = _children(found[0], "body")[0] if len(found) == 1 else None
+        if current is None or path[-1] not in (attrs := _attributes(current)):
+            continue
+        attribute = attrs[path[-1]]
+        known, written = _literal(_value(attribute))
+        settings.append(
+            Setting(
+                name=name,
+                value=_setting_value(name, written, words) if known else None,
+                source=f"{filename}:{attribute.meta.line}",
+            )
+        )
+    if kind in _RULE_RESOURCES:
+        settings.extend(_rule_settings(kind, body, filename, block.meta.line))
+    elif kind in _RULE_BLOCKS:
+        if kind == "google_compute_firewall":
+            settings.extend(_rule_settings(kind, body, filename, block.meta.line))
+        for child in _children(body, "block"):
+            child_type = _identifier(_children(child, "identifier")[0])
+            labels = [
+                _identifier(label) if label.data == "identifier" else _literal_string(label)
+                for label in child.children[1:]
+                if isinstance(label, Tree) and label.data in ("identifier", "string")
+            ]
+            if child_type == "dynamic" and labels == [_RULE_BLOCKS[kind]]:
+                settings.append(
+                    Setting(
+                        name="inbound_rule",
+                        value=None,
+                        ports=None,
+                        source=f"{filename}:{child.meta.line}",
+                    )
+                )
+            elif child_type == _RULE_BLOCKS[kind] and kind != "google_compute_firewall":
+                settings.extend(
+                    _rule_settings(kind, _children(child, "body")[0], filename, child.meta.line)
+                )
+            _check_settings(len(settings), f"{filename}:{block.meta.line}")
+        rule_attribute = _attributes(body).get(_RULE_BLOCKS[kind])
+        # A rule list written as an attribute is not read; an empty list holds no rule.
+        items, not_plain = (
+            _literal_list(_value(rule_attribute)) if rule_attribute is not None else ([], False)
+        )
+        if rule_attribute is not None and (items or not_plain):
+            settings.append(
+                Setting(
+                    name="inbound_rule",
+                    value=None,
+                    ports=None,
+                    source=f"{filename}:{rule_attribute.meta.line}",
+                )
+            )
+    reads_rules = kind in _RULE_RESOURCES or kind in _RULE_BLOCKS
+    return settings if settings or reads_rules else None
+
+
 def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
     _validate_files(files)
     blocks: list[tuple[str, Tree[Any]]] = []
@@ -1026,6 +1409,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 provider=_provider(kind),
                 region=region,
                 zones=[] if incomplete_zone_list else zones,
+                settings=_settings(kind, block, body, filename),
                 evidence=Evidence(source=f"{filename}:{block.meta.line}", status="observed"),
             )
         )

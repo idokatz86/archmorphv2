@@ -260,3 +260,145 @@ test("a part's name, service and changes are one answer item, in that order", as
   expect(product.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(part.nextElementSibling?.matches("details")).toBe(true);
 });
+
+test("explains changed settings in plain words, an open firewall first with a warning", async () => {
+  const two: GraphData = {
+    nodes: [
+      { ...graph.nodes[0], id: "db", name: "Orders", kind: "aws_db_instance" },
+      { ...graph.nodes[0], id: "sg", name: "Web firewall", kind: "aws_security_group" },
+    ] as GraphData["nodes"],
+    connections: [],
+  };
+  const setting = (name: string, value: unknown, ports?: string) => ({
+    name,
+    value,
+    ...(ports ? { ports } : {}),
+    source: "main.tf",
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: {
+          added: [],
+          removed: [],
+          changed: [
+            {
+              id: "db",
+              fields: {},
+              settings: [
+                {
+                  name: "encryption",
+                  before: setting("encryption", true),
+                  after: setting("encryption", false),
+                },
+                {
+                  name: "backup_retention_days",
+                  before: setting("backup_retention_days", 7),
+                  after: setting("backup_retention_days", 14),
+                },
+              ],
+            },
+            {
+              id: "sg",
+              fields: {},
+              settings: [
+                {
+                  name: "size",
+                  before: setting("size", "t3.micro"),
+                  after: setting("size", "t3.large"),
+                },
+                {
+                  name: "inbound_rule",
+                  before: null,
+                  after: setting("inbound_rule", "0.0.0.0/0", "22"),
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  render(<CompareDesigns original={two} variant={two} onSelect={() => {}} />);
+  expect(await screen.findByText("The new version changes 2 parts.")).toBeTruthy();
+  const parts = screen.getAllByRole("button", { name: /Orders|Web firewall/ });
+  expect(parts[0]?.textContent).toContain("Web firewall");
+  const reasons = parts[0]?.querySelectorAll(".answer-reason") ?? [];
+  expect(reasons[0]?.textContent).toBe(" Warning: Firewall: now open to the internet on port 22");
+  expect(reasons[0]?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+  expect(reasons[1]?.textContent).toBe("Size: t3.micro → t3.large");
+  expect(screen.getByText("Encryption: now off")).toBeTruthy();
+  expect(screen.getByText("Backup retention: 7 days → 14 days")).toBeTruthy();
+});
+
+test("a new part that is open to the internet comes first, with a warning", async () => {
+  const part = (id: string, value?: string) => ({
+    ...graph.nodes[0],
+    id,
+    name: id,
+    ...(value && {
+      settings: [{ name: "inbound_rule", value, ports: "22", source: "main.tf:1" }],
+    }),
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: {
+          added: [part("queue"), part("office", "10.0.0.0/8"), part("door", "0.0.0.0/0")],
+          removed: [],
+          changed: [],
+        },
+      }),
+    ),
+  );
+  render(<CompareDesigns original={graph} variant={graph} onSelect={() => {}} />);
+  const added = await screen.findByRole("region", { name: "Added" });
+  const names = [...added.querySelectorAll("button")].map((button) => button.textContent);
+  expect(names[0]).toContain("Door");
+  expect(names[0]).toContain("Firewall: now open to the internet on port 22");
+  expect(names.join()).not.toContain("10.0.0.0/8");
+});
+
+test("a changed part newly open to the internet comes before added and removed parts", async () => {
+  const part = (id: string) => ({ ...graph.nodes[0], id, name: id });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: {
+          added: [part("queue")],
+          removed: [part("cache")],
+          changed: [
+            {
+              id: "a",
+              fields: {},
+              settings: [
+                {
+                  name: "inbound_rule",
+                  before: null,
+                  after: {
+                    name: "inbound_rule",
+                    value: "0.0.0.0/0",
+                    ports: "22",
+                    source: "main.tf",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  render(<CompareDesigns original={graph} variant={graph} onSelect={() => {}} />);
+  await screen.findByRole("region", { name: "Changed" });
+  const sections = [...document.querySelectorAll(".comparison-results section")].map((section) =>
+    section.getAttribute("aria-label"),
+  );
+  expect(sections).toEqual(["Changed", "Added", "Removed"]);
+});

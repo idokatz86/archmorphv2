@@ -91,7 +91,7 @@ def test_connection_changes_report_old_and_new_values(field: str) -> None:
 
 def test_all_model_fields_except_id_and_evidence_are_compared() -> None:
     before = graph(graph_data())
-    excluded = {"id", "evidence"}
+    excluded = {"id", "evidence", "settings"}  # settings have their own rules
 
     for model, collection_name, item_id in (
         (Node, "nodes", "web"),
