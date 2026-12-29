@@ -319,7 +319,14 @@ def test_a_pull_request_counts_as_queued_only_while_the_queue_runs(
     node = pull_node(closingIssuesReferences={"nodes": [task]})
     loaded = Conductor("idokatz86/archmorphv2", APP, True, lambda path, *_: answer(path)).load(node)
     assert loaded.queued is queued
+    unlinked = Conductor("idokatz86/archmorphv2", APP, True, lambda path, *_: answer(path))
+    assert unlinked.load(pull_node()).queued is queued
     assert loaded.closes == {5}
+
+
+def test_failed_runs_do_not_stop_an_agent_that_is_still_working() -> None:
+    working = replace(GOOD, failed_runs=9, agent_finished=False)
+    assert "needs-human" not in conduct(FakeGitHub("success"), working)
 
 
 def test_the_task_queue_has_its_own_limit_for_failed_runs() -> None:
