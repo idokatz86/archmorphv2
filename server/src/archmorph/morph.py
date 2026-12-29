@@ -3,7 +3,14 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from archmorph.catalog import Cloud, ServiceSet, catalog, find_engine, resolve_terraform_type
+from archmorph.catalog import (
+    Cloud,
+    ServiceSet,
+    catalog,
+    find_engine,
+    helper_note,
+    resolve_terraform_type,
+)
 from archmorph.graph import (
     MAX_SOURCE_LENGTH,
     Evidence,
@@ -32,6 +39,11 @@ class MorphEntry(BaseModel):
     verdict: Verdict
     differences: list[str]
     location_required: bool
+    goes_with: str | None = Field(
+        default=None,
+        description="Set for an unsupported part that is only a piece of another one, such as a "
+        "listener. It needs no decision of its own.",
+    )
     sources: list[str] = Field(
         default_factory=list, description="The vendor pages that the differences come from."
     )
@@ -80,6 +92,31 @@ def _written_engine(node: Node) -> str | None:
     if value is None and node.kind == "google_sql_database_instance":
         value = values.get("engine_version")  # Google names both in one, such as MYSQL_8_0.
     return value if isinstance(value, str) else None
+
+
+def engine_is_missing(node: Node) -> bool:
+    """True for a database whose engine nobody recorded, so that the app assumes PostgreSQL."""
+    match = resolve_terraform_type(node.kind)
+    is_database = match is not None and match[0].name == "postgresql_database"
+    return is_database and _written_engine(node) is None
+
+
+def product_name(node: Node) -> str | None:
+    """Name the product of a part as the app shows it, or return None when it is not known."""
+    for product in catalog.products:
+        if node.kind in product.terraform_types:
+            return product.name
+    match = resolve_terraform_type(node.kind)
+    if match is None:
+        return None
+    capability, cloud = match
+    written = _written_engine(node)
+    if capability.name != "postgresql_database" or not written or cloud == "azure":
+        return capability.services[cloud].name
+    engine = find_engine(written)
+    if engine and cloud in engine.products:
+        return engine.products[cloud].name
+    return f"{catalog.databases.products[cloud]} ({written[:40]})"
 
 
 def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
@@ -159,6 +196,7 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
                 new_kind=node.kind,
                 verdict=verdict,
                 differences=differences,
+                goes_with=helper_note(original_kind) if verdict == "unsupported" else None,
                 sources=sources,
                 location_required=location_required,
                 settings_to_set=settings_to_set,

@@ -524,6 +524,13 @@ p {
   font-weight: 650;
 }
 .choice-copy small,
+.studio-step + .studio-step {
+  margin-top: 40px;
+}
+.studio-step .primary-action svg {
+  margin-right: 4px;
+  vertical-align: -4px;
+}
 .answer-sources {
   margin: 8px 0 0;
   color: var(--color-muted);

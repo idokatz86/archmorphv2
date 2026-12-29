@@ -52,13 +52,15 @@ _UNSAFE = re.compile(f"[{_unsafe_ranges()}]+")
 _MARKDOWN = re.compile(r"([\\`*_{}\[\]()#+.!|~])")
 
 
+def visible(value: str) -> str:
+    """Write hidden characters, such as those that turn the text around, as their code."""
+    if value.isprintable():
+        return value
+    return _UNSAFE.sub(lambda match: json.dumps(match.group(), ensure_ascii=True)[1:-1], value)
+
+
 def _markdown(value: str) -> str:
-    safe = (
-        value
-        if value.isprintable()
-        else _UNSAFE.sub(lambda match: json.dumps(match.group(), ensure_ascii=True)[1:-1], value)
-    )
-    return _MARKDOWN.sub(r"\\\1", html.escape(safe, quote=False))
+    return _MARKDOWN.sub(r"\\\1", html.escape(visible(value), quote=False))
 
 
 def ship_graph(graph: Graph) -> ShipResult:

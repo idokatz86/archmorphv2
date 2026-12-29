@@ -3,6 +3,7 @@ import {
   changeSummary,
   compromiseSummary,
   failureSummary,
+  movedTo,
   readableName,
   trafficSummary,
 } from "./answers";
@@ -692,4 +693,45 @@ test("the note about a reference is only for the link that the answer used", () 
     },
   );
   expect(growth.receivers[0]?.notes).toEqual([note]);
+});
+
+test("change: a piece of another part needs no decision of its own", () => {
+  const entry = (node_id: string, goes_with: string | null) => ({
+    node_id,
+    original_kind: "a",
+    new_kind: "a",
+    verdict: "unsupported",
+    differences: [],
+    location_required: false,
+    goes_with,
+  });
+  const note = "Goes with the load balancer. Set it up again there.";
+  const summary = changeSummary(
+    { graph, cloud: "azure", report: { entries: [entry("front", note), entry("mail", null)] } },
+    "aws",
+  );
+  expect(summary.sentence).toBe(
+    "0 of 2 parts move to Azure. 1 has no match. 1 goes with another part.",
+  );
+  expect(summary.groups.map((group) => [group.title, group.lines.map((line) => line.id)])).toEqual([
+    ["No match", ["mail"]],
+    ["Goes with another part", ["front"]],
+  ]);
+  expect(summary.groups[1]?.lines[0]?.reason).toBe(note);
+});
+
+test("the cloud of a move comes from the move, not from the picker", () => {
+  const nodes = graph.nodes.map((node) => ({ ...node, provider: "azure" as const }));
+  const entry = {
+    node_id: "front",
+    original_kind: "a",
+    new_kind: "b",
+    verdict: "works_with_changes",
+    differences: [],
+    location_required: true,
+  };
+  const old = { graph: { ...graph, nodes }, report: { entries: [entry] } };
+  expect(movedTo(old, "gcp")).toBe("azure");
+  expect(movedTo({ ...old, cloud: "aws" }, "gcp")).toBe("aws");
+  expect(movedTo({ graph, report: { entries: [] } }, "gcp")).toBe("gcp");
 });

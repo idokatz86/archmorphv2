@@ -1,5 +1,6 @@
 import heapq
 from collections import defaultdict
+from collections.abc import Mapping
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -76,11 +77,12 @@ def _zones(node: Node) -> set[str]:
     return zones
 
 
-def analyze_failure(graph: Graph, failure: Failure) -> FailureResult:
+def analyze_failure(graph: Graph, failure: Failure, paths: bool = True) -> FailureResult:
     """Calculate failure effects; failed dependencies take precedence over degraded ones.
 
     Locations match by their common form, so ``West Europe`` is ``westeurope``.
-    A region failure also fails parts located in a zone of that region.
+    A region failure also fails parts located in a zone of that region. Without ``paths``,
+    each path is empty, which is much faster in a long chain.
     """
     value = location_key(failure.value)
     if failure.type == "zone" and any(
@@ -113,16 +115,22 @@ def analyze_failure(graph: Graph, failure: Failure) -> FailureResult:
     if not failed and not degraded:
         raise ValueError("failure does not match any node")
 
-    return _spread(graph, failed, degraded, unknown)
+    return _spread(graph, failed, degraded, unknown, paths)
 
 
-def _spread(graph: Graph, failed: set[str], degraded: set[str], unknown: set[str]) -> FailureResult:
+def _spread(
+    graph: Graph, failed: set[str], degraded: set[str], unknown: set[str], with_paths: bool
+) -> FailureResult:
     """Follow the links from the parts hit first, by the rules in "What a link means".
 
     Failure spreads first, then weakening, then "we cannot tell", and reachability last,
     so it never changes who fails. Every step takes the shortest path and breaks ties by
     ID, so the answer does not depend on the order of parts and links.
     """
+
+    def route(node_id: str, parents: Mapping[str, str | None]) -> tuple[list[str], bool]:
+        return parent_path(node_id, parents) if with_paths else ([], False)
+
     kinds = {node.id: node.kind for node in graph.nodes}
     incoming: dict[str, set[tuple[str, LinkKind]]] = defaultdict(set)
     sends_to: dict[str, set[str]] = defaultdict(set)
@@ -202,7 +210,7 @@ def _spread(graph: Graph, failed: set[str], degraded: set[str], unknown: set[str
             cannot_tell.add(node_id)
             queue.extend(source for source, _ in sources.get(node_id, []) if source not in statuses)
 
-    paths = {node_id: parent_path(node_id, parents) for node_id in statuses}
+    paths = {node_id: route(node_id, parents) for node_id in statuses}
 
     # Requests stop at a failed part. Behind it, a part cannot be reached when all its
     # senders have failed or cannot be reached. A part that cannot be reached still works.
@@ -232,7 +240,7 @@ def _spread(graph: Graph, failed: set[str], degraded: set[str], unknown: set[str
         statuses[node_id] = "unreachable"
         requests[node_id] = parent
         steps[node_id] = depth
-        paths[node_id] = parent_path(node_id, requests)
+        paths[node_id] = route(node_id, requests)
         for target in sends_to[node_id]:
             if target in cut and target not in steps:
                 heapq.heappush(reach, (depth + 1, target, node_id))
@@ -243,7 +251,7 @@ def _spread(graph: Graph, failed: set[str], degraded: set[str], unknown: set[str
         if causes:
             statuses[node_id] = "degraded"
             requests[node_id] = min(causes)[1]
-            paths[node_id] = parent_path(node_id, requests)
+            paths[node_id] = route(node_id, requests)
 
     affected = [
         Effect(

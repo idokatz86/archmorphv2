@@ -1,6 +1,6 @@
 import { Bot, Download, Shuffle } from "lucide-react";
 import { useState } from "react";
-import { changeSummary } from "./answers";
+import { changeSummary, cloudNames } from "./answers";
 import type { MorphResult } from "./DesignFiles";
 import { type Catalog, type GraphData, PartProduct } from "./graph";
 
@@ -170,8 +170,8 @@ export function Sources({ urls }: { urls: string[] }) {
   );
 }
 
-function download(name: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
+export function download(name: string, content: string, type = "text/plain") {
+  const url = URL.createObjectURL(new Blob([content], { type: `${type};charset=utf-8` }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -192,6 +192,58 @@ export function openDecisions(decisionRecord: string | undefined) {
   return section?.split("\n").filter((line) => line.startsWith("- TODO")).length ?? 0;
 }
 
+/** One file for the people who decide: the conclusion, the reasons and the sources. */
+export function ReportStep({
+  ready,
+  forAgents,
+  target,
+  name,
+  onName,
+  onReport,
+  request,
+}: {
+  ready: boolean;
+  forAgents: boolean;
+  target: string | undefined;
+  name: string;
+  onName: (name: string) => void;
+  onReport: () => void;
+  request: RequestState;
+}) {
+  return (
+    <section className="studio-step" aria-labelledby="report-title">
+      <h3 id="report-title">Decision report</h3>
+      <p>
+        One file to send to the people who decide. It says what stops, what is open to the internet
+        {target ? `, what changes in ${cloudNames[target] ?? target}` : ""} and what is not known,
+        with a source for each fact.
+      </p>
+      {forAgents ? (
+        <p>It describes the version that is ready for AI agents.</p>
+      ) : (
+        !target && <p>To include a move to another cloud, create a new version first.</p>
+      )}
+      <label htmlFor="report-name">Name of the system</label>
+      <input
+        id="report-name"
+        value={name}
+        maxLength={100}
+        placeholder="For example, Web shop"
+        onChange={(event) => onName(event.target.value)}
+      />
+      <button
+        className="primary-action"
+        type="button"
+        disabled={!ready || request.loading}
+        onClick={onReport}
+      >
+        <Download size={18} aria-hidden="true" /> Download the report
+      </button>
+      <RequestMessage request={request} />
+    </section>
+  );
+}
+
 export function ShipStep({
   graph,
   result,
@@ -208,15 +260,10 @@ export function ShipStep({
 
   return (
     <section className="studio-step" aria-labelledby="ship-title">
-      <h3 id="ship-title">Export</h3>
+      <h3 id="ship-title">Files to build from</h3>
       <p>These files are a starting point to review, not ready to deploy.</p>
       {!graph?.nodes.length && <p>Show your system first. It has no parts yet.</p>}
-      <button
-        className={result ? undefined : "primary-action"}
-        type="button"
-        disabled={!graph?.nodes.length}
-        onClick={onShip}
-      >
+      <button type="button" disabled={!graph?.nodes.length} onClick={onShip}>
         {result ? "Create the files again" : "Create files"}
       </button>
       <RequestMessage request={request} />

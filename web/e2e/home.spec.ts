@@ -665,7 +665,7 @@ test("exports the displayed cloud variant and original from the real server", as
   expect((canvas?.y ?? 0) + (canvas?.height ?? 0)).toBeLessThanOrEqual(720);
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await page.getByRole("button", { name: "Create files" }).click();
-  const ship = page.getByRole("region", { name: "Export" });
+  const ship = page.getByRole("region", { name: "Files to build from" });
   await expect(ship.getByText(/starting point to review, not ready to deploy/)).toBeVisible();
   await expect(ship.getByText(/^\d+ decisions? (is|are) open\./)).toBeVisible();
   const file = (name: string) =>
@@ -1747,4 +1747,43 @@ test("a part is corrected to something else on a 320 pixel phone", async ({ page
     expect(first && menu && first.x >= menu.x + menu.width, `width ${width}`).toBe(true);
     expect(last && last.x + last.width <= width, `width ${width}`).toBe(true);
   }
+});
+
+test("the decision report is one file that opens without a connection", async ({
+  page,
+  context,
+}, testInfo) => {
+  await showWebShop(page);
+  await createNewVersion(page);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const step = page.getByRole("region", { name: "Decision report" });
+  await expect(step).toContainText("what changes in Azure");
+  await step.getByLabel("Name of the system").fill("Web shop");
+  const download = page.waitForEvent("download");
+  await step.getByRole("button", { name: "Download the report" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("decision-report.html");
+  await expect(step.getByText("The report was downloaded.")).toBeVisible();
+  const path = testInfo.outputPath("decision-report.html");
+  await file.saveAs(path);
+
+  await context.setOffline(true);
+  const requests: string[] = [];
+  const problems: string[] = [];
+  const report = await context.newPage();
+  report.on("request", (request) => requests.push(request.url()));
+  report.on("console", (message) => problems.push(message.text()));
+  for (const width of [320, 1200]) {
+    await report.setViewportSize({ width, height: 900 });
+    await report.goto(`file://${path}`);
+    await expect(report.getByRole("heading", { level: 1 })).toHaveText("Web shop");
+    await expect(report.getByRole("heading", { level: 2 }).first()).toHaveText("Conclusion");
+    expect(await report.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  }
+  expect(requests.filter((url) => !url.startsWith("file:"))).toEqual([]);
+  expect(problems).toEqual([]);
+  await report.getByRole("link", { name: "[1]" }).first().click();
+  await expect(report.locator("#s1")).toBeInViewport();
 });
