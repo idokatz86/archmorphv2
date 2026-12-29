@@ -416,6 +416,8 @@ def _what_stops(writer: _Writer) -> tuple[str, str, str | None]:
     worst = ranked[0] if ranked and any(numbers[ranked[0]][:3]) else None
     if worst is None:
         sentence = "No single part takes another one down, as far as the design says."
+        if len(candidates) < len(writer.graph.nodes):
+            sentence = f"Apart from networks, permissions and groups, n{sentence[1:]}"
     else:
         failed, unreachable, degraded, _ = numbers[worst]
         effects = [
@@ -455,7 +457,7 @@ def _what_stops(writer: _Writer) -> tuple[str, str, str | None]:
     body += "".join(f"<p>{sentence}</p>" for sentence in missing)
     body += (
         '<p class="small">Networks, permissions and groups are left out, because they do not '
-        "stop by themselves.</p>"
+        "stop by themselves. The list of links shows what depends on them.</p>"
     )
     return body, sentence, worst
 

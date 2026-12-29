@@ -171,6 +171,15 @@ def test_an_empty_design_still_gives_an_honest_report() -> None:
     assert "No single part takes another one down, as far as the design says." in text
 
 
+def test_a_network_is_left_out_of_the_test_and_the_conclusion_says_so() -> None:
+    text = page("""resource "aws_subnet" "a" {}
+resource "aws_instance" "web" { subnet_id = aws_subnet.a.id }
+resource "aws_instance" "jobs" { subnet_id = aws_subnet.a.id }
+""").text
+    assert "Apart from networks, permissions and groups, no single part takes" in text
+    assert "Web runs in A [" in text
+
+
 def test_rest_returns_one_file() -> None:
     graph = capture_terraform({"main.tf": SHOP}).model_dump(mode="json")
     client = TestClient(create_app())
