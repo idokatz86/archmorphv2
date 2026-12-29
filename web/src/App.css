@@ -1030,3 +1030,29 @@ p {
     animation-name: sheet-in;
   }
 }
+
+/* With Undo and Redo, the things to check show as an icon and a number, so the bar fits. */
+@media (max-width: 700px) {
+  .workspace-actions .history-action span,
+  .workspace-actions:has(.history-action) .warnings-action span {
+    display: none;
+  }
+  .workspace-actions:has(.history-action) .warnings-action svg {
+    display: block;
+    margin-right: 6px;
+  }
+}
+/* With Undo and Redo, Export keeps only its icon where the bar would cover the menu. */
+@media (max-width: 380px) {
+  .workspace-actions:has(.history-action) .export-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.workspace-actions .history-action[aria-disabled="true"] {
+  color: var(--color-muted);
+}

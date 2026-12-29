@@ -939,3 +939,73 @@ test("an open panel tells the canvas how tall it is, and a closed one does not",
   fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
   await waitFor(() => expect(shell.style.getPropertyValue("--sheet-height")).toBe(""));
 });
+
+test("corrections keep any part ID, are saved, and each Undo is announced again", async () => {
+  const part = (id: string, name: string) => ({
+    id,
+    name,
+    kind: "custom_thing",
+    provider: "other",
+    region: null,
+    evidence: { source: "main.tf:1", status: "observed" },
+  });
+  const answers: Record<string, unknown> = {
+    "/api/capture/terraform": {
+      nodes: [part("__proto__", "Gate"), part("b", "Bee")],
+      connections: [],
+      warnings: [],
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({ ok: true, headers: new Headers(), json: async () => answers[url] ?? [] }),
+    ),
+  );
+  let saved: Blob | undefined;
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    saved = blob as Blob;
+    return "blob:design";
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  await screen.findByRole("navigation", { name: "System tools" });
+  await waitFor(() => expect(document.querySelector(".graph-canvas")).toBeTruthy());
+  const status = () => document.querySelector('.visually-hidden[role="status"]')?.textContent;
+
+  async function correct(name: string, next: string) {
+    fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+    fireEvent.click(screen.getByRole("button", { name: "View as a list" }));
+    fireEvent.click(screen.getByRole("button", { name }));
+    await screen.findByRole("heading", { level: 3, name });
+    fireEvent.click(screen.getByRole("button", { name: "Correct this" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: next } });
+    fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+    await screen.findByRole("heading", { level: 3, name: next });
+  }
+  await correct("Gate", "Door");
+  expect(status()).toBe("Corrected Door.\u00a0");
+  await correct("Bee", "Wasp");
+  expect(status()).toBe("Corrected Wasp.");
+
+  fireEvent.click(screen.getByRole("button", { name: "Save design" }));
+  const corrections = JSON.parse(await (saved as Blob).text()).corrections;
+  expect(Object.keys(corrections)).toEqual(["__proto__", "b"]);
+  expect(Object.entries(corrections)[0]).toEqual([
+    "__proto__",
+    { name: "Door", kind: "custom_thing", provider: "other" },
+  ]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  const first = status();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(first?.startsWith("Correction undone.")).toBe(true);
+  expect(status()?.startsWith("Correction undone.")).toBe(true);
+  expect(status()).not.toBe(first);
+  expect(await screen.findByRole("heading", { level: 3, name: "Bee" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+  expect(status()).toMatch(/^Correction redone\./);
+  vi.restoreAllMocks();
+});

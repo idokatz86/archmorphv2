@@ -3,9 +3,11 @@ import {
   Download,
   FlaskConical,
   GitCompare,
+  Redo2,
   Save,
   Search,
   TriangleAlert,
+  Undo2,
   WandSparkles,
   X,
 } from "lucide-react";
@@ -28,6 +30,10 @@ export function Workspace({
   onOtherText,
   onOpen,
   onSave,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
 }: {
   children: ReactNode;
   panel: Panel;
@@ -41,6 +47,10 @@ export function Workspace({
   onOtherText: () => void;
   onOpen: () => void;
   onSave: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(shownTheme);
@@ -267,11 +277,37 @@ export function Workspace({
             <span> {warningCount === 1 ? "thing" : "things"} to check</span>
           </button>
         )}
+        {(canUndo || canRedo) && (
+          <>
+            <button
+              className="history-action"
+              type="button"
+              aria-label="Undo"
+              aria-disabled={!canUndo}
+              title="Undo (Ctrl+Z)"
+              onClick={() => canUndo && onUndo?.()}
+            >
+              <Undo2 size={18} aria-hidden="true" />
+              <span>Undo</span>
+            </button>
+            <button
+              className="history-action"
+              type="button"
+              aria-label="Redo"
+              aria-disabled={!canRedo}
+              title="Redo (Ctrl+Shift+Z)"
+              onClick={() => canRedo && onRedo?.()}
+            >
+              <Redo2 size={18} aria-hidden="true" />
+              <span>Redo</span>
+            </button>
+          </>
+        )}
         <button className="save-action" type="button" onClick={onSave}>
           <Save size={18} aria-hidden="true" /> Save
         </button>
         <button className="primary" type="button" onClick={() => show("export")}>
-          <Download size={18} aria-hidden="true" /> Export
+          <Download size={18} aria-hidden="true" /> <span className="export-label">Export</span>
         </button>
       </div>
       <nav className="workspace-dock" aria-label="System tools">
