@@ -1167,13 +1167,17 @@ def _rule_settings(kind: str, body: Tree[Any], filename: str, line: int) -> list
         ("direction", lambda written: written is None or str(written).upper() == "INGRESS"),
         ("disabled", lambda written: written is None or str(written).lower() == "false"),
     )
+    allow_blocks = [
+        block
+        for block in _children(body, "block")
+        if _identifier(_children(block, "identifier")[0]) == "allow"
+    ]
     if not active:
-        return [] if active is False else unknown_rule
+        # A firewall that only denies lets nothing in, whether it is active or not.
+        return unknown_rule if active is None and allow_blocks else []
     found, unknown = addresses("source_ranges")
     settings: list[Setting] = []
-    for block in _children(body, "block"):
-        if _identifier(_children(block, "identifier")[0]) != "allow":
-            continue
+    for block in allow_blocks:
         allow = _attributes(_children(block, "body")[0])
         protocol_known, protocol = (
             _literal(_value(allow["protocol"])) if "protocol" in allow else (False, None)

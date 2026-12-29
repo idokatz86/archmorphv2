@@ -459,6 +459,33 @@ def test_gcp_firewall_disabled_unknown_and_empty_ports() -> None:
     ) == [("0.0.0.0/0", "all")]
 
 
+def test_gcp_deny_only_firewall_does_not_hide_an_opened_rule() -> None:
+    deny_only = """resource "google_compute_firewall" "fw" {
+  disabled = var.off
+  source_ranges = ["0.0.0.0/0"]
+  deny {
+    protocol = "all"
+  }
+}"""
+    opened = """resource "google_compute_firewall" "fw" {
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+    ports = ["22"]
+  }
+}"""
+    assert rules(deny_only) == []
+
+    result = compare_graphs(
+        capture_terraform({"main.tf": deny_only}), capture_terraform({"main.tf": opened})
+    )
+
+    [change] = result.nodes.changed[0].settings
+    assert change.before is None
+    assert change.after is not None
+    assert (change.after.value, change.after.ports) == ("0.0.0.0/0", "22")
+
+
 def test_azure_known_deny_wins_over_unknown_direction() -> None:
     assert (
         rules(
