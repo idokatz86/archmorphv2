@@ -305,6 +305,37 @@ p.part-product {
   -webkit-line-clamp: 2;
 }
 
+/* Far out, a part shows only its name; further out, only its shape. */
+.graph-node-main > :first-child,
+.graph-node-name,
+.graph-node-kind,
+.part-tag,
+.verdict-badge {
+  transition: opacity 180ms ease;
+}
+
+.zoom-far .graph-node-main > :first-child,
+.zoom-far .graph-node-kind,
+.zoom-far .part-tag,
+.zoom-far .verdict-badge {
+  opacity: 0;
+}
+
+.zoom-very-far .graph-node-name {
+  opacity: 0.25;
+}
+
+/* Opacity only, so a part keeps its exact size and place while it appears. */
+@keyframes part-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.graph-view .react-flow__node .graph-node {
+  animation: part-in 180ms ease-out;
+}
+
 .graph-node .react-flow__handle {
   visibility: hidden;
 }
@@ -607,6 +638,12 @@ p.part-product {
 
   .graph-view .react-flow__viewport,
   .graph-view .react-flow__node,
+  .graph-view .react-flow__node .graph-node,
+  .graph-node-main > :first-child,
+  .graph-node-name,
+  .graph-node-kind,
+  .part-tag,
+  .verdict-badge,
   .graph-view .react-flow__edge-path,
   .graph-view .react-flow__handle {
     animation: none;

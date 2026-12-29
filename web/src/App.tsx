@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { Component, lazy, type ReactNode, Suspense, useRef, useState } from "react";
 import {
   type Answer,
   type CompromiseData,
@@ -12,20 +12,62 @@ import {
 import { type CaptureKind, type CaptureMode, CaptureStep, detectKind } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
-import {
-  type Catalog,
-  type GraphData,
-  GraphView,
-  type HighlightPath,
-  type NodeAnnotation,
-} from "./GraphView";
+import type { Catalog, GraphData, HighlightPath, NodeAnnotation } from "./graph";
 import { type Question, StressStep, type TestStage, validMultiplier } from "./StressStep";
 import { type Cloud, MorphStep, type RequestState, type ShipResult, ShipStep } from "./StudioSteps";
 import { type Panel, Workspace } from "./Workspace";
 
+const loadGraphView = () =>
+  lazy(() => import("./GraphView").then((m) => ({ default: m.GraphView })));
+
+/** A canvas that cannot load leaves the workspace, its panels and Save in place. */
+class CanvasBoundary extends Component<
+  { children: ReactNode; onRetry: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="graph-loading" role="alert">
+        <p>
+          The picture of your system could not load. Check your connection, then try again. Your
+          work is kept, and you can still save it.
+        </p>
+        <button
+          className="graph-retry"
+          type="button"
+          onClick={() => {
+            this.props.onRetry();
+            this.setState({ failed: false });
+          }}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+}
+
 type Capture = GraphData & { warnings: string[] };
 type Operation = "capture" | "morph" | "stress" | "ship";
 const emptyRequest: RequestState = { loading: false, message: "" };
+
+// Every error says what happened and what to do next.
+function failureMessage(status: number, detail: string) {
+  if (status === 401 || status === 403)
+    return `${detail} Ask the person who runs Archmorph for access, or sign in with another account.`;
+  if (status === 503 && /not set up/i.test(detail))
+    return `${detail} Paste Terraform instead, which is read without AI, or ask the person who runs Archmorph to add a model.`;
+  if ((status === 429 || status >= 500) && !/try again/i.test(detail))
+    return `${detail} Wait a moment, then try again.`;
+  return detail;
+}
 
 export function App() {
   const [terraform, setTerraform] = useState("");
@@ -51,6 +93,7 @@ export function App() {
   const [focusLine, setFocusLine] = useState<Line | null>(null);
   const [ship, setShip] = useState<ShipResult | null>(null);
   const [graphRevision, setGraphRevision] = useState(0);
+  const [GraphView, setGraphView] = useState(loadGraphView);
   const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const designFiles = useRef<{ save: () => void; open: () => void }>(null);
@@ -114,7 +157,10 @@ export function App() {
         updateRequest({
           loading: false,
           error: true,
-          message: typeof data.detail === "string" ? data.detail : "The request failed.",
+          message: failureMessage(
+            response.status,
+            typeof data.detail === "string" ? data.detail : "The request failed.",
+          ),
           requestId,
         });
         return;
@@ -126,7 +172,7 @@ export function App() {
         updateRequest({
           loading: false,
           error: true,
-          message: "Could not reach the server. Try again.",
+          message: "Could not reach the server. Check your connection, then try again.",
         });
       }
     }
@@ -534,23 +580,35 @@ export function App() {
             </>
           }
         >
-          <GraphView
-            key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
-            graph={graph}
-            annotations={annotations}
-            paths={summary ? paths : undefined}
-            focusPath={focusPath}
-            onPick={
-              panel === "test" && testStage === "pick" && graph ? (id) => runStress(id) : undefined
-            }
-            initialSelectedId={selection?.id}
-            panelMode={
-              panel === "details" || panel === "list" || panel === "search" ? panel : "none"
-            }
-            onNodeSelect={(node) => setPanel(node ? "details" : null)}
-            onPanelClose={() => setPanel(null)}
-            onCatalog={setCatalog}
-          />
+          <CanvasBoundary onRetry={() => setGraphView(loadGraphView)}>
+            <Suspense
+              fallback={
+                <p className="graph-loading" role="status">
+                  Loading your system…
+                </p>
+              }
+            >
+              <GraphView
+                key={`${graphRevision}-${version}-${selection?.revision ?? 0}`}
+                graph={graph}
+                annotations={annotations}
+                paths={summary ? paths : undefined}
+                focusPath={focusPath}
+                onPick={
+                  panel === "test" && testStage === "pick" && graph
+                    ? (id) => runStress(id)
+                    : undefined
+                }
+                initialSelectedId={selection?.id}
+                panelMode={
+                  panel === "details" || panel === "list" || panel === "search" ? panel : "none"
+                }
+                onNodeSelect={(node) => setPanel(node ? "details" : null)}
+                onPanelClose={() => setPanel(null)}
+                onCatalog={setCatalog}
+              />
+            </Suspense>
+          </CanvasBoundary>
         </Workspace>
       )}
     </>

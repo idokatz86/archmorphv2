@@ -1,6 +1,6 @@
 import { ArrowRight, CircleAlert, ImagePlus } from "lucide-react";
 import { type ClipboardEvent, useEffect, useState } from "react";
-import type { GraphData } from "./GraphView";
+import type { GraphData } from "./graph";
 import { RequestMessage, type RequestState } from "./StudioSteps";
 import "./CaptureStep.css";
 

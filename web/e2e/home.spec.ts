@@ -368,6 +368,9 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "What changed" })).toHaveCount(0);
   const shopChange = changed.locator(".answer-line").filter({ hasText: "Shop" });
+  const shopButton = shopChange.getByRole("button", { name: /^Shop\b/ });
+  await expect(shopButton).toHaveClass(/\banswer-item\b/);
+  await expect(shopButton).toContainText(" → ");
   await expect(shopChange.getByText(/aws_ecs_service.*azurerm/)).toBeHidden();
   await shopChange.getByText("Details", { exact: true }).click();
   await expect(shopChange.getByText(/aws_ecs_service.*azurerm/)).toBeVisible();
@@ -377,7 +380,7 @@ test("compares, saves and reopens a design without storing it", async ({ page },
     "aria-pressed",
     "true",
   );
-  await changed.getByRole("button", { name: "Shop", exact: true }).click();
+  await changed.getByRole("button", { name: /^Shop\b/ }).click();
   await expect(versions(page).getByRole("button", { name: "New version" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -792,6 +795,191 @@ test("the page is light on a dark system, and dark only when chosen", async ({
   await expect(tools(page)).toBeVisible();
   expect(await background()).toBeLessThan(3 * 64);
   await page.screenshot({ path: testInfo.outputPath("canvas-dark.png") });
+});
+
+test("light is the default on a dark system, and the dark mode switch is kept after a reload", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await showWebShop(page);
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: "Archmorph menu" }).click();
+  const dark = page.getByRole("switch", { name: "Dark mode" });
+  await expect(dark).toHaveAttribute("aria-checked", "false");
+  await dark.click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect(dark).toHaveAttribute("aria-checked", "true");
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Web shop on AWS" }).click();
+  await page.getByRole("button", { name: "Archmorph menu" }).click();
+  await expect(page.getByRole("switch", { name: "Dark mode" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+});
+
+test("on a phone the test sheet lowers and rises by tap, drag and keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await showWebShop(page);
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "test panel" });
+  await expect(panel.getByRole("button", { name: question.failure })).toBeVisible();
+  const lower = page.getByRole("button", { name: "Lower the panel" });
+  const raise = page.getByRole("button", { name: "Raise the panel" });
+  const height = async () => (await panel.boundingBox())?.height ?? 0;
+  const bottom = async () => {
+    const box = await panel.boundingBox();
+    return box ? box.y + box.height : 0;
+  };
+  await expect(lower).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(height).toBeGreaterThan(200);
+
+  await lower.click();
+  await expect(raise).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(height).toBeLessThanOrEqual(104);
+  expect(Math.round(await bottom())).toBe(844);
+  await raise.click();
+  await expect(lower).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(height).toBeGreaterThan(200);
+
+  const handle = await lower.boundingBox();
+  if (!handle) throw new Error("The handle has no bounds");
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 60, { steps: 5 });
+  await page.mouse.move(x, y + 120, { steps: 5 });
+  await page.mouse.up();
+  await expect(raise).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(height).toBeLessThanOrEqual(104);
+
+  await raise.focus();
+  await page.keyboard.press("Enter");
+  await expect(lower).toBeFocused();
+  await expect(lower).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Space");
+  await expect(raise).toBeFocused();
+  await expect(raise).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Space");
+  await expect(lower).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("button", { name: question.failure })).toBeVisible();
+});
+
+test("on a phone the content of a lowered sheet cannot take the focus", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await showWebShop(page);
+  await tools(page).getByRole("button", { name: "Test", exact: true }).click();
+  await page.getByRole("button", { name: "Lower the panel" }).click();
+  const raise = page.getByRole("button", { name: "Raise the panel" });
+  await expect(raise).toHaveAttribute("aria-expanded", "false");
+  await raise.focus();
+  for (let step = 0; step < 8; step++) {
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => !!document.activeElement?.closest(".panel-body"))).toBe(false);
+  }
+});
+
+test("a canvas that cannot load keeps Save and loads when tried again", async ({ page }) => {
+  await page.route("**/assets/GraphView-*.js", (route) => route.abort());
+  await showWebShop(page);
+  await expect(page.getByRole("alert")).toContainText("The picture of your system could not load.");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  await page.unroute("**/assets/GraphView-*.js");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(6);
+});
+
+test("on a phone the canvas ends where a short or moving sheet begins", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await showWebShop(page);
+  const canvas = page.locator(".workspace-graph");
+  const gap = async (sheet: ReturnType<Page["locator"]>) => {
+    const graph = await canvas.boundingBox();
+    const top = (await sheet.boundingBox())?.y;
+    return graph && top !== undefined ? Math.abs(graph.y + graph.height - top) : Infinity;
+  };
+  await tools(page).getByRole("button", { name: "Test", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "test panel" });
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: question.failure }).click();
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Lower the panel" }).click();
+  await expect(panel).toHaveClass(/sheet-lowered/);
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+  const raise = page.getByRole("button", { name: "Raise the panel" });
+  await raise.click();
+  await expect(raise).toHaveCount(0);
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+
+  const top = async () => (await panel.boundingBox())?.y ?? 0;
+  let before = -1;
+  await expect
+    .poll(async () => {
+      const last = before;
+      before = await top();
+      return before - last;
+    })
+    .toBe(0);
+  const handle = await page.getByRole("button", { name: "Lower the panel" }).boundingBox();
+  if (!handle) throw new Error("The handle has no bounds");
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 40, { steps: 5 });
+  await expect.poll(top).toBeGreaterThan(before + 30);
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+  await page.mouse.up();
+  await expect(page.getByRole("button", { name: "Lower the panel" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Close panel" }).click();
+  await page.locator(".react-flow__node").first().click();
+  const details = page.locator(".graph-integrated-panel");
+  await expect(details).toBeVisible();
+  await expect.poll(() => gap(details)).toBeLessThanOrEqual(1);
+});
+
+// 640 pixels is a 1280 pixel window at 200% zoom.
+for (const width of [320, 640]) {
+  test(`the start page and the workspace do not scroll sideways at ${width} pixels`, async ({
+    page,
+  }) => {
+    const fits = () =>
+      page.evaluate(() => {
+        const scroller = document.scrollingElement;
+        return scroller ? scroller.scrollWidth <= scroller.clientWidth : false;
+      });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(await fits()).toBe(true);
+    await page.getByRole("button", { name: "Web shop on AWS" }).click();
+    await expect(tools(page)).toBeVisible();
+    await expect(page.locator(".react-flow__node")).toHaveCount(6);
+    expect(await fits()).toBe(true);
+    await page.getByRole("button", { name: "Test", exact: true }).click();
+    await page.getByRole("button", { name: question.failure }).click();
+    await pickPart(page, "Orders");
+    await expect(page.getByRole("heading", { name: /^If Orders goes down/ })).toBeVisible();
+    expect(await fits()).toBe(true);
+  });
+}
+
+test("with reduced motion the panel opens without moving", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await showWebShop(page);
+  await page.getByRole("button", { name: "Test", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "test panel" });
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(panel).toHaveCSS("animation-name", "panel-in");
 });
 
 test("the web shop graph supports mouse selection, search, and its list", async ({ page }) => {
@@ -1281,6 +1469,107 @@ for (const { width, height } of [
     await expect(page.getByRole("list", { name: "Components" })).toBeVisible();
   });
 }
+
+test("sixty functions are spread over several columns and fit a desktop window", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  const evidence = { source: "description", status: "inferred" };
+  const part = (id: string, kind: string) => ({
+    id,
+    name: id,
+    kind,
+    provider: "aws",
+    region: null,
+    evidence,
+  });
+  const functions = [...Array(60).keys()].map((index) =>
+    part(`orders-fn-${String(index + 1).padStart(2, "0")}`, "aws_lambda_function"),
+  );
+  const queues = [...Array(7).keys()].map((index) =>
+    part(`orders-queue-${index + 1}`, "aws_sqs_queue"),
+  );
+  await page.route("**/api/capture/description", (route) =>
+    route.fulfill({
+      json: {
+        nodes: [...functions, ...queues],
+        connections: functions.map((fn, index) => ({
+          id: `c${index}`,
+          source: fn.id,
+          target: queues[index % 7]?.id,
+          evidence,
+        })),
+        warnings: [],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page
+    .getByRole("textbox", { name: "Terraform" })
+    .fill("Sixty functions that each send orders to one of seven queues");
+  await page.getByRole("button", { name: "Show my system" }).click();
+  const nodes = page.locator(".react-flow__node");
+  await expect(nodes).toHaveCount(67);
+  await expect(page.locator(".react-flow__edge-routed")).toHaveCount(60);
+  await page.getByRole("button", { name: "Zoom to fit" }).click();
+  const viewport = page.locator(".react-flow__viewport");
+  let transform = "";
+  await expect
+    .poll(async () => {
+      const last = transform;
+      transform = (await viewport.getAttribute("style")) ?? "";
+      return transform === last;
+    })
+    .toBe(true);
+
+  const canvas = await page.locator(".react-flow").boundingBox();
+  if (!canvas) throw new Error("The canvas has no bounds");
+  const overlays = await Promise.all(
+    [
+      page.getByRole("button", { name: "Archmorph menu" }),
+      page.locator(".workspace-actions"),
+      tools(page),
+      page.locator(".react-flow__controls"),
+    ].map(async (overlay) => {
+      const box = await overlay.boundingBox();
+      if (!box) throw new Error("An overlay has no bounds");
+      return box;
+    }),
+  );
+  const boxes = await Promise.all((await nodes.all()).map((node) => node.boundingBox()));
+  for (const box of boxes) {
+    if (!box) throw new Error("A part has no bounds");
+    expect(box.x).toBeGreaterThanOrEqual(canvas.x - 1);
+    expect(box.y).toBeGreaterThanOrEqual(canvas.y - 1);
+    expect(box.x + box.width).toBeLessThanOrEqual(canvas.x + canvas.width + 1);
+    expect(box.y + box.height).toBeLessThanOrEqual(canvas.y + canvas.height + 1);
+    for (const overlay of overlays) {
+      const overlaps =
+        box.x < overlay.x + overlay.width &&
+        overlay.x < box.x + box.width &&
+        box.y < overlay.y + overlay.height &&
+        overlay.y < box.y + box.height;
+      expect(overlaps, `A part at ${box.x},${box.y} is under an overlay`).toBe(false);
+    }
+  }
+  const width = boxes[0]?.width ?? 0;
+  const columns = new Set(boxes.map((box) => Math.round(box?.x ?? 0))).size;
+  const rows = new Set(boxes.map((box) => Math.round(box?.y ?? 0))).size;
+  console.log(
+    `Sixty functions fit at zoom ${(width / 224).toFixed(2)} in ${rows} rows and ${columns} columns`,
+  );
+  expect(width).toBeGreaterThanOrEqual(224 * 0.55);
+  await expect(page.locator(".graph-canvas-wrap")).not.toHaveClass(/zoom-(very-)?far/);
+  expect(columns).toBeGreaterThanOrEqual(4);
+  await page.screenshot({ path: testInfo.outputPath("sixty-functions.png") });
+});
+
+test("a small graph keeps its usual lines", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await showWebShop(page);
+  await expect(page.locator(".react-flow__edge")).not.toHaveCount(0);
+  await expect(page.locator(".react-flow__edge-routed")).toHaveCount(0);
+});
 
 test("lines are drawn even when the browser never reports the size of a card", async ({ page }) => {
   await page.addInitScript(() => {

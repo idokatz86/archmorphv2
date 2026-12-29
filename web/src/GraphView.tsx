@@ -1,8 +1,11 @@
 import {
   Background,
+  BaseEdge,
   type BuiltInEdge,
   ControlButton,
   Controls,
+  type Edge,
+  type EdgeProps,
   getNodesBounds,
   Handle,
   MarkerType,
@@ -15,80 +18,50 @@ import {
   ReactFlowProvider,
   type SmoothStepPathOptions,
   useReactFlow,
+  useViewport,
 } from "@xyflow/react";
 import dagre from "dagre";
-import {
-  Archive,
-  Ban,
-  Box,
-  CircleHelp,
-  Database,
-  GitFork,
-  Inbox,
-  type LucideIcon,
-  Maximize,
-  MessageSquare,
-  Network,
-  Plus,
-  Server,
-  Shield,
-  TriangleAlert,
-  X,
-  Zap,
-} from "lucide-react";
+import { Maximize, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { readableName, type TagKind, type Tone, tagIcons, tagInfo } from "./answers";
 import "./GraphView.css";
 import "@xyflow/react/dist/style.css";
+import {
+  type CapabilityKind,
+  type Catalog,
+  type CatalogMatch,
+  capabilityIcons,
+  capabilityLabels,
+  capabilityMap,
+  type EvidenceStatus,
+  evidenceWords,
+  type GraphConnection,
+  type GraphData,
+  type GraphNode,
+  type GraphPanelMode,
+  type HighlightPath,
+  isGraph,
+  type NodeAnnotation,
+  PartIcon,
+  PartProduct,
+  readable,
+  readableProvider,
+  specificIcons,
+  verdictBadges,
+} from "./graph";
+import { type Point, roundedPath, wrapLayout } from "./wrap";
 
-type EvidenceStatus = "observed" | "inferred" | "stated";
-type Provider = "aws" | "azure" | "gcp" | "other";
-
-type Evidence = {
-  source: string;
-  status: EvidenceStatus;
-};
-
-export type GraphNode = {
-  id: string;
-  name: string;
-  kind: string;
-  provider: Provider;
-  region: string | null;
-  zones?: string[];
-  evidence: Evidence;
-};
-
-export type GraphConnection = {
-  id: string;
-  source: string;
-  target: string;
-  evidence: Evidence;
-};
-
-export type GraphData = {
-  nodes: GraphNode[];
-  connections: GraphConnection[];
-};
-
-export type NodeAnnotation = {
-  verdict?: string;
-  differences?: string[];
-  originalKind?: string;
-  newKind?: string;
-  locationRequired?: boolean;
-  tag?: TagKind;
-  reason?: string;
-  notes?: string[];
-};
-
-const evidenceWords: Record<EvidenceStatus, string> = {
-  observed: "Read from your input.",
-  inferred: "Inferred, not read. Check it.",
-  stated: "Stated by you.",
-};
-
-export type HighlightPath = { path: string[]; tone: Tone };
+export type {
+  Catalog,
+  CatalogMatch,
+  GraphConnection,
+  GraphData,
+  GraphNode,
+  GraphPanelMode,
+  HighlightPath,
+  NodeAnnotation,
+} from "./graph";
+export { isGraph, PartIcon, PartProduct };
 
 type GraphNodeData = {
   label: string;
@@ -106,257 +79,14 @@ type GraphNodeData = {
 };
 
 type FlowNode = Node<GraphNodeData, "service">;
-type CapabilityKind = "runs" | "data" | "messages" | "connects" | "protects" | "other";
-export type GraphPanelMode = "details" | "list" | "search" | "none";
 
-const providers: Provider[] = ["aws", "azure", "gcp", "other"];
-const statuses: EvidenceStatus[] = ["observed", "inferred", "stated"];
 const nodeWidth = 224;
 const nodeHeight = 80;
 const phoneNodeWidth = 192;
 const phoneColumnGap = 40;
 const phoneBlockGap = 56;
-
-const capabilityLabels: Record<CapabilityKind, string> = {
-  runs: "Runs things",
-  data: "Keeps data",
-  messages: "Passes messages",
-  connects: "Connects",
-  protects: "Protects",
-  other: "Other",
-};
-
-const capabilityGroups: Record<string, CapabilityKind> = {
-  virtual_machine: "runs",
-  serverless_container: "runs",
-  managed_kubernetes: "runs",
-  function: "runs",
-  object_storage: "data",
-  block_storage: "data",
-  file_storage: "data",
-  postgresql_database: "data",
-  key_value_database: "data",
-  in_memory_cache: "data",
-  log_store: "data",
-  data_warehouse: "data",
-  queue: "messages",
-  publish_subscribe_topic: "messages",
-  event_stream: "messages",
-  load_balancer: "connects",
-  cdn: "connects",
-  virtual_network: "connects",
-  subnet: "connects",
-  nat_gateway: "connects",
-  dns_zone: "connects",
-  api_gateway: "connects",
-  secret_store: "protects",
-  network_firewall: "protects",
-  workload_identity: "protects",
-  encryption_key: "protects",
-};
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export type CatalogMatch = {
-  capability: CapabilityKind;
-  capabilityName?: string;
-  serviceName?: string;
-  productIcon?: string;
-};
-export type Catalog = Map<string, CatalogMatch>;
-
-function capabilityMap(value: unknown): Map<string, CatalogMatch> {
-  const map = new Map<string, CatalogMatch>();
-  if (!isRecord(value) || !Array.isArray(value.capabilities)) return map;
-
-  for (const entry of value.capabilities) {
-    if (!isRecord(entry) || typeof entry.name !== "string") continue;
-    const category = capabilityGroups[entry.name] ?? "other";
-    map.set(entry.name, { capability: category, capabilityName: entry.name });
-    if (!isRecord(entry.services)) continue;
-    for (const [cloud, service] of Object.entries(entry.services)) {
-      if (!isRecord(service)) continue;
-      const match = {
-        capability: category,
-        capabilityName: entry.name,
-        serviceName: typeof service.name === "string" ? service.name : undefined,
-        productIcon: `/icons/${cloud}/${entry.name}.svg`,
-      };
-      if (typeof service.terraform_type === "string") {
-        map.set(service.terraform_type, match);
-      }
-      if (Array.isArray(service.other_types)) {
-        for (const kind of service.other_types) {
-          if (typeof kind === "string") {
-            map.set(kind, match);
-          }
-        }
-      }
-    }
-  }
-  for (const product of Array.isArray(value.products) ? value.products : []) {
-    if (!isRecord(product) || !Array.isArray(product.terraform_types)) continue;
-    for (const kind of product.terraform_types) {
-      map.set(kind, {
-        capability: product.kind as CapabilityKind,
-        serviceName: product.name as string,
-        productIcon: `/icons/${product.cloud}/${product.icon}.svg`,
-      });
-    }
-  }
-  return map;
-}
-
-const capabilityIcons: Record<CapabilityKind, LucideIcon> = {
-  runs: Server,
-  data: Database,
-  messages: MessageSquare,
-  connects: Network,
-  protects: Shield,
-  other: CircleHelp,
-};
-
-const specificIcons: Record<string, LucideIcon> = {
-  object_storage: Archive,
-  block_storage: Archive,
-  file_storage: Archive,
-  postgresql_database: Database,
-  key_value_database: Database,
-  queue: Inbox,
-  function: Zap,
-  serverless_container: Box,
-  load_balancer: GitFork,
-};
-
-/** A product's own icon at 24 pixels, or the neutral icon of a part without a product. */
-export function PartIcon({ match }: { match?: CatalogMatch }) {
-  const [brokenIcon, setBrokenIcon] = useState<string>();
-  const productIcon = match?.productIcon === brokenIcon ? undefined : match?.productIcon;
-  const Icon =
-    specificIcons[match?.capabilityName ?? ""] ?? capabilityIcons[match?.capability ?? "other"];
-  return productIcon ? (
-    <img
-      className="part-icon"
-      src={productIcon}
-      alt=""
-      width={24}
-      height={24}
-      draggable={false}
-      onError={() => setBrokenIcon(productIcon)}
-    />
-  ) : (
-    <Icon className="part-icon" size={24} aria-hidden="true" focusable="false" />
-  );
-}
-
-/** The icon of a part with the name of its product beside it. */
-export function PartProduct({ node, catalog }: { node?: GraphNode; catalog?: Catalog }) {
-  if (!node) return null;
-  const match = catalog?.get(node.kind);
-  return (
-    <span className="part-product">
-      <PartIcon match={match} />
-      <span>{match?.serviceName ?? "Unknown type"}</span>
-    </span>
-  );
-}
-
-const verdictBadges: Record<
-  string,
-  { label: string; tone: "warn" | "danger" | "accent"; icon: LucideIcon }
-> = {
-  "works with changes": { label: "Check", tone: "warn", icon: TriangleAlert },
-  unsupported: { label: "No match", tone: "danger", icon: Ban },
-  added: { label: "Added", tone: "accent", icon: Plus },
-};
-
-function hasOnlyKeys(value: Record<string, unknown>, keys: string[]) {
-  return Object.keys(value).every((key) => keys.includes(key));
-}
-
-function isEvidence(value: unknown): value is Evidence {
-  return (
-    isRecord(value) &&
-    hasOnlyKeys(value, ["source", "status"]) &&
-    typeof value.source === "string" &&
-    value.source.trim().length > 0 &&
-    statuses.includes(value.status as EvidenceStatus)
-  );
-}
-
-export function isGraph(value: unknown): value is GraphData {
-  if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, ["nodes", "connections"]) ||
-    !Array.isArray(value.nodes) ||
-    !Array.isArray(value.connections)
-  ) {
-    return false;
-  }
-
-  const ids = new Set<string>();
-  const nodeIds = new Set<string>();
-  for (const item of value.nodes) {
-    if (
-      !isRecord(item) ||
-      !hasOnlyKeys(item, ["id", "name", "kind", "provider", "region", "zones", "evidence"]) ||
-      typeof item.id !== "string" ||
-      !item.id ||
-      typeof item.name !== "string" ||
-      !item.name.trim() ||
-      typeof item.kind !== "string" ||
-      !item.kind.trim() ||
-      !providers.includes(item.provider as Provider) ||
-      !(item.region === null || item.region === undefined || typeof item.region === "string") ||
-      !(
-        item.zones === undefined ||
-        (Array.isArray(item.zones) &&
-          item.zones.every((zone: unknown) => typeof zone === "string" && zone.trim().length > 0))
-      ) ||
-      !isEvidence(item.evidence) ||
-      ids.has(item.id)
-    ) {
-      return false;
-    }
-    ids.add(item.id);
-    nodeIds.add(item.id);
-  }
-
-  for (const item of value.connections) {
-    if (
-      !isRecord(item) ||
-      !hasOnlyKeys(item, ["id", "source", "target", "evidence"]) ||
-      typeof item.id !== "string" ||
-      !item.id ||
-      typeof item.source !== "string" ||
-      typeof item.target !== "string" ||
-      !nodeIds.has(item.source) ||
-      !nodeIds.has(item.target) ||
-      !isEvidence(item.evidence) ||
-      ids.has(item.id)
-    ) {
-      return false;
-    }
-    ids.add(item.id);
-  }
-
-  return true;
-}
-
-function readable(value: string) {
-  return value
-    .replaceAll("_", " ")
-    .replaceAll("-", " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function readableProvider(provider: Provider) {
-  if (provider === "aws") return "AWS";
-  if (provider === "gcp") return "GCP";
-  return readable(provider);
-}
+// Room kept free on a desktop fit for the menu, the Save bar, the dock and the zoom controls.
+const fitPadding = { top: 88, right: 24, bottom: 96, left: 24 };
 
 function ServiceNode({ data }: NodeProps<FlowNode>) {
   const Icon = specificIcons[data.capabilityName ?? ""] ?? capabilityIcons[data.capability];
@@ -397,8 +127,12 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
           </span>
         )}
         <span className="graph-node-copy">
-          <strong className="graph-node-name">{data.label}</strong>
-          <span className="graph-node-kind">{data.serviceName ?? data.kind}</span>
+          <strong className="graph-node-name" dir="auto" title={data.label}>
+            {data.label}
+          </strong>
+          <span className="graph-node-kind" dir="auto">
+            {data.serviceName ?? data.kind}
+          </span>
         </span>
       </div>
       {tag && TagIcon ? (
@@ -464,6 +198,22 @@ function route(
   };
 }
 
+type RoutedEdge = Edge<{ points: Point[] }, "routed">;
+
+// A line along a route worked out with the layout, for columns spread over several columns.
+function RoutedLine({ data, markerEnd, style, interactionWidth }: EdgeProps<RoutedEdge>) {
+  return (
+    <BaseEdge
+      path={roundedPath(data?.points ?? [])}
+      markerEnd={markerEnd}
+      style={style}
+      interactionWidth={interactionWidth}
+    />
+  );
+}
+
+const edgeTypes = { routed: RoutedLine };
+
 /** Without these, React Flow measures every card after each update and at times draws no lines. */
 function fixedHandles(width: number): NodeHandle[] {
   const size = 6;
@@ -484,7 +234,7 @@ function layoutNodes(
   nodes: GraphNode[],
   connections: GraphConnection[],
   vertical: boolean,
-): FlowNode[] {
+): { nodes: FlowNode[]; routes: Map<string, Point[]> } {
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
@@ -521,8 +271,19 @@ function layoutNodes(
     nextTop += (blockBottoms[block] ?? 0) - (blockTops[block] ?? 0) + phoneBlockGap;
   }
 
+  // Very tall columns are spread over several columns, so the picture fits the window.
+  const wrapped = vertical
+    ? null
+    : wrapLayout(
+        new Map(nodes.map((node, index) => [node.id, centers[index] ?? { x: 0, y: 0 }])),
+        connections,
+        Math.max(1, window.innerWidth - fitPadding.left - fitPadding.right) /
+          Math.max(1, window.innerHeight - fitPadding.top - fitPadding.bottom),
+        { width: nodeWidth, height: nodeHeight },
+      );
+
   const width = vertical ? phoneNodeWidth : nodeWidth;
-  return nodes.map((node, index) => {
+  const flowNodes: FlowNode[] = nodes.map((node, index) => {
     const position = centers[index] ?? { x: 0, y: 0 };
     const rank = rankOf(index);
     return {
@@ -533,7 +294,10 @@ function layoutNodes(
             x: (rank % 2) * (phoneNodeWidth + phoneColumnGap),
             y: position.y - nodeHeight / 2 + (blockOffsets[Math.floor(rank / 2)] ?? 0),
           }
-        : { x: position.x - nodeWidth / 2, y: position.y - nodeHeight / 2 },
+        : (wrapped?.positions.get(node.id) ?? {
+            x: position.x - nodeWidth / 2,
+            y: position.y - nodeHeight / 2,
+          }),
       width,
       height: nodeHeight,
       // React Flow also waits for this before it fits the view.
@@ -553,6 +317,7 @@ function layoutNodes(
       className: `evidence-${node.evidence.status}`,
     };
   });
+  return { nodes: flowNodes, routes: wrapped?.routes ?? new Map() };
 }
 
 const ariaLabels = {
@@ -598,6 +363,23 @@ function topInset(element: HTMLElement) {
   return Number.parseFloat(getComputedStyle(element).getPropertyValue("--graph-top-inset")) || 0;
 }
 
+// Below these zoom levels the details of a part, then its name, are too small to read.
+const farZoom = 0.55;
+const veryFarZoom = 0.3;
+
+function zoomClass(zoom: number) {
+  if (zoom < veryFarZoom) return " zoom-far zoom-very-far";
+  if (zoom < farZoom) return " zoom-far";
+  return "";
+}
+
+/** Reports the zoom bucket, so only this component re-renders while the canvas moves. */
+function ZoomLevel({ onChange }: { onChange: (level: string) => void }) {
+  const level = zoomClass(useViewport().zoom);
+  useEffect(() => onChange(level), [level, onChange]);
+  return null;
+}
+
 function GraphCanvas({
   nodes,
   edges,
@@ -606,12 +388,13 @@ function GraphCanvas({
   focusPath,
 }: {
   nodes: FlowNode[];
-  edges: BuiltInEdge[];
+  edges: (BuiltInEdge | RoutedEdge)[];
   onSelect: (id: string | null) => void;
   vertical: boolean;
   focusPath?: string[] | null;
 }) {
   const { fitView, getViewport, setViewport } = useReactFlow();
+  const [zoomLevel, setZoomLevel] = useState("");
   const canvasRef = useRef<HTMLElement>(null);
   const previousSize = useRef<{ width: number; height: number } | null>(null);
 
@@ -748,7 +531,7 @@ function GraphCanvas({
   }
 
   return (
-    <div className="graph-canvas-wrap">
+    <div className={`graph-canvas-wrap${zoomLevel}`}>
       <section
         ref={canvasRef}
         className="graph-canvas"
@@ -759,6 +542,7 @@ function GraphCanvas({
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           nodesFocusable
           ariaLabelConfig={ariaLabels}
           nodesDraggable={false}
@@ -767,7 +551,7 @@ function GraphCanvas({
           minZoom={0.00001}
           maxZoom={1}
           fitView={!vertical}
-          fitViewOptions={{ padding: 0.2, minZoom: 0.7, maxZoom: 1 }}
+          fitViewOptions={{ padding: fitPadding, minZoom: 0.7, maxZoom: 1 }}
           onInit={(instance) => {
             const canvas = canvasRef.current;
             const first = nodes.find((node) => node.selected) ?? nodes[0];
@@ -794,7 +578,7 @@ function GraphCanvas({
               });
               return;
             }
-            void instance.fitView({ padding: 0.2, minZoom: 0.7, maxZoom: 1 }).then(() => {
+            void instance.fitView({ padding: fitPadding, minZoom: 0.7, maxZoom: 1 }).then(() => {
               if (!canvas || !first) return;
               const viewport = instance.getViewport();
               if (viewport.zoom > 0.701) return;
@@ -812,11 +596,12 @@ function GraphCanvas({
           proOptions={{ hideAttribution: true }}
         >
           <Background />
+          <ZoomLevel onChange={setZoomLevel} />
           <Controls
             showInteractive={false}
             showFitView={false}
             orientation="horizontal"
-            fitViewOptions={{ padding: 0.2, minZoom: 0.00001, maxZoom: 1 }}
+            fitViewOptions={{ padding: fitPadding, minZoom: 0.00001, maxZoom: 1 }}
           >
             <ControlButton
               aria-label="Zoom to fit"
@@ -831,7 +616,7 @@ function GraphCanvas({
                           bottom: "80px",
                           left: "16px",
                         }
-                      : 0.2,
+                      : fitPadding,
                   minZoom: 0.00001,
                   maxZoom: 1,
                 })
@@ -1032,7 +817,7 @@ export function GraphView({
   );
   const flowNodes = useMemo(
     () =>
-      layout.map((node) => {
+      layout.nodes.map((node) => {
         const catalogMatch = capabilities.get(node.data.kind);
         const capability = catalogMatch?.capability ?? "other";
         const subtitle = catalogMatch?.serviceName ?? node.data.kind;
@@ -1058,7 +843,7 @@ export function GraphView({
       }),
     [layout, selectedId, annotations, capabilities, paths, focusPath],
   );
-  const columnOf = new Map(layout.map((node) => [node.id, node.position.x]));
+  const columnOf = new Map(layout.nodes.map((node) => [node.id, node.position.x]));
   const sideLanes = { left: 0, right: 0 };
   const severity: Record<Tone, number> = { good: 0, info: 1, warn: 2, bad: 3 };
   const hot = new Map<string, Tone>();
@@ -1083,31 +868,42 @@ export function GraphView({
     info: "var(--color-accent)",
   };
   const quiet = !!paths || !!focusPath;
-  const flowEdges: BuiltInEdge[] = visibleConnections.map((connection) => ({
-    id: connection.id,
-    source: connection.source,
-    target: connection.target,
-    ...route(
-      vertical,
-      columnOf.get(connection.source) ?? 0,
-      columnOf.get(connection.target) ?? 0,
-      sideLanes,
-    ),
-    markerEnd: {
-      type: MarkerType.ArrowClosed,
-      color: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
-      width: 20,
-      height: 20,
-    },
-    className: hot.has(connection.id) ? `edge-hot edge-${hot.get(connection.id)}` : undefined,
-    style: {
-      stroke: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
-      strokeWidth: hot.has(connection.id) ? 2.5 : undefined,
-      opacity: quiet && !hot.has(connection.id) ? 0.35 : undefined,
-      strokeDasharray: connection.evidence.status === "inferred" ? "5 4" : undefined,
-    },
-    ariaLabel: `${readable(connection.evidence.status)} connection from ${readableName(nodeById.get(connection.source)?.name ?? connection.source)} to ${readableName(nodeById.get(connection.target)?.name ?? connection.target)}`,
-  }));
+  const flowEdges: (BuiltInEdge | RoutedEdge)[] = visibleConnections.map((connection) => {
+    const points = layout.routes.get(connection.id);
+    const shape = points
+      ? {
+          type: "routed" as const,
+          data: { points },
+          sourceHandle: "right-source",
+          targetHandle: "left-target",
+        }
+      : route(
+          vertical,
+          columnOf.get(connection.source) ?? 0,
+          columnOf.get(connection.target) ?? 0,
+          sideLanes,
+        );
+    return {
+      id: connection.id,
+      source: connection.source,
+      target: connection.target,
+      ...shape,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        color: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
+        width: 20,
+        height: 20,
+      },
+      className: hot.has(connection.id) ? `edge-hot edge-${hot.get(connection.id)}` : undefined,
+      style: {
+        stroke: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
+        strokeWidth: hot.has(connection.id) ? 2.5 : undefined,
+        opacity: quiet && !hot.has(connection.id) ? 0.35 : undefined,
+        strokeDasharray: connection.evidence.status === "inferred" ? "5 4" : undefined,
+      },
+      ariaLabel: `${readable(connection.evidence.status)} connection from ${readableName(nodeById.get(connection.source)?.name ?? connection.source)} to ${readableName(nodeById.get(connection.target)?.name ?? connection.target)}`,
+    } as BuiltInEdge | RoutedEdge;
+  });
 
   const serviceOf = (kind: string) => capabilities.get(kind)?.serviceName;
   function partDetails(node: GraphNode) {

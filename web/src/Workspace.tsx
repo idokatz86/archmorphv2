@@ -9,7 +9,8 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { applyTheme, shownTheme, type Theme } from "./theme";
 
 export type Panel =
   "change" | "test" | "compare" | "export" | "warnings" | "details" | "list" | "search" | null;
@@ -42,6 +43,13 @@ export function Workspace({
   onSave: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [theme, setTheme] = useState<Theme>(shownTheme);
+  const [sheetLowered, setSheetLowered] = useState(false);
+  const [sheetDrag, setSheetDrag] = useState(0);
+  const [sheetHeight, setSheetHeight] = useState<number | null>(null);
+  const shellRef = useRef<HTMLElement>(null);
+  const dragStart = useRef<number | null>(null);
+  const dragged = useRef(false);
   const trigger = useRef<HTMLElement | null>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const previousPanel = useRef<Panel>(null);
@@ -74,7 +82,60 @@ export function Workspace({
       trigger.current = null;
     }
     previousPanel.current = panel;
+    setSheetLowered(false);
   }, [panel]);
+
+  // On a phone the canvas ends where the open panel begins, whatever its height.
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell || !panel) {
+      setSheetHeight(null);
+      return;
+    }
+    let observed: Element | null = null;
+    const sizes = new ResizeObserver(measure);
+    const changes = new MutationObserver(measure);
+    function measure() {
+      const sheet = shell?.querySelector(".workspace-panel:not([hidden]), .graph-integrated-panel");
+      if (sheet !== observed) {
+        if (observed) sizes.unobserve(observed);
+        if (sheet) sizes.observe(sheet);
+        observed = sheet ?? null;
+      }
+      setSheetHeight(sheet instanceof HTMLElement ? sheet.offsetHeight : null);
+    }
+    measure();
+    changes.observe(shell, { childList: true, subtree: true });
+    return () => {
+      sizes.disconnect();
+      changes.disconnect();
+    };
+  }, [panel]);
+
+  // A sheet lowered on a phone is raised again when the window becomes wide.
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 700px)");
+    if (!media) return;
+    const update = () => {
+      if (!media.matches) setSheetLowered(false);
+    };
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    setTheme(next);
+  }
+
+  function endSheetDrag() {
+    if (dragStart.current === null) return;
+    dragStart.current = null;
+    if (sheetDrag > 48) setSheetLowered(true);
+    else if (sheetDrag < -48) setSheetLowered(false);
+    setSheetDrag(0);
+  }
 
   function show(next: Panel) {
     if (next) {
@@ -104,7 +165,15 @@ export function Workspace({
 
   return (
     <main
-      className={`workspace-shell${panel ? " has-panel" : ""}${hasVariant ? " has-versions" : ""}`}
+      ref={shellRef}
+      className={`workspace-shell${panel ? " has-panel" : ""}${hasVariant ? " has-versions" : ""}${sheetLowered ? " sheet-lowered" : ""}`}
+      style={
+        sheetHeight === null
+          ? undefined
+          : ({
+              "--sheet-height": `${Math.max(0, sheetHeight - Math.max(0, sheetDrag))}px`,
+            } as CSSProperties)
+      }
     >
       <div className="workspace-graph">{children}</div>
       <div className="workspace-menu">
@@ -151,6 +220,18 @@ export function Workspace({
             </button>
             <button type="button" onClick={() => show("list")}>
               View as a list
+            </button>
+            <button
+              className="theme-switch"
+              type="button"
+              role="switch"
+              aria-checked={theme === "dark"}
+              onClick={toggleTheme}
+            >
+              Dark mode
+              <span className="switch-track" aria-hidden="true">
+                <span className="switch-thumb" />
+              </span>
             </button>
           </div>
         )}
@@ -216,14 +297,42 @@ export function Workspace({
       <aside
         ref={panelRef}
         tabIndex={-1}
-        className="workspace-panel"
+        className={`workspace-panel${sheetLowered ? " sheet-lowered" : ""}`}
+        style={sheetDrag ? { transform: `translateY(${Math.max(0, sheetDrag)}px)` } : undefined}
         aria-label={`${panel} panel`}
         hidden={!panel || panel === "details" || panel === "list" || panel === "search"}
       >
         <button className="panel-close" type="button" aria-label="Close panel" onClick={close}>
           <X size={20} aria-hidden="true" />
         </button>
-        {panelContent}
+        <button
+          className="sheet-handle"
+          type="button"
+          aria-expanded={!sheetLowered}
+          aria-label={sheetLowered ? "Raise the panel" : "Lower the panel"}
+          onPointerDown={(event) => {
+            dragStart.current = event.clientY;
+            dragged.current = false;
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            if (dragStart.current === null) return;
+            const distance = event.clientY - dragStart.current;
+            if (Math.abs(distance) > 6) dragged.current = true;
+            setSheetDrag(distance);
+          }}
+          onPointerUp={endSheetDrag}
+          onPointerCancel={endSheetDrag}
+          onClick={() => {
+            if (!dragged.current) setSheetLowered(!sheetLowered);
+            dragged.current = false;
+          }}
+        >
+          <span aria-hidden="true" />
+        </button>
+        <div className="panel-body" inert={sheetLowered}>
+          {panelContent}
+        </div>
       </aside>
     </main>
   );

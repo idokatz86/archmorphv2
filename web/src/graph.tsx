@@ -1,0 +1,315 @@
+import {
+  Archive,
+  Ban,
+  Box,
+  CircleHelp,
+  Database,
+  GitFork,
+  Inbox,
+  type LucideIcon,
+  MessageSquare,
+  Network,
+  Plus,
+  Server,
+  Shield,
+  TriangleAlert,
+  Zap,
+} from "lucide-react";
+import { useState } from "react";
+import type { TagKind, Tone } from "./answers";
+
+export type EvidenceStatus = "observed" | "inferred" | "stated";
+export type Provider = "aws" | "azure" | "gcp" | "other";
+
+export type Evidence = {
+  source: string;
+  status: EvidenceStatus;
+};
+
+export type GraphNode = {
+  id: string;
+  name: string;
+  kind: string;
+  provider: Provider;
+  region: string | null;
+  zones?: string[];
+  evidence: Evidence;
+};
+
+export type GraphConnection = {
+  id: string;
+  source: string;
+  target: string;
+  evidence: Evidence;
+};
+
+export type GraphData = {
+  nodes: GraphNode[];
+  connections: GraphConnection[];
+};
+
+export type NodeAnnotation = {
+  verdict?: string;
+  differences?: string[];
+  originalKind?: string;
+  newKind?: string;
+  locationRequired?: boolean;
+  tag?: TagKind;
+  reason?: string;
+  notes?: string[];
+};
+
+export const evidenceWords: Record<EvidenceStatus, string> = {
+  observed: "Read from your input.",
+  inferred: "Inferred, not read. Check it.",
+  stated: "Stated by you.",
+};
+
+export type HighlightPath = { path: string[]; tone: Tone };
+
+export type CapabilityKind = "runs" | "data" | "messages" | "connects" | "protects" | "other";
+export type GraphPanelMode = "details" | "list" | "search" | "none";
+
+export const providers: Provider[] = ["aws", "azure", "gcp", "other"];
+export const statuses: EvidenceStatus[] = ["observed", "inferred", "stated"];
+
+export const capabilityLabels: Record<CapabilityKind, string> = {
+  runs: "Runs things",
+  data: "Keeps data",
+  messages: "Passes messages",
+  connects: "Connects",
+  protects: "Protects",
+  other: "Other",
+};
+
+export const capabilityGroups: Record<string, CapabilityKind> = {
+  virtual_machine: "runs",
+  serverless_container: "runs",
+  managed_kubernetes: "runs",
+  function: "runs",
+  object_storage: "data",
+  block_storage: "data",
+  file_storage: "data",
+  postgresql_database: "data",
+  key_value_database: "data",
+  in_memory_cache: "data",
+  log_store: "data",
+  data_warehouse: "data",
+  queue: "messages",
+  publish_subscribe_topic: "messages",
+  event_stream: "messages",
+  load_balancer: "connects",
+  cdn: "connects",
+  virtual_network: "connects",
+  subnet: "connects",
+  nat_gateway: "connects",
+  dns_zone: "connects",
+  api_gateway: "connects",
+  secret_store: "protects",
+  network_firewall: "protects",
+  workload_identity: "protects",
+  encryption_key: "protects",
+};
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export type CatalogMatch = {
+  capability: CapabilityKind;
+  capabilityName?: string;
+  serviceName?: string;
+  productIcon?: string;
+};
+export type Catalog = Map<string, CatalogMatch>;
+
+export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
+  const map = new Map<string, CatalogMatch>();
+  if (!isRecord(value) || !Array.isArray(value.capabilities)) return map;
+
+  for (const entry of value.capabilities) {
+    if (!isRecord(entry) || typeof entry.name !== "string") continue;
+    const category = capabilityGroups[entry.name] ?? "other";
+    map.set(entry.name, { capability: category, capabilityName: entry.name });
+    if (!isRecord(entry.services)) continue;
+    for (const [cloud, service] of Object.entries(entry.services)) {
+      if (!isRecord(service)) continue;
+      const match = {
+        capability: category,
+        capabilityName: entry.name,
+        serviceName: typeof service.name === "string" ? service.name : undefined,
+        productIcon: `/icons/${cloud}/${entry.name}.svg`,
+      };
+      if (typeof service.terraform_type === "string") {
+        map.set(service.terraform_type, match);
+      }
+      if (Array.isArray(service.other_types)) {
+        for (const kind of service.other_types) {
+          if (typeof kind === "string") {
+            map.set(kind, match);
+          }
+        }
+      }
+    }
+  }
+  for (const product of Array.isArray(value.products) ? value.products : []) {
+    if (!isRecord(product) || !Array.isArray(product.terraform_types)) continue;
+    for (const kind of product.terraform_types) {
+      map.set(kind, {
+        capability: product.kind as CapabilityKind,
+        serviceName: product.name as string,
+        productIcon: `/icons/${product.cloud}/${product.icon}.svg`,
+      });
+    }
+  }
+  return map;
+}
+
+export const capabilityIcons: Record<CapabilityKind, LucideIcon> = {
+  runs: Server,
+  data: Database,
+  messages: MessageSquare,
+  connects: Network,
+  protects: Shield,
+  other: CircleHelp,
+};
+
+export const specificIcons: Record<string, LucideIcon> = {
+  object_storage: Archive,
+  block_storage: Archive,
+  file_storage: Archive,
+  postgresql_database: Database,
+  key_value_database: Database,
+  queue: Inbox,
+  function: Zap,
+  serverless_container: Box,
+  load_balancer: GitFork,
+};
+
+/** A product's own icon at 24 pixels, or the neutral icon of a part without a product. */
+export function PartIcon({ match }: { match?: CatalogMatch }) {
+  const [brokenIcon, setBrokenIcon] = useState<string>();
+  const productIcon = match?.productIcon === brokenIcon ? undefined : match?.productIcon;
+  const Icon =
+    specificIcons[match?.capabilityName ?? ""] ?? capabilityIcons[match?.capability ?? "other"];
+  return productIcon ? (
+    <img
+      className="part-icon"
+      src={productIcon}
+      alt=""
+      width={24}
+      height={24}
+      draggable={false}
+      onError={() => setBrokenIcon(productIcon)}
+    />
+  ) : (
+    <Icon className="part-icon" size={24} aria-hidden="true" focusable="false" />
+  );
+}
+
+/** The icon of a part with the name of its product beside it. */
+export function PartProduct({ node, catalog }: { node?: GraphNode; catalog?: Catalog }) {
+  if (!node) return null;
+  const match = catalog?.get(node.kind);
+  return (
+    <span className="part-product">
+      <PartIcon match={match} />
+      <span>{match?.serviceName ?? "Unknown type"}</span>
+    </span>
+  );
+}
+
+export const verdictBadges: Record<
+  string,
+  { label: string; tone: "warn" | "danger" | "accent"; icon: LucideIcon }
+> = {
+  "works with changes": { label: "Check", tone: "warn", icon: TriangleAlert },
+  unsupported: { label: "No match", tone: "danger", icon: Ban },
+  added: { label: "Added", tone: "accent", icon: Plus },
+};
+
+function hasOnlyKeys(value: Record<string, unknown>, keys: string[]) {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
+function isEvidence(value: unknown): value is Evidence {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["source", "status"]) &&
+    typeof value.source === "string" &&
+    value.source.trim().length > 0 &&
+    statuses.includes(value.status as EvidenceStatus)
+  );
+}
+
+export function isGraph(value: unknown): value is GraphData {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["nodes", "connections"]) ||
+    !Array.isArray(value.nodes) ||
+    !Array.isArray(value.connections)
+  ) {
+    return false;
+  }
+
+  const ids = new Set<string>();
+  const nodeIds = new Set<string>();
+  for (const item of value.nodes) {
+    if (
+      !isRecord(item) ||
+      !hasOnlyKeys(item, ["id", "name", "kind", "provider", "region", "zones", "evidence"]) ||
+      typeof item.id !== "string" ||
+      !item.id ||
+      typeof item.name !== "string" ||
+      !item.name.trim() ||
+      typeof item.kind !== "string" ||
+      !item.kind.trim() ||
+      !providers.includes(item.provider as Provider) ||
+      !(item.region === null || item.region === undefined || typeof item.region === "string") ||
+      !(
+        item.zones === undefined ||
+        (Array.isArray(item.zones) &&
+          item.zones.every((zone: unknown) => typeof zone === "string" && zone.trim().length > 0))
+      ) ||
+      !isEvidence(item.evidence) ||
+      ids.has(item.id)
+    ) {
+      return false;
+    }
+    ids.add(item.id);
+    nodeIds.add(item.id);
+  }
+
+  for (const item of value.connections) {
+    if (
+      !isRecord(item) ||
+      !hasOnlyKeys(item, ["id", "source", "target", "evidence"]) ||
+      typeof item.id !== "string" ||
+      !item.id ||
+      typeof item.source !== "string" ||
+      typeof item.target !== "string" ||
+      !nodeIds.has(item.source) ||
+      !nodeIds.has(item.target) ||
+      !isEvidence(item.evidence) ||
+      ids.has(item.id)
+    ) {
+      return false;
+    }
+    ids.add(item.id);
+  }
+
+  return true;
+}
+
+export function readable(value: string) {
+  return value
+    .replaceAll("_", " ")
+    .replaceAll("-", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+export function readableProvider(provider: Provider) {
+  if (provider === "aws") return "AWS";
+  if (provider === "gcp") return "GCP";
+  return readable(provider);
+}

@@ -11,7 +11,7 @@ import {
   tagInfo,
   toneIcons,
 } from "./answers";
-import { type Catalog, type GraphData, type GraphNode, PartProduct } from "./GraphView";
+import { type Catalog, type GraphData, type GraphNode, PartProduct } from "./graph";
 import { RequestMessage, type RequestState } from "./StudioSteps";
 
 export type { Answer, Question } from "./answers";
@@ -105,9 +105,8 @@ export function AnswerView({
   const nodes = new Map(graph?.nodes.map((node) => [node.id, node]));
   return (
     <>
-      <h3 className="answer-sentence">{summary.sentence}</h3>
       {summary.bar && (
-        <div className="answer-count" role="img" aria-label={summary.sentence}>
+        <div className="answer-count" aria-hidden="true">
           {summary.bar.map((piece, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the pieces are a fixed picture
             <i key={index} className={`count-${piece}`} />
@@ -345,6 +344,8 @@ export function StressStep({
         <FlaskConical size={16} aria-hidden="true" /> {summary?.title ?? choice.title}
       </p>
       <RequestMessage request={request} />
+      {/* The answer's sentence is announced once, before the list is read. */}
+      <div role="status">{summary && <h3 className="answer-sentence">{summary.sentence}</h3>}</div>
       {summary && (
         <AnswerView
           summary={summary}

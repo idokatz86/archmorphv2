@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cloudNames, namer, plural, readableName } from "./answers";
 import {
   type Catalog,
   type GraphConnection,
   type GraphData,
   type GraphNode,
+  PartIcon,
   PartProduct,
-} from "./GraphView";
+  readable,
+} from "./graph";
 
 type FieldChange = { before: unknown; after: unknown };
 type Change = { id: string; fields: Record<string, FieldChange> };
@@ -30,6 +32,58 @@ function Values({ fields }: { fields: Record<string, FieldChange> }) {
 
 function cloud(value: unknown) {
   return typeof value === "string" ? (cloudNames[value] ?? value) : "no cloud";
+}
+
+/** The service a part used before and the one it uses now, each with its icon. */
+function Swap({ before, after, catalog }: { before: string; after: string; catalog?: Catalog }) {
+  const side = (kind: string) => {
+    const match = catalog?.get(kind);
+    return (
+      <span className="part-product">
+        <PartIcon match={match} />
+        <span>{match?.serviceName ?? readable(kind)}</span>
+      </span>
+    );
+  };
+  return (
+    <span className="part-swap">
+      {side(before)}
+      <span> → </span>
+      {side(after)}
+    </span>
+  );
+}
+
+/** One part in the list: its name, then its icon and service, then what happens to it. */
+function Part({
+  name,
+  product,
+  reasons = [],
+  onOpen,
+  children,
+}: {
+  name: string;
+  product: ReactNode;
+  reasons?: string[];
+  onOpen: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <li className="answer-line">
+      <button type="button" className="answer-item" onClick={onOpen}>
+        <span>
+          <b>{name}</b>
+          {product}
+          {reasons.map((reason) => (
+            <span key={reason} className="answer-reason">
+              {reason}
+            </span>
+          ))}
+        </span>
+      </button>
+      {children}
+    </li>
+  );
 }
 
 function describe(field: string, { before, after }: FieldChange) {
@@ -152,7 +206,7 @@ export function CompareDesigns({
     } catch {
       if (current === sequence.current) {
         setError(true);
-        setMessage("Could not reach the server. Try again.");
+        setMessage("Could not reach the server. Check your connection, then try again.");
       }
     }
   }
@@ -185,11 +239,12 @@ export function CompareDesigns({
               <h4>Added</h4>
               <ul className="answer-list">
                 {result.nodes.added.map((node) => (
-                  <li key={node.id} className="answer-line">
-                    <button type="button" onClick={() => onSelect(node.id, "variant")}>
-                      {readableName(node.name)}
-                    </button>
-                    <PartProduct node={node} catalog={catalog} />
+                  <Part
+                    key={node.id}
+                    name={readableName(node.name)}
+                    product={<PartProduct node={node} catalog={catalog} />}
+                    onOpen={() => onSelect(node.id, "variant")}
+                  >
                     <details>
                       <summary>Details</summary>
                       <Values
@@ -199,7 +254,7 @@ export function CompareDesigns({
                         }}
                       />
                     </details>
-                  </li>
+                  </Part>
                 ))}
               </ul>
             </section>
@@ -209,11 +264,12 @@ export function CompareDesigns({
               <h4>Removed</h4>
               <ul className="answer-list">
                 {result.nodes.removed.map((node) => (
-                  <li key={node.id} className="answer-line">
-                    <button type="button" onClick={() => onSelect(node.id, "original")}>
-                      {readableName(node.name)}
-                    </button>
-                    <PartProduct node={node} catalog={catalog} />
+                  <Part
+                    key={node.id}
+                    name={readableName(node.name)}
+                    product={<PartProduct node={node} catalog={catalog} />}
+                    onOpen={() => onSelect(node.id, "original")}
+                  >
                     <details>
                       <summary>Details</summary>
                       <Values
@@ -223,7 +279,7 @@ export function CompareDesigns({
                         }}
                       />
                     </details>
-                  </li>
+                  </Part>
                 ))}
               </ul>
             </section>
@@ -232,27 +288,33 @@ export function CompareDesigns({
             <section aria-label="Changed">
               <h4>Changed</h4>
               <ul className="answer-list">
-                {changed.map(({ id, fields }) => (
-                  <li key={id} className="answer-line">
-                    <button
-                      type="button"
-                      onClick={() => onSelect(id, inVariant.has(id) ? "variant" : "original")}
+                {changed.map(({ id, fields }) => {
+                  const { before, after } = fields.kind ?? {};
+                  const swapped = typeof before === "string" && typeof after === "string";
+                  return (
+                    <Part
+                      key={id}
+                      name={afterName(id)}
+                      product={
+                        swapped ? (
+                          <Swap before={before} after={after} catalog={catalog} />
+                        ) : (
+                          <PartProduct node={nodeById.get(id)} catalog={catalog} />
+                        )
+                      }
+                      reasons={Object.entries(fields)
+                        .filter(([field]) => !swapped || (field !== "kind" && field !== "provider"))
+                        .map(([field, value]) => describe(field, value))}
+                      onOpen={() => onSelect(id, inVariant.has(id) ? "variant" : "original")}
                     >
-                      {afterName(id)}
-                    </button>
-                    <PartProduct node={nodeById.get(id)} catalog={catalog} />
-                    <ul>
-                      {Object.entries(fields).map(([field, value]) => (
-                        <li key={field}>{describe(field, value)}</li>
-                      ))}
-                    </ul>
-                    <details>
-                      <summary>Details</summary>
-                      <p>ID: {id}</p>
-                      <Values fields={fields} />
-                    </details>
-                  </li>
-                ))}
+                      <details>
+                        <summary>Details</summary>
+                        <p>ID: {id}</p>
+                        <Values fields={fields} />
+                      </details>
+                    </Part>
+                  );
+                })}
               </ul>
             </section>
           )}

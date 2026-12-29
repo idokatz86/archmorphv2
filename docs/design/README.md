@@ -48,7 +48,7 @@ A part that is not a known cloud service has a coloured tile with an icon for th
 | Protects | `#ffe1e6` / `#a81c3c` | Secrets, keys, identities, firewalls |
 | Unknown or other | `#eceae4` / `#5b6170` | Everything else |
 
-Dark mode uses the same roles with a warm dark canvas (`#1b1a17`) and surface (`#26241f`). Light is the default for everyone, also on a dark device. Dark becomes a choice in the menu in step 3.
+Dark mode uses the same roles with a warm dark canvas (`#1b1a17`) and surface (`#26241f`). Light is the default for everyone, also on a dark device. "Dark mode" is a switch in the menu, remembered in this browser; it sets `data-theme="dark"` on `html`.
 
 ## Type, shape and size
 

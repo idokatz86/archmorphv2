@@ -2,7 +2,7 @@ import { Bot, Download, Shuffle } from "lucide-react";
 import { useState } from "react";
 import { changeSummary } from "./answers";
 import type { MorphResult } from "./DesignFiles";
-import { type Catalog, type GraphData, PartProduct } from "./GraphView";
+import { type Catalog, type GraphData, PartProduct } from "./graph";
 
 export type Cloud = "aws" | "azure" | "gcp";
 export type RequestState = {

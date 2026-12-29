@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { CaptureKind } from "./CaptureStep";
-import { type GraphData, isGraph } from "./GraphView";
+import { type GraphData, isGraph } from "./graph";
 import type { Question } from "./StressStep";
 import type { Cloud } from "./StudioSteps";
 
