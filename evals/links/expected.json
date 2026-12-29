@@ -1,0 +1,145 @@
+{
+  "about": "What a link means, as small systems with the exact expected result. Links are [source, kind, target]. null means that the link has no kind, as in an old design.",
+  "pending": ["failure", "compromise", "traffic", "terraform"],
+  "failure": [
+    {
+      "name": "one of two zones",
+      "nodes": {"subnet_a": {"kind": "aws_subnet", "zones": ["eu-west-1a"]}, "subnet_b": {"kind": "aws_subnet", "zones": ["eu-west-1b"]}, "front": {"kind": "aws_lb"}},
+      "links": [["front", "placed_in", "subnet_a"], ["front", "placed_in", "subnet_b"]],
+      "fail": {"type": "zone", "value": "eu-west-1a"},
+      "affected": {"subnet_a": "failed", "front": "degraded"},
+      "unknown": ["front"]
+    },
+    {
+      "name": "the only zone",
+      "nodes": {"subnet_a": {"kind": "aws_subnet", "zones": ["eu-west-1a"]}, "vm": {"kind": "aws_instance"}, "api": {"kind": "aws_ecs_service"}},
+      "links": [["vm", "placed_in", "subnet_a"], ["api", "needs", "vm"]],
+      "fail": {"type": "zone", "value": "eu-west-1a"},
+      "affected": {"subnet_a": "failed", "vm": "failed", "api": "failed"},
+      "unknown": ["api", "vm"]
+    },
+    {
+      "name": "a network is not an alternative to a subnet",
+      "nodes": {"net": {"kind": "aws_vpc"}, "subnet_a": {"kind": "aws_subnet"}, "subnet_b": {"kind": "aws_subnet"}, "vm": {"kind": "aws_instance"}},
+      "links": [["vm", "placed_in", "net"], ["vm", "placed_in", "subnet_a"], ["vm", "placed_in", "subnet_b"]],
+      "fail": {"type": "node", "value": "net"},
+      "affected": {"net": "failed", "vm": "failed"},
+      "unknown": []
+    },
+    {
+      "name": "one of two targets",
+      "nodes": {"front": {"kind": "aws_lb"}, "blue": {"kind": "aws_ecs_service"}, "green": {"kind": "aws_ecs_service"}},
+      "links": [["front", "sends_to", "blue"], ["front", "sends_to", "green"]],
+      "fail": {"type": "node", "value": "blue"},
+      "affected": {"blue": "failed", "front": "degraded"},
+      "unknown": []
+    },
+    {
+      "name": "the only target, and someone who calls the load balancer",
+      "nodes": {"caller": {"kind": "aws_lambda_function"}, "front": {"kind": "aws_lb"}, "app": {"kind": "aws_ecs_service"}, "db": {"kind": "aws_db_instance"}},
+      "links": [["caller", "needs", "front"], ["front", "sends_to", "app"], ["app", "needs", "db"]],
+      "fail": {"type": "node", "value": "db"},
+      "affected": {"db": "failed", "app": "failed", "front": "failed", "caller": "failed"},
+      "unknown": []
+    },
+    {
+      "name": "a dead load balancer does not stop what is behind it",
+      "nodes": {"front": {"kind": "aws_lb"}, "app": {"kind": "aws_ecs_service"}, "db": {"kind": "aws_db_instance"}, "worker": {"kind": "aws_lambda_function"}},
+      "links": [["front", "sends_to", "app"], ["app", "needs", "db"], ["worker", "needs", "app"]],
+      "fail": {"type": "node", "value": "front"},
+      "affected": {"front": "failed", "app": "unreachable"},
+      "unknown": []
+    },
+    {
+      "name": "one of two ways in",
+      "nodes": {"public": {"kind": "aws_lb"}, "internal": {"kind": "aws_lb"}, "app": {"kind": "aws_ecs_service"}},
+      "links": [["public", "sends_to", "app"], ["internal", "sends_to", "app"]],
+      "fail": {"type": "node", "value": "public"},
+      "affected": {"public": "failed", "app": "degraded"},
+      "unknown": []
+    },
+    {
+      "name": "unreachable passes on along the request, failed passes back",
+      "nodes": {"front": {"kind": "aws_lb"}, "listener": {"kind": "aws_lb_listener"}, "group": {"kind": "aws_lb_target_group"}, "app": {"kind": "aws_ecs_service"}},
+      "links": [["front", "sends_to", "listener"], ["listener", "sends_to", "group"], ["group", "sends_to", "app"]],
+      "fail": {"type": "node", "value": "listener"},
+      "affected": {"listener": "failed", "front": "failed", "group": "unreachable", "app": "unreachable"},
+      "unknown": []
+    },
+    {
+      "name": "a link of unknown meaning is never safe and never certain",
+      "nodes": {"suffix": {"kind": "random_id", "provider": "other"}, "archive": {"kind": "aws_s3_bucket"}, "app": {"kind": "aws_ecs_service"}, "other": {"kind": "aws_ecs_service"}},
+      "links": [["archive", "unknown", "suffix"], ["app", "needs", "archive"]],
+      "fail": {"type": "node", "value": "suffix"},
+      "affected": {"suffix": "failed"},
+      "unknown": ["app", "archive"]
+    },
+    {
+      "name": "a weakened part weakens what needs it, also in a circle",
+      "nodes": {"blue": {"kind": "aws_ecs_service"}, "green": {"kind": "aws_ecs_service"}, "front": {"kind": "aws_lb"}, "a": {"kind": "aws_lambda_function"}, "b": {"kind": "aws_lambda_function"}},
+      "links": [["front", "sends_to", "blue"], ["front", "sends_to", "green"], ["a", "needs", "front"], ["b", "needs", "a"], ["a", "needs", "b"]],
+      "fail": {"type": "node", "value": "blue"},
+      "affected": {"blue": "failed", "front": "degraded", "a": "degraded", "b": "degraded"},
+      "unknown": []
+    },
+    {
+      "name": "an old design without kinds works as before",
+      "nodes": {"app": {"kind": "aws_ecs_service"}, "db": {"kind": "aws_db_instance"}},
+      "links": [["app", null, "db"]],
+      "fail": {"type": "node", "value": "db"},
+      "affected": {"db": "failed", "app": "failed"},
+      "unknown": []
+    }
+  ],
+  "compromise": [
+    {
+      "name": "an attacker follows requests and needs, not placement",
+      "nodes": {"front": {"kind": "aws_lb"}, "app": {"kind": "aws_ecs_service"}, "db": {"kind": "aws_db_instance"}, "subnet_a": {"kind": "aws_subnet"}, "suffix": {"kind": "random_id", "provider": "other"}},
+      "links": [["front", "sends_to", "app"], ["app", "needs", "db"], ["front", "placed_in", "subnet_a"], ["app", "unknown", "suffix"]],
+      "start": "front",
+      "reached": ["front", "app", "db"],
+      "possible": ["suffix"]
+    }
+  ],
+  "traffic": [
+    {
+      "name": "growth follows requests and needs, not placement",
+      "nodes": {"front": {"kind": "aws_lb"}, "app": {"kind": "aws_ecs_service"}, "db": {"kind": "aws_db_instance"}, "subnet_a": {"kind": "aws_subnet"}, "suffix": {"kind": "random_id", "provider": "other"}},
+      "links": [["front", "sends_to", "app"], ["app", "needs", "db"], ["front", "placed_in", "subnet_a"], ["app", "unknown", "suffix"]],
+      "start": "front",
+      "reached": ["front", "app", "db"],
+      "possible": ["suffix"]
+    }
+  ],
+  "terraform": {
+    "aws": [
+      ["aws_lb.front", "sends_to", "aws_lb_listener.https"],
+      ["aws_lb_listener.https", "sends_to", "aws_lb_target_group.shop"],
+      ["aws_lb_target_group.shop", "sends_to", "aws_ecs_service.shop"],
+      ["aws_lb.front", "placed_in", "aws_subnet.a"],
+      ["aws_lb.front", "placed_in", "aws_subnet.b"],
+      ["aws_subnet.a", "placed_in", "aws_vpc.main"],
+      ["aws_subnet.b", "placed_in", "aws_vpc.main"],
+      ["aws_lb_target_group.shop", "placed_in", "aws_vpc.main"],
+      ["aws_ecs_service.shop", "needs", "aws_ecs_task_definition.shop"],
+      ["aws_ecs_task_definition.shop", "needs", "aws_db_instance.orders"],
+      ["aws_ecs_service.shop", "unknown", "aws_s3_bucket.logs"]
+    ],
+    "azure": [
+      ["azurerm_lb.front", "sends_to", "azurerm_lb_rule.https"],
+      ["azurerm_lb_rule.https", "sends_to", "azurerm_lb_backend_address_pool.shop"],
+      ["azurerm_lb_backend_address_pool.shop", "sends_to", "azurerm_network_interface.shop"],
+      ["azurerm_network_interface.shop", "sends_to", "azurerm_linux_virtual_machine.shop"],
+      ["azurerm_network_interface.shop", "placed_in", "azurerm_subnet.app"],
+      ["azurerm_subnet.app", "placed_in", "azurerm_virtual_network.main"]
+    ],
+    "gcp": [
+      ["google_compute_global_forwarding_rule.https", "sends_to", "google_compute_target_https_proxy.shop"],
+      ["google_compute_target_https_proxy.shop", "sends_to", "google_compute_url_map.shop"],
+      ["google_compute_url_map.shop", "sends_to", "google_compute_backend_service.shop"],
+      ["google_compute_backend_service.shop", "sends_to", "google_compute_region_network_endpoint_group.shop"],
+      ["google_compute_region_network_endpoint_group.shop", "sends_to", "google_cloud_run_v2_service.shop"],
+      ["google_cloud_run_v2_service.shop", "needs", "google_sql_database_instance.orders"]
+    ]
+  }
+}

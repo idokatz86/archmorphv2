@@ -27,13 +27,35 @@ flowchart LR
 | Python, FastAPI, Pydantic; React, TypeScript, React Flow | Lets us port v1's mapping catalog and pricing code |
 | Terraform first | One IaC language covers all three clouds |
 
+## What a link means
+
+Two parts can be linked for different reasons, and the reason decides what happens when one of them fails. Decided on 29 December 2026; the expected results are in `evals/links/`.
+
+| Kind | Meaning | When the target fails | When the source fails |
+|---|---|---|---|
+| `needs` | The source cannot work without the target | The source fails | Nothing |
+| `sends_to` | Requests go from source to target, such as from a load balancer to an app | The source is weakened, and fails when all its targets have failed | The target cannot be reached when all its senders have failed or cannot be reached. Otherwise it is weakened |
+| `placed_in` | The source runs inside the target, such as a subnet | The source fails when all targets **of the same type** have failed. Otherwise it is weakened | Nothing |
+| `unknown` | Something refers to something else, and we do not know why | The source is listed under "we cannot tell", and so is what needs it | Nothing |
+
+- **A part that cannot be reached still works.** Other parts that call it directly are not affected. So reachability is calculated last and never changes who fails.
+- When several results meet, the worst counts: failed, unreachable, weakened. A certain result counts before "we cannot tell".
+- A weakened target weakens its source.
+- Attackers and traffic follow `needs` and `sends_to`, never `placed_in`. What lies behind an `unknown` link is listed as possible.
+- **The Terraform attribute decides, not only the two types.** `depends_on` orders the creation and says nothing about running, so it is `unknown`. Where Terraform points against the request, the link is turned around.
+- A part that runs something and refers to a database, queue or other running part `needs` it. This is likely, not proven, so the kind is marked as inferred. Every other pair that the rules do not know is `unknown`.
+- Every step of a route stays a part of its own, because each can fail. Only screens may shorten it.
+- A design without kinds means `needs`, marked as inferred, so old designs work as before.
+
+Identity and permissions have no kind yet. They need an analysis of their own.
+
 ## Layout
 
 | Path | Holds |
 |---|---|
 | `server/src/archmorph/` | API and operations |
 | `web/src/` | Web app |
-| `evals/cases/`, `evals/answers/` | Held-out architectures and their known answers |
+| `evals/cases/`, `evals/answers/`, `evals/links/` | Held-out architectures and their known answers |
 | `scripts/` | Repository automation |
 
 ## Models
