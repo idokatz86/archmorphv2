@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
+from archmorph.capture import capture_terraform
 from archmorph.catalog import Capability, Cloud, catalog
 from archmorph.graph import Connection, Evidence, Graph, Node
 from archmorph.morph import morph_cloud
@@ -55,7 +56,9 @@ def test_every_catalog_mapping(source: Cloud, target: Cloud) -> None:
         assert entry.original_kind == original.kind
         assert entry.new_kind == converted.kind
         assert entry.verdict == comparison.verdict
-        assert entry.differences == comparison.differences
+        engine_not_named = original.kind in ("aws_db_instance", "google_sql_database_instance")
+        unknown = [catalog.databases.unknown_engine] if engine_not_named else []
+        assert entry.differences == unknown + comparison.differences
         assert entry.location_required
     assert sum(result.report.totals.values()) == len(graph.nodes)
 
@@ -89,7 +92,8 @@ def test_every_other_type_moves_and_stays_on_its_cloud(
             assert result.graph.nodes[0].kind == capability.services[target].terraform_type
             assert result.graph.nodes[0].provider == target
             assert result.report.entries[0].verdict == comparison.verdict
-            assert result.report.entries[0].differences == comparison.differences
+            unknown = [catalog.databases.unknown_engine] if kind == "aws_rds_cluster" else []
+            assert result.report.entries[0].differences == unknown + comparison.differences
             assert result.report.entries[0].location_required
         assert graph == before
 
@@ -196,3 +200,127 @@ def test_mapping_uses_kind_when_provider_disagrees_and_does_not_mutate_catalog()
     assert result.report.entries[0].differences == comparison.differences
     result.report.entries[0].differences.append("changed")
     assert capability == before
+
+
+def database(engine: str, kind: str = "aws_db_instance", **extra: str) -> Graph:
+    settings = {"engine": engine, **extra} if engine else extra
+    lines = "".join(f'  {name} = "{value}"\n' for name, value in settings.items())
+    return capture_terraform({"main.tf": f'resource "{kind}" "db" {{\n{lines}}}\n'})
+
+
+GCP_MYSQL = {"database_version": "MYSQL_8_0"}
+GCP_POSTGRES = {"database_version": "POSTGRES_16"}
+
+
+@pytest.mark.parametrize(
+    ("graph", "target", "kind", "engine"),
+    [
+        (database("mysql"), "azure", "azurerm_mysql_flexible_server", None),
+        (database("mysql"), "gcp", "google_sql_database_instance", "mysql"),
+        (
+            database("aurora-mysql", "aws_rds_cluster"),
+            "gcp",
+            "google_sql_database_instance",
+            "mysql",
+        ),
+        (database("postgres"), "azure", "azurerm_postgresql_flexible_server", None),
+        (database("postgres"), "gcp", "google_sql_database_instance", "postgres"),
+        (
+            database("aurora-postgresql", "aws_rds_cluster"),
+            "azure",
+            "azurerm_postgresql_flexible_server",
+            None,
+        ),
+        (
+            database("", "google_sql_database_instance", **GCP_MYSQL),
+            "azure",
+            "azurerm_mysql_flexible_server",
+            None,
+        ),
+        (
+            database("", "google_sql_database_instance", **GCP_MYSQL),
+            "aws",
+            "aws_db_instance",
+            "mysql",
+        ),
+        (
+            database("", "google_sql_database_instance", **GCP_POSTGRES),
+            "aws",
+            "aws_db_instance",
+            "postgres",
+        ),
+        (database("", "azurerm_mysql_flexible_server"), "aws", "aws_db_instance", "mysql"),
+        (
+            database("", "azurerm_mysql_flexible_server"),
+            "gcp",
+            "google_sql_database_instance",
+            "mysql",
+        ),
+        (
+            database("", "azurerm_postgresql_flexible_server"),
+            "gcp",
+            "google_sql_database_instance",
+            "postgres",
+        ),
+    ],
+)
+def test_a_database_keeps_its_engine(
+    graph: Graph, target: Cloud, kind: str, engine: str | None
+) -> None:
+    result = morph_cloud(graph, target)
+    [moved], [entry] = result.graph.nodes, result.report.entries
+    assert (moved.kind, entry.verdict) == (kind, "works_with_changes")
+    assert catalog.databases.unknown_engine not in entry.differences
+    # An Azure type is one engine, so only the other clouds need it as a setting.
+    assert ("engine" in entry.settings_to_set) == (engine is not None)
+    assert [setting.value for setting in moved.settings or []] == ([engine] if engine else [])
+
+
+@pytest.mark.parametrize("engine", ["mysql", "postgres"])
+def test_a_database_that_goes_around_the_clouds_comes_back_as_it_was(engine: str) -> None:
+    graph = database(engine)
+    for target in ("azure", "gcp", "azure", "aws"):
+        graph = morph_cloud(graph, target).graph  # type: ignore[arg-type]
+    assert graph.nodes[0].kind == "aws_db_instance"
+    assert [setting.value for setting in graph.nodes[0].settings or []] == [engine]
+
+
+def test_mariadb_moves_to_mysql_and_says_that_it_is_different() -> None:
+    [entry] = morph_cloud(database("mariadb"), "azure").report.entries
+    assert (entry.new_kind, entry.verdict) == (
+        "azurerm_mysql_flexible_server",
+        "works_with_changes",
+    )
+    assert entry.differences[0].startswith("MariaDB and MySQL are different products")
+
+
+@pytest.mark.parametrize(
+    ("graph", "shown"),
+    [
+        (database("oracle-ee"), "Oracle"),
+        (database("sqlserver-web"), "SQL Server"),
+        (
+            database(
+                "", "google_sql_database_instance", database_version="SQLSERVER_2022_STANDARD"
+            ),
+            "SQL Server",
+        ),
+        (database("db2-se"), "Db2"),
+        (database("something-new"), '"something-new"'),
+    ],
+)
+def test_an_engine_without_a_match_is_named_and_not_replaced(graph: Graph, shown: str) -> None:
+    result = morph_cloud(graph, "azure")
+    [entry] = result.report.entries
+    assert result.graph == graph
+    assert entry.verdict == "unsupported"
+    assert entry.differences == [
+        f"This database runs {shown}, which cannot be moved to another cloud here yet."
+    ]
+
+
+def test_an_engine_that_is_not_known_is_said_first() -> None:
+    for graph in (database(""), database("${var.engine}")):
+        [entry] = morph_cloud(graph, "azure").report.entries
+        assert entry.new_kind == "azurerm_postgresql_flexible_server"
+        assert entry.differences[0] == catalog.databases.unknown_engine

@@ -147,10 +147,11 @@ def test_postgresql_engine_assumption_is_first_in_both_directions() -> None:
             json={"graph": graph, "target_cloud": target},
         )
         assert response.status_code == 200
-        difference = " ".join(response.json()["report"]["entries"][0]["differences"])
-        assert difference.startswith("This assumes PostgreSQL and must be checked")
-        if original_type == "aws_rds_cluster":
-            assert "aws_rds_cluster" in difference
+        first = response.json()["report"]["entries"][0]["differences"][0]
+        # Only the Azure type says by itself that it is PostgreSQL.
+        assert (first == catalog.databases.unknown_engine) == (
+            original_type != "azurerm_postgresql_flexible_server"
+        )
 
 
 def test_corrected_catalog_targets_and_unsupported_mysql() -> None:
@@ -161,7 +162,6 @@ def test_corrected_catalog_targets_and_unsupported_mysql() -> None:
     for kind in (
         "google_logging_log_bucket",
         "aws_rds_cluster_instance",
-        "azurerm_mysql_flexible_server",
         "google_sql_source_representation_instance",
         "azurerm_synapse_workspace",
     ):
@@ -178,7 +178,6 @@ def test_corrected_catalog_targets_and_unsupported_mysql() -> None:
         ("load_balancer", {"aws", "azure"}, ["layer 7", "Application Gateway is the closer"]),
         ("nat_gateway", {"aws", "azure"}, ["zonal and regional NAT gateways"]),
         ("cdn", {"aws", "gcp"}, ["assumes Cloud CDN is enabled"]),
-        ("postgresql_database", {"aws", "azure"}, ["MySQL and other engines are not"]),
     ],
 )
 def test_facts_that_were_wrong_before(name: str, clouds: set[str], fragments: list[str]) -> None:
@@ -190,6 +189,8 @@ def test_facts_that_were_wrong_before(name: str, clouds: set[str], fragments: li
 def test_products_without_a_match_are_shown_but_never_moved() -> None:
     types = [item for product in catalog.products for item in product.terraform_types]
     assert "azurerm_linux_web_app" in types
+    # MySQL has its own name and icon, and moves with the databases.
+    types.remove("azurerm_mysql_flexible_server")
     assert all(resolve_terraform_type(terraform_type) is None for terraform_type in types)
 
 

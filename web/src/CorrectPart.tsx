@@ -5,6 +5,7 @@ import {
   catalogProducts,
   type GraphNode,
   PartIcon,
+  productOf as productOfPart,
   readable,
   somethingElse,
 } from "./graph";
@@ -104,7 +105,9 @@ export function CorrectPart({
           onChange={(event) => setQuery(event.target.value)}
         />
         <p className="correct-chosen" aria-live="polite">
-          Chosen: {chosen?.match.serviceName ?? "Something else"}
+          Chosen:{" "}
+          {(kind === node.kind ? productOfPart(catalog, node) : chosen?.match)?.serviceName ??
+            "Something else"}
         </p>
         {!products.length && (
           <p>The list of products is unavailable. You can still correct the name.</p>

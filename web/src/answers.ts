@@ -625,6 +625,7 @@ export function changeSummary(
             line(
               entry,
               `No matching service was found in ${cloud}. It stays as it is until you decide.`,
+              entry.differences,
             ),
           ),
         },

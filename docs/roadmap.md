@@ -25,7 +25,7 @@ Known defects:
 3. Links through `locals` disappear without a warning. Solved (#91).
 4. `West Europe` and `westeurope` count as two places. Solved (#105).
 5. A firewall rule that is opened to the internet is reported as "no change". Solved (#122).
-6. A MySQL database becomes PostgreSQL, with a warning. Next (#125).
+6. A MySQL database becomes PostgreSQL, with a warning. Solved (#125).
 
 ## Next, 1 February to 22 March
 

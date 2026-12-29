@@ -152,7 +152,11 @@ export type CatalogMatch = {
   productIcon?: string;
   /** The cloud of the product. */
   provider?: Provider;
+  /** The products of a database type that can run several engines. */
+  engines?: DatabaseEngine[];
 };
+
+type DatabaseEngine = { written_as: string[]; products: Record<string, string>; moves_as?: string };
 export type Catalog = Map<string, CatalogMatch>;
 
 function providerOf(cloud: unknown): Provider | undefined {
@@ -189,6 +193,13 @@ export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
       }
     }
   }
+  const databases = isRecord(value.databases) ? value.databases : {};
+  if (Array.isArray(databases.engines)) {
+    for (const kind of ["aws_db_instance", "aws_rds_cluster", "google_sql_database_instance"]) {
+      const match = map.get(kind);
+      if (match) map.set(kind, { ...match, engines: databases.engines as DatabaseEngine[] });
+    }
+  }
   for (const product of Array.isArray(value.products) ? value.products : []) {
     if (!isRecord(product) || !Array.isArray(product.terraform_types)) continue;
     for (const kind of product.terraform_types) {
@@ -201,6 +212,35 @@ export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
     }
   }
   return map;
+}
+
+/**
+ * The product of a part. A type such as `aws_db_instance` can run several databases, so its name
+ * depends on the engine in the settings. `kind` asks what the part is called as another type.
+ */
+export function productOf(
+  catalog: Catalog | undefined,
+  node: GraphNode,
+  kind = node.kind,
+): CatalogMatch | undefined {
+  const match = catalog?.get(kind);
+  if (!match?.engines) return match;
+  const value = (name: SettingName) => node.settings?.find((item) => item.name === name)?.value;
+  const written =
+    value("engine") ??
+    (node.kind.startsWith("google_") ? value("engine_version") : undefined) ??
+    (node.kind === "azurerm_mysql_flexible_server" ? "mysql" : undefined);
+  if (typeof written !== "string") return match;
+  const find = (text: string) =>
+    match.engines?.find((engine) =>
+      engine.written_as.some((pattern) =>
+        pattern.endsWith("*") ? text.startsWith(pattern.slice(0, -1)) : text === pattern,
+      ),
+    );
+  const engine = find(written.toLowerCase());
+  const cloud = match.provider ?? "";
+  const serviceName = engine?.products[cloud] ?? find(engine?.moves_as ?? "")?.products[cloud];
+  return serviceName ? { ...match, serviceName } : match;
 }
 
 export const capabilityIcons: Record<CapabilityKind, LucideIcon> = {
@@ -248,7 +288,7 @@ export function PartIcon({ match }: { match?: CatalogMatch }) {
 /** The icon of a part with the name of its product beside it. */
 export function PartProduct({ node, catalog }: { node?: GraphNode; catalog?: Catalog }) {
   if (!node) return null;
-  const match = catalog?.get(node.kind);
+  const match = productOf(catalog, node);
   return (
     <span className="part-product">
       <PartIcon match={match} />

@@ -1,6 +1,6 @@
 from datetime import date
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -100,15 +100,16 @@ class Comparison(CatalogModel):
         return value
 
 
-class Capability(CatalogModel):
-    name: CapabilityName
+class ServiceSet(CatalogModel):
+    """The same thing in each cloud, and how each two of them differ."""
+
     services: dict[Cloud, Service]
     comparisons: list[Comparison]
 
     @model_validator(mode="after")
     def validate_coverage(self) -> Self:
         if set(self.services) != {"aws", "azure", "gcp"}:
-            raise ValueError("each capability must cover all three clouds")
+            raise ValueError("services must cover all three clouds")
         for cloud, service in self.services.items():
             if not service.terraform_type.startswith(TERRAFORM_PREFIXES[cloud]):
                 raise ValueError(f"Terraform type does not match cloud: {cloud}")
@@ -123,6 +124,31 @@ class Capability(CatalogModel):
         }:
             raise ValueError("each cloud pair must be compared exactly once")
         return self
+
+
+class Capability(ServiceSet):
+    name: CapabilityName
+
+
+class DatabaseEngine(CatalogModel):
+    """An engine that a general database type, such as ``aws_db_instance``, can run."""
+
+    name: str = Field(min_length=1)
+    written_as: list[Annotated[str, Field(pattern=r"^[a-z0-9_-]+\*?$")]] = Field(
+        min_length=1,
+        description="The value in the file in lower case. A star at the end matches any text.",
+    )
+    products: dict[Cloud, str]
+    moves_as: Literal["postgres", "mysql"] | None = Field(
+        description="The engine to use in another cloud. Null when there is no match yet."
+    )
+    difference: str | None = Field(default=None, min_length=1)
+
+
+class Databases(CatalogModel):
+    unknown_engine: str = Field(min_length=1)
+    engines: list[DatabaseEngine]
+    mysql: ServiceSet
 
 
 class Product(CatalogModel):
@@ -145,6 +171,7 @@ class Product(CatalogModel):
 class Catalog(CatalogModel):
     last_verified: date
     capabilities: list[Capability]
+    databases: Databases
     products: list[Product]
 
     @model_validator(mode="after")
@@ -167,17 +194,34 @@ class Catalog(CatalogModel):
 catalog = Catalog.model_validate_json(Path(__file__).with_name("catalog.json").read_text())
 
 
+_DATABASE = next(item for item in catalog.capabilities if item.name == "postgresql_database")
+
+
 def resolve_terraform_type(terraform_type: str) -> tuple[Capability, Cloud] | None:
     for capability in catalog.capabilities:
         for cloud, service in capability.services.items():
             if terraform_type == service.terraform_type or terraform_type in service.other_types:
                 return capability, cloud
+    # A MySQL server is the same kind of part as a PostgreSQL server.
+    for cloud, service in catalog.databases.mysql.services.items():
+        if terraform_type == service.terraform_type:
+            return _DATABASE, cloud
     return None
 
 
 def lookup_terraform_type(terraform_type: str) -> Capability | None:
     match = resolve_terraform_type(terraform_type)
     return match[0] if match else None
+
+
+def find_engine(written: str) -> DatabaseEngine | None:
+    """Return the engine for a value such as ``aurora-mysql`` or ``MYSQL_8_0``."""
+    value = written.lower()
+    for engine in catalog.databases.engines:
+        for pattern in engine.written_as:
+            if value == pattern or (pattern.endswith("*") and value.startswith(pattern[:-1])):
+                return engine
+    return None
 
 
 router = APIRouter()
