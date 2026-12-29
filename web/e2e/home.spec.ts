@@ -1737,4 +1737,17 @@ test("a part is corrected to something else on a 320 pixel phone", async ({ page
     true,
   );
   await page.screenshot({ path: testInfo.outputPath("corrected-320.png") });
+
+  // The part is now of an unknown type, so a thing to check sits beside Undo and Redo.
+  await page.keyboard.press("Escape");
+  const check = page.getByRole("button", { name: "1 thing to check" });
+  await expect(check).toBeVisible();
+  for (const width of [320, 380, 420, 560, 700]) {
+    await page.setViewportSize({ width, height: 800 });
+    const menu = await page.getByRole("button", { name: "Archmorph menu" }).boundingBox();
+    const first = await check.boundingBox();
+    const last = await page.getByRole("button", { name: "Export" }).boundingBox();
+    expect(first && menu && first.x >= menu.x + menu.width, `width ${width}`).toBe(true);
+    expect(last && last.x + last.width <= width, `width ${width}`).toBe(true);
+  }
 });
