@@ -1,6 +1,7 @@
 import html
 import json
 import re
+import sys
 import unicodedata
 from datetime import date
 
@@ -31,14 +32,33 @@ class ShipResult(BaseModel):
     message: str = "Terraform is a starting point and has not been checked by Terraform."
 
 
+def _unsafe_ranges() -> str:
+    """Return a regex class of control, format, unassigned and line or paragraph separators."""
+    ranges: list[str] = []
+    start: int | None = None
+    for code in range(sys.maxunicode + 2):
+        char = chr(code) if code <= sys.maxunicode else ""
+        unsafe = bool(char) and (unicodedata.category(char)[0] == "C" or char in "\u2028\u2029")
+        if unsafe and start is None:
+            start = code
+        elif not unsafe and start is not None:
+            first, last = re.escape(chr(start)), re.escape(chr(code - 1))
+            ranges.append(first if start == code - 1 else f"{first}-{last}")
+            start = None
+    return "".join(ranges)
+
+
+_UNSAFE = re.compile(f"[{_unsafe_ranges()}]+")
+_MARKDOWN = re.compile(r"([\\`*_{}\[\]()#+.!|~])")
+
+
 def _markdown(value: str) -> str:
-    safe = "".join(
-        json.dumps(char, ensure_ascii=True)[1:-1]
-        if unicodedata.category(char).startswith("C") or char in "\u2028\u2029"
-        else char
-        for char in value
+    safe = (
+        value
+        if value.isprintable()
+        else _UNSAFE.sub(lambda match: json.dumps(match.group(), ensure_ascii=True)[1:-1], value)
     )
-    return re.sub(r"([\\`*_{}\[\]()#+.!|~])", r"\\\1", html.escape(safe, quote=False))
+    return _MARKDOWN.sub(r"\\\1", html.escape(safe, quote=False))
 
 
 def ship_graph(graph: Graph) -> ShipResult:

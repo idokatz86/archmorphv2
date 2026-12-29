@@ -1,3 +1,4 @@
+import json
 import re
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Self
@@ -23,9 +24,11 @@ _AWS_LOCATION = re.compile(r"(?P<region>[a-z]{2}(?:-[a-z]+)+-[0-9]+)(?P<zone>[a-
 # The limits of a design. They apply to every way a design arrives: REST, MCP, A2A and capture.
 MAX_NODES = 2_000
 MAX_CONNECTIONS = 5_000
-MAX_ID_LENGTH = 256
-MAX_TEXT_LENGTH = 500
-MAX_ZONES = 20
+MAX_ID_LENGTH = 256  # bytes as written in JSON
+MAX_NAME_LENGTH = 200
+MAX_LABEL_LENGTH = 100  # kind, region and zone names
+MAX_SOURCE_LENGTH = 500
+MAX_ZONES = 10
 # Answers show at most this many parts of a path: the first and the last halves.
 MAX_PATH_LENGTH = 6
 
@@ -85,9 +88,19 @@ def _length(limit: int, subject: str | None = None) -> AfterValidator:
     return AfterValidator(check)
 
 
-Id = Annotated[str, _length(MAX_ID_LENGTH)]
-Text = Annotated[str, _length(MAX_TEXT_LENGTH)]
-Zone = Annotated[str, _length(MAX_TEXT_LENGTH, "A zone name")]
+def _id_size(value: str, info: ValidationInfo) -> str:
+    # Answers repeat IDs many times, so an ID is measured in bytes as written in JSON.
+    size = len(json.dumps(value, ensure_ascii=False).encode()) - 2
+    if size > MAX_ID_LENGTH:
+        raise _limit(f"The {info.field_name} field", MAX_ID_LENGTH, "bytes", size)
+    return value
+
+
+Id = Annotated[str, AfterValidator(_id_size)]
+Name = Annotated[str, _length(MAX_NAME_LENGTH)]
+Label = Annotated[str, _length(MAX_LABEL_LENGTH)]
+Zone = Annotated[str, _length(MAX_LABEL_LENGTH, "A zone name")]
+Source = Annotated[str, _length(MAX_SOURCE_LENGTH)]
 
 
 def location_key(location: str) -> str:
@@ -116,7 +129,7 @@ class _GraphModel(BaseModel):
 
 
 class Evidence(_GraphModel):
-    source: Text
+    source: Source
     status: Literal["observed", "inferred", "stated"]
 
     @field_validator("source")
@@ -129,10 +142,10 @@ class Evidence(_GraphModel):
 
 class Node(_GraphModel):
     id: Id
-    name: Text
-    kind: Text
+    name: Name
+    kind: Label
     provider: Provider
-    region: Text | None = None
+    region: Label | None = None
     zones: list[Zone] = Field(default_factory=list)
     evidence: Evidence
 
