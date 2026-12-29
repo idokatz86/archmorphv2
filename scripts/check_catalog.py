@@ -17,6 +17,9 @@ ALIASES = {"aws_alb": "aws_lb"}
 def catalog_types(catalog: dict) -> set[str]:
     services = [s for c in catalog["capabilities"] for s in c["services"].values()]
     types = {t for s in services for t in (s["terraform_type"], *(s.get("other_types") or []))}
+    # Helpers can also belong to Terraform itself, which these providers do not document.
+    helpers = {t for h in catalog.get("helpers", []) for t in h["terraform_types"]}
+    types |= {t for t in helpers if t.startswith(("aws_", "azurerm_", "google_"))}
     return types | {t for p in catalog.get("products", []) for t in p["terraform_types"]}
 
 

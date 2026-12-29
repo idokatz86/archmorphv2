@@ -6,6 +6,7 @@ import {
   Database,
   GitFork,
   Inbox,
+  Link2,
   type LucideIcon,
   MessageSquare,
   Network,
@@ -329,6 +330,7 @@ export const verdictBadges: Record<
   "works with changes": { label: "Check", tone: "warn", icon: TriangleAlert },
   unsupported: { label: "No match", tone: "danger", icon: Ban },
   added: { label: "Added", tone: "accent", icon: Plus },
+  "goes along": { label: "Goes along", tone: "accent", icon: Link2 },
 };
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: string[]) {

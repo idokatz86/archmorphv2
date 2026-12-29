@@ -434,6 +434,27 @@
       ]
     }
   ],
+  "helpers": [
+    {"note": "Goes with the load balancer. Set it up again there.", "terraform_types": ["aws_lb_listener", "aws_lb_listener_rule", "aws_lb_target_group", "aws_lb_target_group_attachment", "azurerm_lb_backend_address_pool", "azurerm_lb_probe", "azurerm_lb_rule", "azurerm_network_interface_backend_address_pool_association", "google_compute_health_check", "google_compute_region_backend_service", "google_compute_target_http_proxy", "google_compute_target_https_proxy", "google_compute_url_map"]},
+    {"note": "Goes with the topic. Set it up again there.", "terraform_types": ["aws_sns_topic_subscription", "azurerm_servicebus_subscription", "google_pubsub_subscription"]},
+    {"note": "Goes with its queues and topics. Set it up again there.", "terraform_types": ["aws_sqs_queue_policy", "azurerm_servicebus_namespace"]},
+    {"note": "Goes with the event stream. Set it up again there.", "terraform_types": ["azurerm_eventhub_consumer_group", "azurerm_eventhub_namespace"]},
+    {"note": "Goes with the function. Set it up again there.", "terraform_types": ["aws_lambda_alias", "aws_lambda_event_source_mapping", "aws_lambda_permission"]},
+    {"note": "Goes with the containers that run in it or from it. Set it up again there.", "terraform_types": ["aws_ecs_cluster", "aws_ecs_task_definition", "azurerm_container_app_environment"]},
+    {"note": "Goes with the cluster. Set it up again there.", "terraform_types": ["aws_eks_node_group", "azurerm_kubernetes_cluster_node_pool", "google_container_node_pool"]},
+    {"note": "Goes with the content network. Set it up again there.", "terraform_types": ["azurerm_cdn_frontdoor_endpoint", "azurerm_cdn_frontdoor_origin", "azurerm_cdn_frontdoor_origin_group", "azurerm_cdn_frontdoor_route"]},
+    {"note": "Goes with the database server. Set it up again there.", "terraform_types": ["aws_db_parameter_group", "aws_db_subnet_group", "aws_rds_cluster_instance", "azurerm_postgresql_flexible_server_database", "google_sql_database", "google_sql_user"]},
+    {"note": "Goes with the API gateway. Set it up again there.", "terraform_types": ["aws_api_gateway_deployment", "aws_api_gateway_integration", "aws_api_gateway_method", "aws_api_gateway_resource", "aws_api_gateway_stage", "aws_apigatewayv2_integration", "aws_apigatewayv2_route", "aws_apigatewayv2_stage"]},
+    {"note": "Goes with the storage. Set it up again there.", "terraform_types": ["aws_s3_bucket_notification", "aws_s3_bucket_policy", "aws_s3_bucket_public_access_block", "aws_s3_bucket_versioning", "azurerm_storage_account"]},
+    {"note": "Goes with its secrets and keys. Set it up again there.", "terraform_types": ["aws_secretsmanager_secret_version", "azurerm_key_vault", "google_kms_key_ring", "google_secret_manager_secret_version"]},
+    {"note": "Goes with the firewall. Set it up again there.", "terraform_types": ["aws_security_group_rule", "aws_vpc_security_group_egress_rule", "aws_vpc_security_group_ingress_rule", "azurerm_network_security_rule"]},
+    {"note": "Goes with the network. Set it up again there.", "terraform_types": ["aws_internet_gateway", "aws_route_table", "aws_route_table_association", "azurerm_subnet_network_security_group_association"]},
+    {"note": "Goes with the DNS zone. Set it up again there.", "terraform_types": ["aws_route53_record", "azurerm_dns_a_record", "azurerm_dns_cname_record", "google_dns_record_set"]},
+    {"note": "Goes with the virtual machine. Set it up again there.", "terraform_types": ["azurerm_network_interface"]},
+    {"note": "Goes with the identity. Set it up again there.", "terraform_types": ["aws_iam_instance_profile", "aws_iam_policy", "aws_iam_role_policy", "aws_iam_role_policy_attachment", "azurerm_role_assignment"]},
+    {"note": "Goes with the data warehouse. Set it up again there.", "terraform_types": ["google_bigquery_table"]},
+    {"note": "Belongs to Terraform and works in any cloud.", "terraform_types": ["null_resource", "random_id", "random_integer", "random_password", "random_pet", "random_string", "random_uuid", "terraform_data", "time_sleep", "tls_private_key"]}
+  ],
   "databases": {
     "unknown_engine": "We do not know which database this is, so this assumes PostgreSQL. Check it: MySQL and other engines are not like-for-like matches.",
     "products": {"aws": "Amazon RDS", "gcp": "Cloud SQL"},

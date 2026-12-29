@@ -548,6 +548,7 @@ export type MorphEntry = {
   verdict: string;
   differences: string[];
   location_required: boolean;
+  goes_with?: string | null;
   sources?: string[];
   settings_to_set?: string[];
 };
@@ -611,12 +612,17 @@ export function changeSummary(
         path: [entry.node_id],
       };
     };
-    const unsupported = entries.filter((entry) => entry.verdict === "unsupported");
+    const helpers = entries.filter((entry) => entry.verdict === "unsupported" && entry.goes_with);
+    const unsupported = entries.filter(
+      (entry) => entry.verdict === "unsupported" && !entry.goes_with,
+    );
     const total = entries.length;
     const u = unsupported.length;
     const there = entries.filter((entry) => entry.verdict === "unchanged").length;
     let sentence = `${moved.length} of ${total} ${plural(total, "part moves", "parts move")} to ${cloud}.`;
     if (u) sentence += ` ${u} ${plural(u, "has", "have")} no match.`;
+    if (helpers.length)
+      sentence += ` ${helpers.length} ${plural(helpers.length, "goes", "go")} with another part.`;
     if (there) sentence += ` ${there} ${plural(there, "is", "are")} already there.`;
     const sorted = (list: MorphEntry[]) =>
       [...list].sort((a, b) => name(a.node_id).localeCompare(name(b.node_id)));
@@ -638,6 +644,10 @@ export function changeSummary(
           lines: sorted(entries.filter((entry) => entry.verdict === "works_with_changes")).map(
             (entry) => line(entry, "Works, with these differences:", entry.differences),
           ),
+        },
+        {
+          title: "Goes with another part",
+          lines: sorted(helpers).map((entry) => line(entry, entry.goes_with ?? "")),
         },
         {
           title: "Stays the same",

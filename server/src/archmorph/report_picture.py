@@ -1,0 +1,120 @@
+"""Draw a small design as a picture inside the decision report, without scripts or files."""
+
+import html
+from collections import defaultdict
+from collections.abc import Callable
+
+from archmorph.graph import Graph, Node
+from archmorph.ship import visible
+
+MAX_PARTS = 24
+PER_ROW = 4
+WIDTH, HEIGHT = 190, 54
+GAP_X, GAP_Y = 22, 44
+FLAG = 18
+
+
+def _layers(ids: list[str], links: list[tuple[str, str]]) -> dict[str, int]:
+    """Put each part below what points at it. A link that closes a circle is ignored."""
+    targets: dict[str, list[str]] = defaultdict(list)
+    for source, target in links:
+        targets[source].append(target)
+    order: list[str] = []
+    state: dict[str, int] = {}
+    circles: set[tuple[str, str]] = set()
+
+    def visit(node_id: str) -> None:
+        state[node_id] = 1
+        for target in targets[node_id]:
+            if target not in state:
+                visit(target)
+            elif state[target] == 1:
+                circles.add((node_id, target))
+        state[node_id] = 2
+        order.append(node_id)
+
+    pointed_at = {target for _, target in links}
+    for node_id in sorted(ids, key=lambda item: (item in pointed_at, item)):
+        if node_id not in state:
+            visit(node_id)
+    layers = dict.fromkeys(ids, 0)
+    for node_id in reversed(order):
+        for target in targets[node_id]:
+            if (node_id, target) not in circles:
+                layers[target] = max(layers[target], layers[node_id] + 1)
+    return layers
+
+
+def _short(text: str, length: int) -> str:
+    text = visible(text)
+    return html.escape(text if len(text) <= length else text[: length - 1].rstrip() + "\u2026")
+
+
+def picture(
+    graph: Graph,
+    labels: dict[str, str],
+    product: Callable[[Node], str | None],
+    worst: str | None,
+) -> str:
+    """Return the picture, or nothing for a design that is too large to read as one."""
+    links = sorted(
+        {(k.source, k.target) for k in graph.connections if k.kind != "placed_in"}
+        - {(k.source, k.source) for k in graph.connections}
+    )
+    linked = {end for link in links for end in link}
+    nodes = {node.id: node for node in graph.nodes if node.id in linked}
+    if not 2 <= len(nodes) <= MAX_PARTS:
+        return ""
+    layers = _layers(sorted(nodes), links)
+    rows: list[list[str]] = []
+    place: dict[str, tuple[int, float]] = {}
+    for layer in range(max(layers.values()) + 1):
+        members = [node_id for node_id in sorted(nodes) if layers[node_id] == layer]
+        # Below the parts that point at it, so that fewer lines cross.
+        above = {n: [place[s][1] for s, t in links if t == n and s in place] for n in members}
+        members.sort(key=lambda n: (sum(above[n]) / len(above[n]) if above[n] else 0, n))
+        for start in range(0, len(members), PER_ROW):
+            row = members[start : start + PER_ROW]
+            for index, node_id in enumerate(row):
+                place[node_id] = (len(rows), index + (PER_ROW - len(row)) / 2)
+            rows.append(row)
+
+    def corner(node_id: str) -> tuple[int, int]:
+        row, column = place[node_id]
+        return 4 + round(column * (WIDTH + GAP_X)), FLAG + row * (HEIGHT + GAP_Y)
+
+    lines = []
+    for source, target in links:
+        (x1, y1), (x2, y2) = corner(source), corner(target)
+        x1, x2, half = x1 + WIDTH // 2, x2 + WIDTH // 2, GAP_Y // 2
+        if y2 > y1:
+            y1, end = y1 + HEIGHT, y2 - 8
+            lines.append(f'<path d="M{x1} {y1}C{x1} {y1 + half} {x2} {end - half} {x2} {end}"/>')
+            lines.append(f'<path class="tip" d="M{x2} {y2 - 1}l-5 -9h10z"/>')
+        else:
+            # Back up, or within one row: around the right side of both parts.
+            x1, x2 = x1 + WIDTH // 2, x2 + WIDTH // 2
+            y1, y2, far = y1 + HEIGHT // 2, y2 + HEIGHT // 2, max(x1, x2) + GAP_X
+            lines.append(f'<path d="M{x1} {y1}C{far} {y1} {far} {y2} {x2 + 8} {y2}"/>')
+            lines.append(f'<path class="tip" d="M{x2 + 1} {y2}l9 -5v10z"/>')
+    boxes = []
+    for node_id, node in nodes.items():
+        x, y = corner(node_id)
+        flag = f'<text class="flag" x="{x}" y="{y - 5}">Matters most</text>'
+        boxes.append(
+            f"<g{' class="worst"' if node_id == worst else ''}>"
+            f"<title>{html.escape(visible(labels[node_id]))}</title>"
+            f'<rect x="{x}" y="{y}" width="{WIDTH}" height="{HEIGHT}" rx="10"/>'
+            f'<text x="{x + 12}" y="{y + 23}">{_short(labels[node_id], 22)}</text>'
+            f'<text class="product" x="{x + 12}" y="{y + 41}">'
+            f"{_short(product(node) or 'Unknown type', 29)}</text>"
+            f"{flag if node_id == worst else ''}</g>"
+        )
+    width = 8 + PER_ROW * (WIDTH + GAP_X)
+    height = FLAG + len(rows) * (HEIGHT + GAP_Y) - GAP_Y + 4
+    return (
+        f'<div class="picture"><svg xmlns="http://www.w3.org/2000/svg" role="img" '
+        f'aria-label="The parts of the system and their links. The table at the end lists them." '
+        f'width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
+        f"{''.join(lines)}{''.join(boxes)}</svg></div>"
+    )

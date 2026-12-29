@@ -10,7 +10,7 @@ flowchart LR
   rest[REST] --> ops
   mcp[MCP] --> ops
   a2a[A2A] --> ops
-  ops[Operations<br/>capture, morph, stress, compare, ship] --> graph[(Graph<br/>PostgreSQL)]
+  ops[Operations<br/>capture, morph, stress, compare, ship, report] --> graph[(Graph<br/>PostgreSQL)]
   ops --> catalog[Capability catalog]
   ops --> models[Models by role]
   ops --> tools[Terraform, policy checks]

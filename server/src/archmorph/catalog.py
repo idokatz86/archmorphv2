@@ -181,9 +181,17 @@ class Product(CatalogModel):
         return self
 
 
+class Helper(CatalogModel):
+    """Types that are only a piece of another part, so they need no match of their own."""
+
+    note: str = Field(min_length=1)
+    terraform_types: list[str] = Field(min_length=1)
+
+
 class Catalog(CatalogModel):
     last_verified: date
     capabilities: list[Capability]
+    helpers: list[Helper]
     databases: Databases
     products: list[Product]
 
@@ -201,10 +209,27 @@ class Catalog(CatalogModel):
             types.extend(product.terraform_types)
         if len(types) != len(set(types)):
             raise ValueError("Terraform types must be unique")
+        helpers = [item for helper in self.helpers for item in helper.terraform_types]
+        matched = {
+            item
+            for capability in self.capabilities
+            for service in capability.services.values()
+            for item in (service.terraform_type, *service.other_types)
+        }
+        if len(helpers) != len(set(helpers)) or matched & set(helpers):
+            raise ValueError("a type is a helper once, and has no match of its own")
         return self
 
 
 catalog = Catalog.model_validate_json(Path(__file__).with_name("catalog.json").read_text())
+
+
+_HELPERS = {item: helper.note for helper in catalog.helpers for item in helper.terraform_types}
+
+
+def helper_note(terraform_type: str) -> str | None:
+    """Say which part a helper goes with, or return None for a part of its own."""
+    return _HELPERS.get(terraform_type)
 
 
 _DATABASE = next(item for item in catalog.capabilities if item.name == "postgresql_database")

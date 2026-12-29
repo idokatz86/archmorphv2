@@ -595,7 +595,7 @@ test("exports the displayed version, counts open decisions, and ignores stale ex
   await act(async () =>
     pending[3]?.(response(result("# TODO: configure providers\n<img src=x onerror=alert(1)>"))),
   );
-  const ship = screen.getByRole("region", { name: "Export" });
+  const ship = screen.getByRole("region", { name: "Files to build from" });
   expect(within(ship).getByText(/a starting point to review, not ready to deploy/)).toBeTruthy();
   expect(within(ship).getByText(/^1 decision is open\./)).toBeTruthy();
   expect(within(ship).getByRole("button", { name: "Download all" })).toBeTruthy();

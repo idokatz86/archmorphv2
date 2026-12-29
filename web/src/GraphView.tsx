@@ -993,7 +993,9 @@ export function GraphView({
                     ? `It becomes ${newService} and works the same way.`
                     : annotation.verdict === "added"
                       ? node.evidence.source
-                      : "Nothing changes."}
+                      : annotation.verdict === "goes along"
+                        ? "It needs no decision of its own."
+                        : "Nothing changes."}
             </p>
             {!!annotation.differences?.length && (
               <ul>

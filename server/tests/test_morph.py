@@ -329,3 +329,21 @@ def test_an_engine_that_is_not_known_is_said_first() -> None:
         assert entry.new_kind == "azurerm_postgresql_flexible_server"
         assert entry.differences[0] == catalog.databases.unknown_engine
         assert "engine" not in entry.settings_to_set
+
+
+def test_a_piece_of_another_part_says_what_it_goes_with() -> None:
+    graph = Graph(
+        nodes=[
+            node("listener", "aws_lb_listener", "aws"),
+            node("name", "random_id", "other"),
+            node("queue", "aws_mq_broker", "aws"),
+        ]
+    )
+    entries = morph_cloud(graph, "azure").report.entries
+    assert [entry.verdict for entry in entries] == ["unsupported"] * 3
+    assert [entry.goes_with for entry in entries] == [
+        "Goes with the load balancer. Set it up again there.",
+        "Belongs to Terraform and works in any cloud.",
+        None,
+    ]
+    assert morph_cloud(graph, "aws").report.entries[0].goes_with is None

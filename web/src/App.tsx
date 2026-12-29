@@ -31,7 +31,15 @@ import {
   type NodeAnnotation,
 } from "./graph";
 import { type Question, StressStep, type TestStage, validMultiplier } from "./StressStep";
-import { type Cloud, MorphStep, type RequestState, type ShipResult, ShipStep } from "./StudioSteps";
+import {
+  type Cloud,
+  download,
+  MorphStep,
+  ReportStep,
+  type RequestState,
+  type ShipResult,
+  ShipStep,
+} from "./StudioSteps";
 import { type Panel, Workspace } from "./Workspace";
 
 const loadGraphView = () =>
@@ -72,7 +80,7 @@ class CanvasBoundary extends Component<
 }
 
 type Capture = GraphData & { warnings: string[] };
-type Operation = "capture" | "morph" | "stress" | "ship";
+type Operation = "capture" | "morph" | "stress" | "ship" | "report";
 const emptyRequest: RequestState = { loading: false, message: "" };
 const noCorrections: Corrections = {};
 const noHistory = { past: [] as Corrections[], future: [] as Corrections[] };
@@ -124,8 +132,16 @@ export function App() {
     morph: emptyRequest,
     stress: emptyRequest,
     ship: emptyRequest,
+    report: emptyRequest,
   });
-  const sequence = useRef<Record<Operation, number>>({ capture: 0, morph: 0, stress: 0, ship: 0 });
+  const [systemName, setSystemName] = useState("");
+  const sequence = useRef<Record<Operation, number>>({
+    capture: 0,
+    morph: 0,
+    stress: 0,
+    ship: 0,
+    report: 0,
+  });
   const controllers = useRef<Partial<Record<Operation, AbortController>>>({});
   // The reading stays as it was; the person's corrections are applied on top of it.
   const corrected = useMemo(
@@ -138,7 +154,9 @@ export function App() {
       (node) => node.evidence.status === "inferred" || node.kind === "unknown",
     ) ?? [];
 
-  function invalidate(...operations: Operation[]) {
+  function invalidate(...changed: Operation[]) {
+    // A report that is still being written is as old as the exported files.
+    const operations: Operation[] = changed.includes("ship") ? [...changed, "report"] : changed;
     for (const operation of operations) {
       sequence.current[operation] += 1;
       controllers.current[operation]?.abort();
@@ -308,6 +326,23 @@ export function App() {
     void post<ShipResult>("ship", "/api/ship", { graph }, "", setShip);
   }
 
+  // The report covers the whole decision: the corrected design, and the move when there is one.
+  const reportCloud = variant?.report ? (variant.cloud ?? cloud) : undefined;
+  function runReport() {
+    void post<{ name: string; html: string }>(
+      "report",
+      "/api/report",
+      {
+        graph: corrected,
+        target_cloud: reportCloud,
+        title: systemName,
+        warnings: warnings.slice(0, 200).map((warning) => warning.slice(0, 1000)),
+      },
+      "The report was downloaded. It opens in any browser.",
+      ({ name, html }) => download(name, html, "text/html"),
+    );
+  }
+
   function openDesign(design: Design) {
     invalidate("capture", "morph", "stress", "ship");
     setTerraform(design.terraform);
@@ -444,8 +479,8 @@ export function App() {
     for (const entry of variant.report?.entries ?? []) {
       annotations[entry.node_id] = {
         ...annotations[entry.node_id],
-        verdict: entry.verdict.replaceAll("_", " "),
-        differences: entry.differences,
+        verdict: entry.goes_with ? "goes along" : entry.verdict.replaceAll("_", " "),
+        differences: entry.goes_with ? [entry.goes_with] : entry.differences,
         originalKind: entry.original_kind,
         newKind: entry.new_kind,
         locationRequired: entry.location_required,
@@ -661,6 +696,14 @@ export function App() {
                 />
               </div>
               <div hidden={panel !== "export"}>
+                <ReportStep
+                  ready={!!corrected?.nodes.length}
+                  target={reportCloud}
+                  name={systemName}
+                  onName={setSystemName}
+                  onReport={runReport}
+                  request={requests.report}
+                />
                 <ShipStep graph={graph} result={ship} onShip={runShip} request={requests.ship} />
               </div>
               {panel === "warnings" && (

@@ -1,0 +1,525 @@
+"""Write a decision report: one HTML file without scripts or downloads that opens anywhere.
+
+Everything in it is calculated here from the design, and every claim has a numbered source.
+"""
+
+import html
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable
+from datetime import date
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter
+from pydantic import BaseModel, ConfigDict, Field
+
+from archmorph.catalog import Cloud, catalog, helper_note, lookup_terraform_type
+from archmorph.graph import Connection, Graph, Node
+from archmorph.morph import MorphEntry, morph_cloud, product_name
+from archmorph.report_picture import picture
+from archmorph.ship import visible
+from archmorph.stress import Effect, Failure, FailureResult, analyze_failure
+
+router = APIRouter(prefix="/api/report", tags=["report"])
+
+CLOUDS: dict[Cloud, str] = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}
+MAX_TESTED = 200
+MAX_PLACES = 20
+SHOWN_FAILURES = 10
+SHOWN_REASONS = 12
+SHOWN_ITEMS = 20
+INTERNET = {"0.0.0.0/0", "::/0", "*", "internet", "any"}
+# These hold or allow other parts. They do not stop by themselves, so they are not tested.
+_HOLDERS = {"virtual_network", "subnet", "network_firewall", "workload_identity"}
+_HOLDER_TYPES = {"azurerm_resource_group", "aws_db_subnet_group", "aws_db_parameter_group"}
+
+
+class ReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    graph: Graph
+    target_cloud: Cloud | None = Field(
+        default=None, description="Also say what changes when the design moves to this cloud."
+    )
+    title: str = Field(default="", max_length=100, description="The name of the system.")
+    warnings: list[Annotated[str, Field(max_length=1000)]] = Field(
+        default_factory=list,
+        max_length=200,
+        description="What could not be read, as returned when the design was read.",
+    )
+
+
+class ReportResult(BaseModel):
+    name: str = "decision-report.html"
+    html: str
+
+
+def _count(number: int, one: str, many: str) -> str:
+    return f"{number:,} {one if number == 1 else many}"
+
+
+def _readable(name: str) -> str:
+    name = name.replace("_", " ")
+    return name[:1].upper() + name[1:]
+
+
+def _and(items: list[str]) -> str:
+    return " and ".join([", ".join(items[:-1]), items[-1]] if len(items) > 1 else items)
+
+
+def _text(value: str) -> str:
+    return html.escape(visible(value))
+
+
+class _Sources:
+    """Numbers each source once, in the order in which the report uses it."""
+
+    def __init__(self) -> None:
+        self.numbers: dict[str, int] = {}
+
+    def cite(self, sources: Iterable[str]) -> str:
+        numbers = {self.numbers.setdefault(s, len(self.numbers) + 1) for s in sources}
+        return "".join(f' <a class="cite" href="#s{n}">[{n}]</a>' for n in sorted(numbers))
+
+    def list(self) -> str:
+        items = []
+        for source, number in self.numbers.items():
+            address = urlsplit(source)
+            shown = _text(source)
+            if address.scheme == "https" and address.hostname:
+                shown = f'<a href="{html.escape(source)}" rel="noreferrer">{shown}</a>'
+            items.append(f'<li id="s{number}"><bdi>{shown}</bdi></li>')
+        return f'<ol class="sources">{"".join(items)}</ol>'
+
+
+class _Writer:
+    def __init__(self, request: ReportRequest) -> None:
+        self.request = request
+        self.graph = request.graph
+        self.nodes = {node.id: node for node in self.graph.nodes}
+        self.sources = _Sources()
+        self.links: dict[tuple[str, str], list[Connection]] = defaultdict(list)
+        for link in self.graph.connections:
+            self.links[(link.source, link.target)].append(link)
+        self.labels = self._labels()
+
+    def _labels(self) -> dict[str, str]:
+        """Name each part as the app does, and add its product where two names are the same."""
+
+        def add(labels: dict[str, str], more: Callable[[Node], str]) -> dict[str, str]:
+            count = Counter(labels.values())
+            return {
+                key: f"{label} ({more(self.nodes[key])})" if count[label] > 1 else label
+                for key, label in labels.items()
+            }
+
+        plain = {node.id: _readable(node.name) for node in self.graph.nodes}
+        return add(add(plain, lambda n: product_name(n) or "unknown type"), lambda n: n.id)
+
+    def name(self, node_id: str) -> str:
+        return f"<bdi>{_text(self.labels[node_id])}</bdi>"
+
+    def names(self, node_ids: list[str]) -> str:
+        shown = [self.name(node_id) for node_id in node_ids[:SHOWN_ITEMS]]
+        if len(node_ids) > SHOWN_ITEMS:
+            shown.append(f"{len(node_ids) - SHOWN_ITEMS:,} more")
+        return _and(shown)
+
+    # What stops?
+
+    def tested(self) -> list[str]:
+        """Return the parts to switch off, those with the most links first."""
+        links = Counter(
+            end for link in self.graph.connections for end in (link.source, link.target)
+        )
+        parts = []
+        for node in self.graph.nodes:
+            capability = lookup_terraform_type(node.kind)
+            holder = capability is not None and capability.name in _HOLDERS
+            if not holder and node.kind not in _HOLDER_TYPES:
+                parts.append(node.id)
+        return sorted(parts, key=lambda node_id: (-links[node_id], node_id))
+
+    def reason(self, effect: Effect) -> str:
+        """Say why a part is affected, with the line that links it to the part before it."""
+        if len(effect.path) < 2:
+            return ""
+        before, node_id = effect.path[-2:]
+        name = self.name(before)
+        forward = [k for k in self.links[(before, node_id)] if k.kind == "sends_to"]
+        backward = self.links[(node_id, before)]
+        if effect.status == "unreachable" or not backward:
+            words = (
+                "requests come through" if effect.status == "unreachable" else "it lost a way in:"
+            )
+            return f"{words} {name}{self.sources.cite(k.evidence.source for k in forward)}"
+        verbs = {"needs": "needs", "sends_to": "sends requests to", "placed_in": "runs in"}
+        used = [link for link in backward if link.kind in verbs]
+        verb = verbs.get(used[0].kind, "is linked to") if used else "is linked to"
+        return f"it {verb} {name}{self.sources.cite(link.evidence.source for link in used[:1])}"
+
+    def failure_details(self, node_id: str, result: FailureResult) -> str:
+        words = {"failed": "stops", "unreachable": "cannot be reached", "degraded": "is weakened"}
+        order = list(words)
+        effects = sorted(
+            (effect for effect in result.affected if effect.node_id != node_id),
+            key=lambda effect: (order.index(effect.status), len(effect.path), effect.node_id),
+        )
+        items = [
+            f"<li>{self.name(e.node_id)} {words[e.status]}: {self.reason(e)}.</li>"
+            for e in effects[:SHOWN_REASONS]
+        ]
+        if len(effects) > SHOWN_REASONS:
+            items.append(f"<li>And {len(effects) - SHOWN_REASONS:,} more.</li>")
+        if result.unknown:
+            items.append(f"<li>We cannot tell for {self.names(result.unknown)}.</li>")
+        return f"<h3>Why, if {self.name(node_id)} stops</h3><ul>{''.join(items)}</ul>"
+
+    # The sections
+
+    def parts(self) -> str:
+        rows = []
+        for node in self.graph.nodes:
+            place = ", ".join([*([node.region] if node.region else []), *node.zones])
+            rows.append(
+                f'<tr><th scope="row">{self.name(node.id)}</th>'
+                f"<td>{_text(product_name(node) or 'Unknown type')}</td>"
+                f"<td>{_text(place) if place else 'Not recorded'}</td>"
+                f"<td>{_READ[node.evidence.status]}{self.sources.cite([node.evidence.source])}</td></tr>"
+            )
+        return _table("Every part", ["Part", "Product", "Place", "How we know"], rows)
+
+    def open_parts(self) -> list[tuple[str, str, str]]:
+        """Return each part that is open to the internet, with the words and the source."""
+        found = []
+        for node in self.graph.nodes:
+            for setting in node.settings or []:
+                value = setting.value
+                if setting.name == "public_access" and value is True:
+                    found.append((node.id, "public access is on", setting.source))
+                elif isinstance(value, str) and setting.name == "inbound_rule":
+                    if value.lower() in INTERNET:
+                        ports = setting.ports or "ports that are not known"
+                        where = "all ports" if ports == "all" else f"port {ports}"
+                        found.append((node.id, where if setting.ports else ports, setting.source))
+        return found
+
+    def places(self) -> list[tuple[str, FailureResult]]:
+        """Test each zone and each region that the design names."""
+        found: dict[tuple[str, str], FailureResult] = {}
+        for node in self.graph.nodes:
+            zones = [] if node.provider == "azure" else [("Zone", zone) for zone in node.zones]
+            for kind, value in [*zones, *([("Region", node.region)] if node.region else [])]:
+                if (kind, value) in found or len(found) == MAX_PLACES:
+                    continue
+                failure = Failure.model_validate({"type": kind.lower(), "value": value})
+                try:
+                    found[(kind, value)] = analyze_failure(self.graph, failure)
+                except ValueError:
+                    continue
+        return [(f"{kind} {value}", result) for (kind, value), result in found.items()]
+
+    def unknowns(self) -> list[str]:
+        nodes, cite = self.graph.nodes, self.sources.cite
+        items = []
+        if ids := [n.id for n in nodes if not product_name(n) and not helper_note(n.kind)]:
+            items.append(f"The app does not know the type of {self.names(ids)}.")
+        if ids := [n.id for n in nodes if n.evidence.status == "inferred"]:
+            items.append(f"{self.names(ids)} {_was(ids)} worked out, not read. Check the type.")
+        for link in [k for k in self.graph.connections if k.kind == "unknown"][:SHOWN_ITEMS]:
+            items.append(
+                f"The design does not say why {self.name(link.source)} is linked to "
+                f"{self.name(link.target)}{cite([link.evidence.source])}."
+            )
+        worked_out = [
+            k for k in self.graph.connections if k.kind == "needs" and k.kind_status == "inferred"
+        ]
+        if worked_out:
+            links = _count(len(worked_out), "link", "links")
+            items.append(
+                f"For {links} we concluded that one part needs the other, because it refers to it. "
+                "A person should confirm this."
+            )
+        if ids := [n.id for n in nodes if not n.region and not n.zones]:
+            parts = _count(len(ids), "part has", "parts have")
+            items.append(f"{parts} no recorded place, so the test of places is not complete.")
+        for node in nodes:
+            unknown = [s for s in node.settings or [] if s.value is None]
+            if unknown and len(items) < SHOWN_ITEMS * 2:
+                names = _and(sorted({_SETTINGS.get(s.name, s.name) for s in unknown}))
+                sources = cite(s.source for s in unknown[:3])
+                items.append(f"The {names} of {self.name(node.id)} could not be read{sources}.")
+        return items + [f"<bdi>{_text(w)}</bdi>" for w in self.request.warnings[:SHOWN_ITEMS]]
+
+
+_READ = {"observed": "Read", "inferred": "Worked out", "stated": "Stated by a person"}
+_SETTINGS = {
+    "inbound_rule": "firewall rules",
+    "public_access": "public access",
+    "deletion_protection": "deletion protection",
+    "backup_retention_days": "backup retention",
+    "multi_zone": "use of several zones",
+    "engine_version": "engine version",
+    "copies": "number of copies",
+}
+
+
+def _was(ids: list[str]) -> str:
+    return "was" if len(ids) == 1 else "were"
+
+
+def _table(caption: str, heads: list[str], rows: list[str]) -> str:
+    head = "".join(f'<th scope="col">{item}</th>' for item in heads)
+    return (
+        f'<div class="wide"><table><caption>{caption}</caption>'
+        f"<thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+
+def _numbers(result: FailureResult, itself: str = "") -> tuple[int, int, int, int]:
+    count = Counter(e.status for e in result.affected if e.node_id != itself)
+    unknown = set(result.unknown) - {e.node_id for e in result.affected}
+    return count["failed"], count["unreachable"], count["degraded"], len(unknown)
+
+
+def _cells(numbers: tuple[int, ...]) -> str:
+    return "".join(f"<td>{number:,}</td>" for number in numbers)
+
+
+_EFFECTS = ["Stop", "Cannot be reached", "Weakened", "We cannot tell"]
+
+
+def _what_stops(writer: _Writer) -> tuple[str, str, str | None]:
+    """Return the section, one sentence for the conclusion, and the part that matters most."""
+    candidates = writer.tested()
+    results = {
+        node_id: analyze_failure(writer.graph, Failure(type="node", value=node_id))
+        for node_id in candidates[:MAX_TESTED]
+    }
+    numbers = {node_id: _numbers(result, node_id) for node_id, result in results.items()}
+
+    def weight(node_id: str) -> tuple[int, int, str]:
+        failed, unreachable, degraded, _ = numbers[node_id]
+        return (-(failed + unreachable), -degraded, node_id)
+
+    ranked = sorted((n for n in results if any(numbers[n])), key=weight)
+    body = "<p>We switched off one part at a time and followed the links.</p>"
+    others = len(writer.graph.nodes) - 1
+    worst = ranked[0] if ranked and any(numbers[ranked[0]][:3]) else None
+    if worst is None:
+        sentence = "No single part takes another one down, as far as the design says."
+    else:
+        failed, unreachable, degraded, _ = numbers[worst]
+        effects = [
+            f"{number:,} {word}"
+            for number, word in (
+                (failed, "stop with it" if failed != 1 else "stops with it"),
+                (unreachable, "cannot be reached"),
+                (degraded, "are weakened" if degraded != 1 else "is weakened"),
+            )
+            if number
+        ]
+        sentence = (
+            f"If <strong>{writer.name(worst)}</strong> stops, {_and(effects)}. "
+            f"The system has {_count(others, 'other part', 'other parts')}."
+        )
+    if ranked:
+        rows = [
+            f'<tr><th scope="row">{writer.name(n)}</th>{_cells(numbers[n])}</tr>'
+            for n in ranked[:SHOWN_FAILURES]
+        ]
+        body += _table("The parts that matter most", ["If this stops", *_EFFECTS], rows)
+        body += "".join(writer.failure_details(n, results[n]) for n in ranked[:3])
+    else:
+        body += f"<p>{sentence}</p>"
+    if len(candidates) > MAX_TESTED:
+        body += (
+            f"<p>We tested the {MAX_TESTED:,} parts with the most links, "
+            f"out of {len(candidates):,}.</p>"
+        )
+    if places := writer.places():
+        rows = [
+            f'<tr><th scope="row"><bdi>{_text(place)}</bdi></th>{_cells(_numbers(result))}</tr>'
+            for place, result in places
+        ]
+        body += _table("If a whole place fails", ["Place", *_EFFECTS], rows)
+    body += (
+        '<p class="small">Networks, permissions and groups are left out, because they do not '
+        "stop by themselves.</p>"
+    )
+    return body, sentence, worst
+
+
+def _what_is_open(writer: _Writer) -> tuple[str, str]:
+    found = writer.open_parts()
+    if not found:
+        read = any(node.settings is not None for node in writer.graph.nodes)
+        if read:
+            text = (
+                "We found nothing that is open to the internet in the settings that we could read."
+            )
+        else:
+            text = "The design has no settings, so we cannot say what is open to the internet."
+        return f"<p>{text}</p>", ""
+    ids = list(dict.fromkeys(node_id for node_id, _, _ in found))
+    where = f" ({_text(found[0][1])})" if len(found) == 1 else ""
+    items = [
+        f"<li>{writer.name(node_id)}: {_text(words)}{writer.sources.cite([source])}</li>"
+        for node_id, words, source in found[: SHOWN_ITEMS * 5]
+    ]
+    opened = _count(len(ids), "part is", "parts are")
+    sentence = f"<strong>{opened} open to the internet</strong>: {writer.names(ids)}{where}."
+    return f"<ul>{''.join(items)}</ul>", sentence
+
+
+def _what_changes(writer: _Writer, target: Cloud) -> tuple[str, str]:
+    cloud = CLOUDS[target]
+    result = morph_cloud(writer.graph, target)
+    moved = {node.id: node for node in result.graph.nodes}
+    groups: dict[str, list[MorphEntry]] = defaultdict(list)
+    for entry in result.report.entries:
+        groups["helper" if entry.goes_with else entry.verdict].append(entry)
+    lost, there = groups["unsupported"], groups["unchanged"]
+    changed = groups["works_with_changes"] + groups["equivalent"]
+    clauses = [f"{_count(len(changed), 'part has', 'parts have')} a matching product"]
+    if lost:
+        clauses.append(f"<strong>{_count(len(lost), 'needs', 'need')} a decision</strong>")
+    if helpers := groups["helper"]:
+        clauses.append(f"{_count(len(helpers), 'goes', 'go')} with another part")
+    if there:
+        clauses.append(f"{_count(len(there), 'is', 'are')} already there")
+    sentence = f"Moving to {cloud}: {_and(clauses)}."
+    body = (
+        "<p>Moving changes the products, not how the parts depend on each other. What stops today "
+        "also stops there, until the design changes too.</p>"
+    )
+    if lost:
+        items = "".join(
+            f"<li>{writer.name(e.node_id)} "
+            f"({_text(product_name(writer.nodes[e.node_id]) or 'unknown type')}). "
+            f"{_text(' '.join(e.differences))}</li>"
+            for e in lost
+        )
+        body += f"<h3>No match in {cloud}: decide what to do</h3><ul>{items}</ul>"
+    if changed:
+        body += f"<h3>Works, with differences</h3>{_changes(writer, changed, moved)}"
+    if helpers:
+        notes: dict[str, list[str]] = defaultdict(list)
+        for entry in helpers:
+            notes[entry.goes_with or ""].append(entry.node_id)
+        items = "".join(f"<li>{writer.names(n)}: {_text(note)}</li>" for note, n in notes.items())
+        body += f"<h3>No decision of their own</h3><ul>{items}</ul>"
+    return body, sentence
+
+
+def _changes(writer: _Writer, entries: list[MorphEntry], moved: dict[str, Node]) -> str:
+    """Write each kind of move once, with all the parts that it applies to."""
+    groups: dict[tuple[str, str, tuple[str, ...]], list[MorphEntry]] = defaultdict(list)
+    for entry in entries:
+        before = product_name(writer.nodes[entry.node_id]) or "Unknown type"
+        after = product_name(moved[entry.node_id]) or "Unknown type"
+        groups[(before, after, tuple(entry.differences))].append(entry)
+    body = ""
+    for (before, after, differences), group in groups.items():
+        items = "".join(f"<li>{_text(difference)}</li>" for difference in differences)
+        body += (
+            f"<h4>{_text(before)} becomes {_text(after)}</h4>"
+            f"<p>For {writer.names([entry.node_id for entry in group])}."
+            f"{writer.sources.cite(group[0].sources)}</p><ul>{items}</ul>"
+        )
+    return body
+
+
+def write_report(request: ReportRequest) -> str:
+    writer = _Writer(request)
+    title = _text(request.title.strip() or "Your system")
+    today = date.today()
+    stops, stops_sentence, worst = _what_stops(writer)
+    is_open, open_sentence = _what_is_open(writer)
+    sections = [("What stops, and what does it take with it?", stops)]
+    sections.append(("What is open to the internet?", is_open))
+    conclusion = [stops_sentence, open_sentence]
+    if request.target_cloud:
+        changes, move_sentence = _what_changes(writer, request.target_cloud)
+        sections.append((f"What changes in {CLOUDS[request.target_cloud]}?", changes))
+        conclusion.append(move_sentence)
+    unknowns = writer.unknowns()
+    known = "<p>We found nothing that we could not read.</p>"
+    sections.append(
+        (
+            "What do we not know?",
+            (f"<ul>{''.join(f'<li>{item}</li>' for item in unknowns)}</ul>" if unknowns else known)
+            + "<p>This report does not look at prices, permissions, speed, the amount of data or "
+            "the software inside the parts. It is calculated from the design. Nobody tested the "
+            "real system.</p>",
+        )
+    )
+    if unknowns:
+        conclusion.append(
+            f"{_count(len(unknowns), 'open point', 'open points')} could change this answer."
+        )
+    sections.append(("What is in the system?", writer.parts()))
+    names = {node.id: _readable(node.name) for node in request.graph.nodes}
+    drawing = picture(writer.graph, names, product_name, worst)
+    body = "".join(f"<section><h2>{head}</h2>{text}</section>" for head, text in sections)
+    points = "".join(f"<li>{sentence}</li>" for sentence in conclusion if sentence)
+    checked = catalog.last_verified
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy" '
+        "content=\"default-src 'none'; style-src 'unsafe-inline'\">"
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>Decision report: {title}</title><style>{_STYLE}</style></head><body><main>"
+        f'<p class="small">Decision report, {today.day} {today:%B %Y}</p>'
+        f"<h1><bdi>{title}</bdi></h1>"
+        f'<section class="conclusion"><h2>Conclusion</h2><ul>{points}</ul></section>'
+        f"{drawing}{body}<section><h2>Sources</h2>"
+        "<p>A name with a number, such as main.tf:12, is a file and a line. Vendor pages were last "
+        f"checked on {checked.day} {checked:%B %Y}.</p>{writer.sources.list()}</section>"
+        '<footer class="small">Made with Archmorph.</footer></main></body></html>\n'
+    )
+
+
+_STYLE = """
+:root{color-scheme:light dark;--ink:#1d2433;--muted:#5a6275;--paper:#fff;--line:#d9dce3;
+--soft:#f4f6fa;--accent:#2457d6;--bad:#b3261e;--bad-soft:#fdeceb}
+@media (prefers-color-scheme:dark){:root{--ink:#e9ebf1;--muted:#a9b0c0;--paper:#171a21;
+--line:#3a4050;--soft:#20242e;--accent:#8fb0ff;--bad:#ff9d94;--bad-soft:#3b2222}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:40px 20px}
+h1{font-size:2rem;line-height:1.2;margin:4px 0 24px}
+h2{font-size:1.35rem;line-height:1.3;margin:40px 0 12px}
+h3{font-size:1.05rem;margin:24px 0 8px}
+h4{font-size:1rem;margin:20px 0 4px}
+p,ul{margin:0 0 12px}ul{padding-left:22px}li{margin:4px 0}
+a{color:var(--accent)}bdi,li{overflow-wrap:anywhere}
+.small{color:var(--muted);font-size:.9rem}
+.cite{font-size:.8rem;text-decoration:none;white-space:nowrap}
+.cite:hover,.cite:focus{text-decoration:underline}
+.conclusion{background:var(--soft);border-radius:12px;padding:20px 24px;font-size:1.1rem}
+.conclusion h2{margin:0 0 8px}
+.wide{overflow-x:auto;margin:16px 0}
+table{border-collapse:collapse;width:100%;font-size:.95rem}
+caption{text-align:left;font-weight:600;padding-bottom:6px}
+th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1px solid var(--line)}
+.sources{font-size:.9rem;padding-left:36px}
+.picture{margin:24px 0;overflow-x:auto}
+.picture svg{display:block;max-width:100%;min-width:560px;height:auto}
+.picture rect{fill:var(--soft);stroke:var(--line)}
+.picture .worst rect{fill:var(--bad-soft);stroke:var(--bad);stroke-width:2}
+.picture text{fill:var(--ink);font:600 13px system-ui,sans-serif}
+.picture .product{fill:var(--muted);font-weight:400;font-size:11px}
+.picture .worst .flag{fill:var(--bad);font-size:11px}
+.picture path{fill:none;stroke:var(--muted);stroke-width:1.5}
+.picture .tip{fill:var(--muted);stroke:none}
+:target{background:var(--soft);outline:2px solid var(--accent)}
+@media print{main{max-width:none;padding:0}h2,h3,h4,caption{break-after:avoid}
+tr,li,.conclusion,.picture{break-inside:avoid}.wide{overflow:visible}}
+""".replace("\n", "")
+
+
+@router.post("")
+def report(request: ReportRequest) -> ReportResult:
+    """Write the decision report as one HTML file."""
+    return ReportResult(html=write_report(request))
