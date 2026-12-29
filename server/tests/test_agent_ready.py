@@ -136,6 +136,8 @@ def test_dependency_between_selected_nodes_is_preserved() -> None:
             "source": "read-data",
             "target": "write-data",
             "evidence": {"source": "diagram", "status": "observed"},
+            "kind": "sends_to",
+            "kind_status": "stated",
         }
     )
     original = deepcopy(graph)

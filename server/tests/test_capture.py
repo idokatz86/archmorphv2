@@ -782,6 +782,8 @@ resource "aws_ecs_service" "app" { environment = local.db }
             "source": "aws_ecs_service.app",
             "target": "aws_db_instance.main",
             "evidence": {"source": "main.tf:3 via local.db at main.tf:1", "status": "observed"},
+            "kind": "needs",
+            "kind_status": "inferred",
         }
     ]
     assert result["warnings"] == []

@@ -312,3 +312,37 @@ def test_streamable_http_serves_mcp_at_configured_mount(
     assert response.status_code == 200
     assert "capture_terraform" in response.text
     assert "mcp-session-id" not in response.headers
+
+
+def test_failure_summary_does_not_blame_a_location_for_a_link() -> None:
+    evidence = {"source": "diagram", "status": "observed"}
+    graph = {
+        "nodes": [
+            {**GRAPH["nodes"][0], "id": node_id, "name": node_id}
+            for node_id in ("suffix", "archive")
+        ],
+        "connections": [
+            {
+                "id": "link",
+                "source": "archive",
+                "target": "suffix",
+                "evidence": evidence,
+                "kind": "unknown",
+            }
+        ],
+    }
+
+    async def exercise() -> None:
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "test_failure", {"graph": graph, "failure": {"type": "node", "value": "suffix"}}
+            )
+            assert not result.is_error
+            assert result.structured_content is not None
+            assert result.structured_content["unknown"] == ["archive"]
+            assert tool_text(result) == (
+                "Failure affects 1 of 2 resources; "
+                "cannot tell for 1, because of an unknown location or link."
+            )
+
+    anyio.run(exercise)

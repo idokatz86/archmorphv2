@@ -8,6 +8,7 @@ import {
   type Question,
   type Summary,
   summarize,
+  tagIcons,
   tagInfo,
   toneIcons,
 } from "./answers";
@@ -60,7 +61,7 @@ function Item({
   onFocusLine: (line: Line) => void;
 }) {
   const tone = line.tag ? tagInfo[line.tag].tone : "info";
-  const Icon = toneIcons[tone];
+  const Icon = line.tag === "unreachable" ? tagIcons.unreachable : toneIcons[tone];
   return (
     <li>
       <button

@@ -135,3 +135,22 @@ def test_unknown_provider_and_evidence_status_are_rejected() -> None:
 
     assert "provider" in str(exc.value)
     assert "status" in str(exc.value)
+
+
+def test_link_without_kind_means_needs_and_is_inferred() -> None:
+    connection = Graph.model_validate(graph_data()).connections[0]
+
+    assert (connection.kind, connection.kind_status) == ("needs", "inferred")
+
+
+def test_link_kind_and_its_status_are_checked() -> None:
+    data = graph_data()
+    data["connections"][0] |= {"kind": "sends_to", "kind_status": "stated"}
+    connection = Graph.model_validate(data).connections[0]
+    assert (connection.kind, connection.kind_status) == ("sends_to", "stated")
+
+    data["connections"][0] |= {"kind": "calls", "kind_status": "guessed"}
+    with pytest.raises(ValidationError) as exc:
+        Graph.model_validate(data)
+    assert "kind" in str(exc.value)
+    assert "kind_status" in str(exc.value)

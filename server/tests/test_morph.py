@@ -109,6 +109,8 @@ def test_mixed_graph_preserves_unsupported_and_unchanged_nodes_and_connections()
                 source="convert",
                 target="unknown",
                 evidence=Evidence(source="diagram", status="observed"),
+                kind="sends_to",
+                kind_status="stated",
             )
         ],
     )

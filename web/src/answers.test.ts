@@ -395,3 +395,94 @@ test("change: does not claim what changed when the reply has no details", () => 
     "The new version has 6 parts. No details about the change were returned.",
   );
 });
+
+test("failure: parts that cannot be reached are counted and listed on their own", () => {
+  const summary = failureSummary(
+    graph,
+    { type: "node", value: "front" },
+    {
+      affected: [
+        { node_id: "front", status: "failed", path: ["front"] },
+        { node_id: "shop", status: "unreachable", path: ["front", "shop"] },
+      ],
+      unknown: [],
+      total: 6,
+      affected_count: 2,
+      unaffected_count: 4,
+    },
+  );
+  expect(summary.sentence).toBe(
+    "If Front door goes down, 1 of 6 parts stops and 1 cannot be reached.",
+  );
+  expect(summary.bar).toEqual(["stops", "unreachable", "fine", "fine", "fine", "fine"]);
+  expect(summary.groups.map((group) => group.title)).toEqual(["Stops", "Cannot be reached"]);
+  expect(summary.groups[1]?.lines.map((line) => [line.name, line.reason, line.tag])).toEqual([
+    ["Shop", "Reached through Front door", "unreachable"],
+  ]);
+});
+
+test("failure: a part that cannot be reached with an unknown location says it might stop", () => {
+  const summary = failureSummary(
+    graph,
+    { type: "zone", value: "a" },
+    {
+      affected: [
+        { node_id: "front", status: "failed", path: ["front"] },
+        { node_id: "shop", status: "unreachable", path: ["front", "shop"] },
+      ],
+      unknown: ["shop"],
+      total: 6,
+      affected_count: 2,
+      unaffected_count: 4,
+    },
+  );
+  expect(summary.groups.map((group) => group.title)).toEqual(["Stops", "Cannot be reached"]);
+  expect(summary.groups[1]?.lines[0]?.notes).toEqual([
+    "Its zones are not recorded, so it might stop too",
+  ]);
+});
+
+test("failure: a link that nobody can explain is not blamed on the location", () => {
+  const evidence = { source: "main.tf:1", status: "observed" as const };
+  const part = (id: string) => ({
+    id,
+    name: id,
+    kind: "aws_s3_bucket",
+    provider: "aws" as const,
+    region: "eu-west-1",
+    evidence,
+  });
+  const link = {
+    id: "link",
+    source: "archive",
+    target: "suffix",
+    kind: "unknown" as const,
+    evidence,
+  };
+  const design = { nodes: [part("suffix"), part("archive")], connections: [link] };
+  const data = {
+    affected: [{ node_id: "suffix", status: "failed" as const, path: ["suffix"] }],
+    unknown: ["archive"],
+    total: 2,
+    affected_count: 1,
+    unaffected_count: 0,
+  };
+  const summary = failureSummary(design, { type: "node", value: "suffix" }, data);
+  expect(summary.sentence).toBe(
+    "If Suffix goes down, 1 of 2 parts stops. We cannot tell for 1 more part.",
+  );
+  expect(summary.groups.map((group) => group.title)).toEqual(["Stops", "We cannot tell"]);
+  expect(summary.groups[1]?.lines[0]?.reason).toBe(
+    "The design does not say why it is linked, so it might stop too",
+  );
+
+  // A region such as "EU" is recorded, but does not say which region that is.
+  const unlinked = failureSummary(
+    { ...design, connections: [] },
+    { type: "region", value: "eu-west-1" },
+    data,
+  );
+  expect(unlinked.groups[1]?.lines[0]?.reason).toBe(
+    "The design does not tell us enough, so it might stop too",
+  );
+});

@@ -182,11 +182,21 @@ class Node(_GraphModel):
         return value
 
 
+LinkKind = Literal["needs", "sends_to", "placed_in", "unknown"]
+
+
 class Connection(_GraphModel):
+    """A link from source to target. ``kind`` says why they are linked.
+
+    A design without a kind means ``needs``, marked as inferred, so old designs work as before.
+    """
+
     id: Id
     source: Id
     target: Id
     evidence: Evidence
+    kind: LinkKind = "needs"
+    kind_status: Literal["observed", "inferred", "stated"] = "inferred"
 
 
 class Graph(_GraphModel):

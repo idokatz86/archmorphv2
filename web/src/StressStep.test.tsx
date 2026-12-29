@@ -95,6 +95,24 @@ test("answer lines show the product's own icon beside its name, others the neutr
   expect(screen.getAllByRole("button", { pressed: false }).length).toBeGreaterThan(0);
 });
 
+test("a part that cannot be reached says so with its own icon", () => {
+  const unreachable: Answer = {
+    ...answer,
+    data: {
+      ...answer.data,
+      affected: [
+        { node_id: "orders", status: "failed", path: ["orders"] },
+        { node_id: "shop", status: "unreachable", path: ["orders", "shop"] },
+      ],
+    },
+  } as Answer;
+  const { container } = render(<StressStep {...props} stage="result" stress={unreachable} />);
+  const group = screen.getByRole("region", { name: "Cannot be reached" });
+  expect(group.querySelector("h4")?.textContent).toBe("Cannot be reached");
+  expect(group.querySelector(".answer-dot svg")?.getAttribute("class")).toContain("lucide-unlink");
+  expect(container.textContent).toContain("1 of 2 parts stops and 1 cannot be reached.");
+});
+
 function Owner() {
   const [multiplier, setMultiplier] = useState("2");
   return (
