@@ -334,3 +334,47 @@ def test_a_join_that_would_make_too_many_links_is_refused() -> None:
 """
     with pytest.raises(CaptureError, match="at most 5,000 links"):
         capture_terraform({"main.tf": text})
+
+
+def test_weighted_routes_and_auto_scaling_subnets_have_a_meaning() -> None:
+    found = links("""
+resource "google_compute_backend_service" "a" {}
+resource "google_compute_backend_service" "b" {}
+resource "google_compute_url_map" "shop" {
+  default_route_action {
+    weighted_backend_services { backend_service = google_compute_backend_service.a.id }
+  }
+  path_matcher {
+    path_rule {
+      route_action {
+        weighted_backend_services { backend_service = google_compute_backend_service.b.id }
+      }
+    }
+  }
+}
+resource "aws_subnet" "app" {}
+resource "aws_autoscaling_group" "app" { vpc_zone_identifier = [aws_subnet.app.id] }
+""")
+    assert {(source, kind, target) for source, kind, target, _ in found} == {
+        ("google_compute_url_map.shop", "sends_to", "google_compute_backend_service.a"),
+        ("google_compute_url_map.shop", "sends_to", "google_compute_backend_service.b"),
+        ("aws_autoscaling_group.app", "placed_in", "aws_subnet.app"),
+    }
+
+
+def test_a_joining_part_stays_the_evidence_of_its_link() -> None:
+    graph = capture_terraform(
+        {
+            "main.tf": """resource "aws_lambda_function" "send" {}
+resource "aws_sns_topic" "paid" {
+  tags = { reader = aws_lambda_function.send.function_name }
+}
+resource "aws_sns_topic_subscription" "send" {
+  topic_arn = aws_sns_topic.paid.arn
+  endpoint  = aws_lambda_function.send.arn
+}
+"""
+        }
+    )
+    [link] = graph.connections
+    assert (link.kind, link.evidence.source) == ("sends_to", "main.tf:7")

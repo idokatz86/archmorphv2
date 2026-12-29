@@ -8,7 +8,7 @@ import {
 } from "./answers";
 import type { GraphData } from "./GraphView";
 
-const read = { source: "main.tf", status: "observed" as const };
+const read = { source: "main.tf:1", status: "observed" as const };
 const part = (id: string, name: string, region: string | null = "eu") => ({
   id,
   name,
@@ -642,4 +642,54 @@ test("traffic: a possible receiver whose need was worked out says so", () => {
   ]);
   expect(trafficSummary(link("observed"), "front", data).receivers[0]?.notes).toEqual([]);
   expect(trafficSummary(graph, "front", data).receivers[0]?.notes).toEqual([]);
+});
+
+test("the note about a reference is only for the link that the answer used", () => {
+  const link = (
+    source: string,
+    target: string,
+    kind: "needs" | "sends_to",
+    from = "main.tf:1",
+  ) => ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    kind,
+    kind_status: kind === "needs" ? ("inferred" as const) : ("observed" as const),
+    evidence: { source: from, status: "observed" as const },
+  });
+  const attack = (connections: GraphData["connections"]) =>
+    compromiseSummary({ ...graph, connections }, "front", {
+      possible: [],
+      reachable: [
+        reach("front", ["front"], "not_sensitive"),
+        reach("shop", ["front", "shop"], "not_sensitive"),
+      ],
+      limits,
+    }).groups.flatMap((group) => group.lines.flatMap((line) => line.notes));
+  const note = "We worked this out from a reference in the file.";
+  expect(attack([link("front", "shop", "needs")])).toEqual([note]);
+  expect(attack([link("front", "shop", "sends_to"), link("shop", "front", "needs")])).toEqual([]);
+  expect(attack([link("front", "shop", "needs", "shop.png: HTTPS:443")])).toEqual([]);
+
+  const growth = trafficSummary(
+    {
+      ...graph,
+      connections: [
+        link("front", "shop", "needs"),
+        { ...link("paid", "shop", "needs"), kind_status: "observed" as const },
+      ],
+    },
+    "front",
+    {
+      multiplier: 2,
+      possible: [],
+      assumption: "a",
+      affected: [
+        effect("front", ["front"], "check_limits"),
+        effect("shop", ["front", "shop"], "check_limits", ["paid"]),
+      ],
+    },
+  );
+  expect(growth.receivers[0]?.notes).toEqual([note]);
 });

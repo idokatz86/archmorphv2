@@ -136,6 +136,12 @@ RULES: tuple[Rule, ...] = (
         "google_compute_*backend_*",
         S,
     ),
+    Rule(
+        "google_compute_*url_map",
+        "*weighted_backend_services.backend_service",
+        "google_compute_*backend_service",
+        S,
+    ),
     Rule("google_compute_*backend_service", "backend.group", "*", S),
     Rule("google_compute_*network_endpoint_group", "cloud_run.service", "google_cloud_run*", S),
     Rule(
@@ -151,6 +157,7 @@ RULES: tuple[Rule, ...] = (
     Rule("*", "*subnet_id", "aws_subnet", P),
     Rule("*", "*subnet_ids", "aws_subnet", P),
     Rule("*", "*subnets", "aws_subnet", P),
+    Rule("aws_autoscaling_group", "vpc_zone_identifier", "aws_subnet", P),
     Rule("*", "db_subnet_group_name", "aws_db_subnet_group", P),
     Rule("aws_eks_node_group", "cluster_name", "aws_eks_cluster", P),
     Rule("aws_ecs_service", "cluster", "aws_ecs_cluster", P),

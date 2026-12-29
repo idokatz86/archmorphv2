@@ -1324,6 +1324,7 @@ def _links(
     ruled: set[frozenset[str]] = set()
     ruled_ordered: set[tuple[str, str]] = set()
     alone: set[tuple[str, str]] = set()
+    joined: set[tuple[str, str, LinkKind]] = set()
 
     def add(source: str, target: str, kind: LinkKind, found: _Found, by_rule: bool) -> None:
         key = (source, target, kind)
@@ -1358,6 +1359,7 @@ def _links(
                                     "this one has more"
                                 )
                             rank = max(item[1], other[1])
+                            joined.add((other[0], item[0], rule.kind))
                             add(other[0], item[0], rule.kind, (item[0], rank, *item[2:]), True)
             continue
         for item in found:
@@ -1412,8 +1414,13 @@ def _links(
     connections = []
     for source, target, kind in kept:
         rank, line, evidence, by_rule = best[(source, target, kind)]
-        if pairs[(source, target)] == 1 and (source, target) in dropped:
-            # The link keeps the first place where one part refers to the other.
+        if (
+            pairs[(source, target)] == 1
+            and (source, target) in dropped
+            and (source, target, kind) not in joined
+        ):
+            # The link keeps the first place where one part refers to the other. A joining part
+            # is the only proof of the link that it makes.
             rank, line, evidence = min((rank, line, evidence), dropped[(source, target)])
         plain = f"{source} -> {target}"
         connections.append(
