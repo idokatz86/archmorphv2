@@ -56,6 +56,7 @@ export type TagKind =
   | "unreachable"
   | "weakened"
   | "unknownLocation"
+  | "cannotTell"
   | "takenOver"
   | "sensitive"
   | "reachable"
@@ -70,6 +71,7 @@ export const tagInfo: Record<TagKind, { label: string; tone: Tone }> = {
   unreachable: { label: "Cannot be reached", tone: "bad" },
   weakened: { label: "Weakened", tone: "warn" },
   unknownLocation: { label: "Unknown location", tone: "info" },
+  cannotTell: { label: "Cannot tell", tone: "info" },
   takenOver: { label: "Taken over", tone: "bad" },
   sensitive: { label: "Sensitive", tone: "bad" },
   reachable: { label: "Reachable", tone: "warn" },
@@ -85,6 +87,7 @@ export const tagIcons: Record<TagKind, LucideIcon> = {
   unreachable: Unlink,
   weakened: TriangleAlert,
   unknownLocation: CircleHelp,
+  cannotTell: CircleHelp,
   takenOver: ShieldAlert,
   sensitive: Lock,
   reachable: Route,
@@ -169,6 +172,14 @@ export function failureSummary(
   const unknownIds = new Set(data.unknown);
   const unknown = data.unknown.filter((id) => !affectedIds.has(id));
   const location = failure.type === "zone" ? "zones are" : "region is";
+  const places = new Map(graph.nodes.map((node) => [node.id, node]));
+  // A part can also be unknown because of a link that nobody can explain.
+  const noLocation = (id: string) => {
+    const node = places.get(id);
+    return failure.type === "zone"
+      ? !node?.zones?.length
+      : failure.type === "region" && !node?.region;
+  };
   const stops: Line[] = [];
   const unreachable: Line[] = [];
   const weakened: Line[] = [];
@@ -221,9 +232,11 @@ export function failureSummary(
   const unknownLines: Line[] = unknown.map((id) => ({
     id,
     name: name(id),
-    reason: `Its ${location} not recorded, so it might stop too`,
+    reason: noLocation(id)
+      ? `Its ${location} not recorded, so it might stop too`
+      : "The design does not say why it is linked, so it might stop too",
     notes: [],
-    tag: "unknownLocation",
+    tag: noLocation(id) ? "unknownLocation" : "cannotTell",
     path: [id],
   }));
   stops.sort(byDistance);
@@ -241,6 +254,7 @@ export function failureSummary(
   const r = unreachable.length;
   const d = weakened.length;
   const u = unknownLines.length;
+  const onlyLocations = unknown.every(noLocation);
   let sentence = `If ${subject} goes down, `;
   if (!f && !r && !d && !u) {
     sentence += "no part stops.";
@@ -251,7 +265,9 @@ export function failureSummary(
     if (d) sentence += `, and ${d} ${plural(d, "is", "are")} weakened`;
     sentence += ".";
     if (u) {
-      sentence += ` ${u} more ${plural(u, "part has", "parts have")} an unknown location, so ${plural(u, "it", "they")} might stop too.`;
+      sentence += onlyLocations
+        ? ` ${u} more ${plural(u, "part has", "parts have")} an unknown location, so ${plural(u, "it", "they")} might stop too.`
+        : ` We cannot tell for ${u} more ${plural(u, "part", "parts")}.`;
     }
   }
   const bar: NonNullable<Summary["bar"]> = [
@@ -270,13 +286,17 @@ export function failureSummary(
       { title: "Stops", lines: stops },
       { title: "Cannot be reached", lines: unreachable },
       { title: "Weakened", lines: weakened },
-      { title: "Unknown location", lines: unknownLines },
+      { title: onlyLocations ? "Unknown location" : "We cannot tell", lines: unknownLines },
     ].filter((group) => group.lines.length),
     receivers: [],
     limits: [
       "Backups, copies and retries are not in the design, so this assumes there are none.",
       ...(u
-        ? ["Parts with an unknown location are listed separately. They might or might not stop."]
+        ? [
+            onlyLocations
+              ? "Parts with an unknown location are listed separately. They might or might not stop."
+              : "Parts that we cannot judge are listed separately. They might or might not stop.",
+          ]
         : []),
       ...([...stops, ...unreachable, ...weakened].some((line) => line.notes.length)
         ? ["Some lines rely on parts or connections that were inferred, not read. They say so."]

@@ -441,3 +441,29 @@ test("failure: a part that cannot be reached with an unknown location says it mi
     "Its zones are not recorded, so it might stop too",
   ]);
 });
+
+test("failure: a link that nobody can explain is not blamed on the location", () => {
+  const evidence = { source: "main.tf:1", status: "observed" as const };
+  const part = (id: string) => ({
+    id,
+    name: id,
+    kind: "aws_s3_bucket",
+    provider: "aws" as const,
+    region: "eu-west-1",
+    evidence,
+  });
+  const design = { nodes: [part("suffix"), part("archive")], connections: [] };
+  const data = {
+    affected: [{ node_id: "suffix", status: "failed" as const, path: ["suffix"] }],
+    unknown: ["archive"],
+    total: 2,
+    affected_count: 1,
+    unaffected_count: 0,
+  };
+  const summary = failureSummary(design, { type: "node", value: "suffix" }, data);
+  expect(summary.sentence).toBe(
+    "If Suffix goes down, 1 of 2 parts stops. We cannot tell for 1 more part.",
+  );
+  expect(summary.groups.map((group) => group.title)).toEqual(["Stops", "We cannot tell"]);
+  expect(JSON.stringify(summary)).not.toContain("region is not recorded");
+});
