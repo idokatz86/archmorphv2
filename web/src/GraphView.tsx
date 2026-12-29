@@ -24,12 +24,14 @@ import dagre from "dagre";
 import { Maximize, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { readableName, type TagKind, type Tone, tagIcons, tagInfo } from "./answers";
+import { CorrectPart } from "./CorrectPart";
 import "./GraphView.css";
 import "@xyflow/react/dist/style.css";
 import {
   type CapabilityKind,
   type Catalog,
   type CatalogMatch,
+  type Correction,
   capabilityIcons,
   capabilityLabels,
   capabilityMap,
@@ -644,6 +646,7 @@ export function GraphView({
   focusPath,
   onPick,
   onCatalog,
+  onCorrect,
 }: {
   graph: unknown;
   annotations?: Record<string, NodeAnnotation>;
@@ -659,7 +662,10 @@ export function GraphView({
   onPick?: (id: string) => void;
   /** Receives the catalog once it is read, so other panels can show the same icons. */
   onCatalog?: (catalog: Catalog) => void;
+  /** When set, a part can be corrected. `null` removes the correction of the part. */
+  onCorrect?: (id: string, correction: Correction | null) => void;
 }) {
+  const [correcting, setCorrecting] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const listHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -920,6 +926,12 @@ export function GraphView({
       annotation.newKind === node.kind &&
       annotation.originalKind !== node.kind;
     const name = (id: string) => readableName(nodeById.get(id)?.name ?? id);
+    const reading = annotation?.reading;
+    const correct = (correction: Correction | null) => {
+      setCorrecting(null);
+      onCorrect?.(node.id, correction);
+      detailsHeadingRef.current?.focus();
+    };
     return (
       <>
         <p className="part-product">
@@ -932,6 +944,23 @@ export function GraphView({
             {node.region ? `, ${node.region}` : ", location not recorded"}
           </span>
         </p>
+        {onCorrect &&
+          (correcting === node.id ? (
+            <CorrectPart
+              key={node.id}
+              node={node}
+              catalog={capabilities}
+              onSave={correct}
+              onCancel={() => {
+                setCorrecting(null);
+                detailsHeadingRef.current?.focus();
+              }}
+            />
+          ) : (
+            <button type="button" className="correct-action" onClick={() => setCorrecting(node.id)}>
+              Correct this
+            </button>
+          ))}
         {annotation?.tag && (
           <p className="part-test">
             <strong>{tagInfo[annotation.tag].label}</strong>
@@ -997,8 +1026,26 @@ export function GraphView({
         <h4>Where this comes from</h4>
         <p>
           <strong>{evidenceWords[node.evidence.status]}</strong>
-          {matched ? " It was matched from the original part." : ` ${node.evidence.source}`}
+          {reading
+            ? ""
+            : matched
+              ? " It was matched from the original part."
+              : ` ${node.evidence.source}`}
         </p>
+        {reading && (
+          <div className="part-reading">
+            <p>
+              Read before as <strong>{readableName(reading.name)}</strong>,{" "}
+              {serviceOf(reading.kind) ?? `type ${reading.kind}`}.{" "}
+              {evidenceWords[reading.evidence.status]} {reading.evidence.source}
+            </p>
+            {onCorrect && (
+              <button type="button" onClick={() => correct(null)}>
+                Undo correction
+              </button>
+            )}
+          </div>
+        )}
         <details>
           <summary>Details</summary>
           <dl className="part-facts">

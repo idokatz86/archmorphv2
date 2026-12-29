@@ -1,4 +1,4 @@
-import { Component, lazy, type ReactNode, Suspense, useRef, useState } from "react";
+import { Component, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import {
   type Answer,
   type CompromiseData,
@@ -12,7 +12,15 @@ import {
 import { type CaptureKind, type CaptureMode, CaptureStep, detectKind } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
-import type { Catalog, GraphData, HighlightPath, NodeAnnotation } from "./graph";
+import {
+  applyCorrections,
+  type Catalog,
+  type Correction,
+  type Corrections,
+  type GraphData,
+  type HighlightPath,
+  type NodeAnnotation,
+} from "./graph";
 import { type Question, StressStep, type TestStage, validMultiplier } from "./StressStep";
 import { type Cloud, MorphStep, type RequestState, type ShipResult, ShipStep } from "./StudioSteps";
 import { type Panel, Workspace } from "./Workspace";
@@ -57,6 +65,8 @@ class CanvasBoundary extends Component<
 type Capture = GraphData & { warnings: string[] };
 type Operation = "capture" | "morph" | "stress" | "ship";
 const emptyRequest: RequestState = { loading: false, message: "" };
+const noCorrections: Corrections = {};
+const noHistory = { past: [] as Corrections[], future: [] as Corrections[] };
 
 // Every error says what happened and what to do next.
 function failureMessage(status: number, detail: string) {
@@ -77,6 +87,9 @@ export function App() {
   const [description, setDescription] = useState("");
   const [diagram, setDiagram] = useState<File | null>(null);
   const [original, setOriginal] = useState<GraphData | null>(null);
+  const [corrections, setCorrections] = useState<Corrections>(noCorrections);
+  const [history, setHistory] = useState(noHistory);
+  const [announcement, setAnnouncement] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
   const [variant, setVariant] = useState<MorphResult | null>(null);
   const [catalog, setCatalog] = useState<Catalog>();
@@ -105,9 +118,11 @@ export function App() {
   });
   const sequence = useRef<Record<Operation, number>>({ capture: 0, morph: 0, stress: 0, ship: 0 });
   const controllers = useRef<Partial<Record<Operation, AbortController>>>({});
-  const graph = version === "variant" && variant ? variant.graph : original;
+  // The reading stays as it was; the person's corrections are applied on top of it.
+  const corrected = original && applyCorrections(original, corrections);
+  const graph = version === "variant" && variant ? variant.graph : corrected;
   const uncertain =
-    original?.nodes.filter(
+    corrected?.nodes.filter(
       (node) => node.evidence.status === "inferred" || node.kind === "unknown",
     ) ?? [];
 
@@ -195,6 +210,7 @@ export function App() {
     void post<Capture>("capture", `/api/capture/${kind}`, body, "Capture complete.", (data) => {
       invalidate("morph", "stress", "ship");
       setOriginal({ nodes: data.nodes, connections: data.connections });
+      resetCorrections();
       setPanel(null);
       setGraphRevision((revision) => revision + 1);
       setSelection(null);
@@ -212,11 +228,11 @@ export function App() {
   }
 
   function morph() {
-    if (!original) return;
+    if (!corrected) return;
     const body =
       morphType === "cloud"
-        ? { graph: original, target_cloud: cloud }
-        : { graph: original, cloud, access: [] };
+        ? { graph: corrected, target_cloud: cloud }
+        : { graph: corrected, cloud, access: [] };
     void post<MorphResult>("morph", `/api/morph/${morphType}`, body, "", (data) => {
       invalidate("stress", "ship");
       setVariant({ ...data, cloud });
@@ -300,6 +316,7 @@ export function App() {
     setDescription(design.description ?? "");
     setDiagram(null);
     setOriginal(design.original);
+    resetCorrections(design.corrections);
     setWarnings(design.warnings);
     setVariant(design.variant);
     setVariantDescription(design.variantDescription);
@@ -330,10 +347,89 @@ export function App() {
       setFailureType("node");
   }
 
+  function resetCorrections(next: Corrections = noCorrections) {
+    setCorrections(next);
+    setHistory(noHistory);
+    setAnnouncement("");
+  }
+
+  /** A correction makes the new version and earlier answers out of date, so they are removed. */
+  function changeCorrections(next: Corrections, message: string) {
+    const removed = [
+      variant ? "The new version was removed; make it again from Change." : "",
+      stress ? "Earlier test answers were cleared." : "",
+    ].filter(Boolean);
+    invalidate("morph", "stress", "ship");
+    setCorrections(next);
+    setVariant(null);
+    setVariantDescription("");
+    if (version === "variant") setSelection(null);
+    setVersion("original");
+    clearTest();
+    setAnnouncement([message, ...removed].join(" "));
+  }
+
+  function correct(id: string, correction: Correction | null) {
+    const next = { ...corrections };
+    const before = original?.nodes.find((node) => node.id === id);
+    if (correction) next[id] = correction;
+    else delete next[id];
+    setHistory({ past: [...history.past, corrections], future: [] });
+    changeCorrections(
+      next,
+      correction
+        ? `Corrected ${correction.name}.`
+        : `Correction undone. ${before?.name ?? "The part"} is as it was read.`,
+    );
+  }
+
+  function undo() {
+    const previous = history.past.at(-1);
+    if (!previous) return;
+    setHistory({ past: history.past.slice(0, -1), future: [corrections, ...history.future] });
+    changeCorrections(previous, "Correction undone.");
+  }
+
+  function redo() {
+    const next = history.future[0];
+    if (!next) return;
+    setHistory({ past: [...history.past, corrections], future: history.future.slice(1) });
+    changeCorrections(next, "Correction redone.");
+  }
+
+  // Ctrl+Z or Cmd+Z undoes a correction, with Shift or Y it is redone. Text fields keep their own.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        target?.closest("input, textarea, select, [contenteditable='true']")
+      )
+        return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey && history.past.length) {
+        event.preventDefault();
+        undo();
+      } else if (((key === "z" && event.shiftKey) || key === "y") && history.future.length) {
+        event.preventDefault();
+        redo();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   const annotations: Record<string, NodeAnnotation> = Object.create(null);
+  if (version === "original" || !variant) {
+    for (const node of original?.nodes ?? []) {
+      if (Object.hasOwn(corrections, node.id)) annotations[node.id] = { reading: node };
+    }
+  }
   if (variant && graph) {
     for (const entry of variant.report?.entries ?? []) {
       annotations[entry.node_id] = {
+        ...annotations[entry.node_id],
         verdict: entry.verdict.replaceAll("_", " "),
         differences: entry.differences,
         originalKind: entry.original_kind,
@@ -342,7 +438,8 @@ export function App() {
       };
     }
     for (const node of original?.nodes ?? []) {
-      if (!annotations[node.id]) annotations[node.id] = { verdict: "unchanged", differences: [] };
+      if (!annotations[node.id]?.verdict)
+        annotations[node.id] = { ...annotations[node.id], verdict: "unchanged", differences: [] };
     }
     for (const part of variant.added ?? []) {
       annotations[part.node_id] = {
@@ -375,6 +472,7 @@ export function App() {
     if (original && !window.confirm("Start again? Unsaved work will be lost.")) return;
     invalidate("capture", "morph", "stress", "ship");
     setOriginal(null);
+    resetCorrections();
     setVariant(null);
     clearTest();
     setWarnings([]);
@@ -392,6 +490,9 @@ export function App() {
 
   return (
     <>
+      <p className="visually-hidden" role="status">
+        {announcement}
+      </p>
       <div className="design-file-controls">
         <DesignFiles
           ref={designFiles}
@@ -401,6 +502,7 @@ export function App() {
             captureKind,
             description,
             original,
+            corrections,
             warnings,
             variant,
             variantDescription,
@@ -488,11 +590,15 @@ export function App() {
           onOtherText={() => startOver(false)}
           onOpen={() => designFiles.current?.open()}
           onSave={() => designFiles.current?.save()}
+          canUndo={history.past.length > 0}
+          canRedo={history.future.length > 0}
+          onUndo={undo}
+          onRedo={redo}
           panelContent={
             <>
               <div hidden={panel !== "change"}>
                 <MorphStep
-                  original={original}
+                  original={corrected}
                   variant={variant}
                   catalog={catalog}
                   morphType={morphType}
@@ -558,10 +664,10 @@ export function App() {
                 </section>
               )}
               <div hidden={panel !== "compare"}>
-                {panel !== "compare" ? null : original && variant ? (
+                {panel !== "compare" ? null : corrected && variant ? (
                   <CompareDesigns
                     key={graphRevision}
-                    original={original}
+                    original={corrected}
                     variant={variant.graph}
                     catalog={catalog}
                     onSelect={(id, next) => {
@@ -606,6 +712,7 @@ export function App() {
                 onNodeSelect={(node) => setPanel(node ? "details" : null)}
                 onPanelClose={() => setPanel(null)}
                 onCatalog={setCatalog}
+                onCorrect={version === "original" ? correct : undefined}
               />
             </Suspense>
           </CanvasBoundary>

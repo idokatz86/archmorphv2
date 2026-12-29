@@ -1030,3 +1030,12 @@ p {
     animation-name: sheet-in;
   }
 }
+
+@media (max-width: 700px) {
+  .workspace-actions .history-action span {
+    display: none;
+  }
+}
+.workspace-actions .history-action[aria-disabled="true"] {
+  color: var(--color-muted);
+}

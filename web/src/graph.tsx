@@ -85,6 +85,8 @@ export type NodeAnnotation = {
   tag?: TagKind;
   reason?: string;
   notes?: string[];
+  /** The part as it was read, when the person corrected it. */
+  reading?: GraphNode;
 };
 
 export const evidenceWords: Record<EvidenceStatus, string> = {
@@ -374,6 +376,69 @@ export function isGraph(value: unknown): value is GraphData {
   }
 
   return true;
+}
+
+/** A person's correction of the name and type of a part. The reading itself is kept. */
+export type Correction = { name: string; kind: string };
+export type Corrections = Record<string, Correction>;
+
+/** The type of a part that is not a product in the catalog. */
+export const somethingElse = "unknown";
+export const correctionSource = "Corrected by you in Archmorph.";
+
+/** Corrections as the server allows them, each for a part of the reading. */
+export function isCorrections(value: unknown, graph: GraphData | null): value is Corrections {
+  if (!isRecord(value)) return false;
+  const ids = new Set(graph?.nodes.map((node) => node.id));
+  return Object.entries(value).every(
+    ([id, correction]) =>
+      ids.has(id) &&
+      isRecord(correction) &&
+      hasOnlyKeys(correction, ["name", "kind"]) &&
+      typeof correction.name === "string" &&
+      !!correction.name.trim() &&
+      correction.name.length <= 200 &&
+      typeof correction.kind === "string" &&
+      !!correction.kind.trim() &&
+      correction.kind.length <= 100,
+  );
+}
+
+/** The reading with the person's corrections on top. Corrected parts are stated by the person. */
+export function applyCorrections(graph: GraphData, corrections: Corrections): GraphData {
+  if (!Object.keys(corrections).length) return graph;
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => {
+      const correction = Object.hasOwn(corrections, node.id) ? corrections[node.id] : undefined;
+      return correction
+        ? {
+            ...node,
+            name: correction.name,
+            kind: correction.kind,
+            evidence: { source: correctionSource, status: "stated" },
+          }
+        : node;
+    }),
+  };
+}
+
+export type CatalogProduct = { kind: string; match: CatalogMatch };
+
+/** Each product of the catalog once, under its main Terraform type, by name. */
+export function catalogProducts(catalog: Catalog): CatalogProduct[] {
+  const seen = new Set<string>();
+  const products: CatalogProduct[] = [];
+  for (const [kind, match] of catalog) {
+    if (!match.serviceName) continue;
+    const key = `${match.serviceName}\n${match.productIcon}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    products.push({ kind, match });
+  }
+  return products.sort((a, b) =>
+    (a.match.serviceName ?? "").localeCompare(b.match.serviceName ?? ""),
+  );
 }
 
 export function readable(value: string) {
