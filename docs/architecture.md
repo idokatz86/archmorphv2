@@ -48,7 +48,9 @@ Two parts can be linked for different reasons, and the reason decides what happe
 - Every step of a route stays a part of its own, because each can fail. Only screens may shorten it.
 - A design without kinds means `needs`, marked as inferred, so old designs work as before.
 
-Identity and permissions have no kind yet. They need an analysis of their own.
+The Terraform rules are one table in `server/src/archmorph/link_rules.py`. A reference that only repeats a link with a kind between the same two parts adds no second link.
+
+Identity and permissions have no kind yet. They need an analysis of their own. Until then a link to them is `needs`, marked as inferred, as in a design without kinds.
 
 ## Layout
 

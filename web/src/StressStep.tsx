@@ -141,6 +141,11 @@ export function AnswerView({
                   <b>{receiver.name}</b>
                   <PartProduct node={nodes.get(receiver.id)} catalog={catalog} />
                   <span className="answer-reason">{receiver.reason}</span>
+                  {receiver.notes.map((note) => (
+                    <span key={note} className="answer-note">
+                      {note}
+                    </span>
+                  ))}
                 </span>
                 <button
                   type="button"

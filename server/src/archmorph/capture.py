@@ -1,5 +1,6 @@
 import re
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -8,12 +9,15 @@ from lark import Token, Tree
 from lark.exceptions import UnexpectedInput
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from archmorph import link_rules
 from archmorph.graph import (
+    MAX_CONNECTIONS,
     MAX_LABEL_LENGTH,
     MAX_SETTINGS,
     Connection,
     Evidence,
     Graph,
+    LinkKind,
     Node,
     Setting,
     SettingName,
@@ -1270,6 +1274,168 @@ def _settings(kind: str, block: Tree[Any], body: Tree[Any], filename: str) -> li
     return settings if settings or reads_rules else None
 
 
+def _paths(
+    body: Tree[Any], prefix: str = "", bound: frozenset[str] = frozenset()
+) -> Iterator[tuple[str, Tree[Any], frozenset[str]]]:
+    """Yield each attribute with its path, such as ``default_action.target_group_arn``.
+
+    The content of a dynamic block has the path of the block it makes. Its iterator is bound
+    there, as in ``_reference_lines``.
+    """
+    for attribute in _children(body, "attribute"):
+        yield prefix + _identifier(_children(attribute, "identifier")[0]), attribute, bound
+    for block in _children(body, "block"):
+        name = _identifier(_children(block, "identifier")[0])
+        inner = _children(block, "body")[0]
+        if name != "dynamic":
+            yield from _paths(inner, f"{prefix}{name}.", bound)
+            continue
+        labels = [
+            _identifier(label) if label.data == "identifier" else _literal_string(label)
+            for label in block.children[1:]
+            if isinstance(label, Tree) and label.data in ("identifier", "string")
+        ]
+        label = labels[0] if labels and labels[0] else "dynamic"
+        iterator = _attributes(inner).get("iterator")
+        names = _children(_value(iterator), "identifier") if iterator is not None else []
+        local = bound | {_identifier(names[0]) if len(names) == 1 else label}
+        for attribute in _children(inner, "attribute"):
+            key = _identifier(_children(attribute, "identifier")[0])
+            yield f"{prefix}{label}", attribute, bound if key == "for_each" else local
+        for nested in _children(inner, "block"):
+            nested_name = _identifier(_children(nested, "identifier")[0])
+            if nested_name == "content":
+                yield from _paths(_children(nested, "body")[0], f"{prefix}{label}.", local)
+            else:
+                yield f"{prefix}{label}", nested, local
+
+
+_Found = tuple[str, int, int, str]  # target, rank, line, evidence source
+
+
+def _links(
+    references: dict[tuple[str, str], list[_Found]], types: dict[str, str]
+) -> list[Connection]:
+    """Give each reference its meaning by the rules in ``link_rules``.
+
+    Rank 0 is read directly, 1 through a local and 2 inferred through a local.
+    """
+    best: dict[tuple[str, str, LinkKind], tuple[int, int, str, bool]] = {}
+    ruled: set[frozenset[str]] = set()
+    ruled_ordered: set[tuple[str, str]] = set()
+    alone: set[tuple[str, str]] = set()
+    joined: set[tuple[str, str, LinkKind]] = set()
+
+    def add(source: str, target: str, kind: LinkKind, found: _Found, by_rule: bool) -> None:
+        key = (source, target, kind)
+        if key in best:
+            # A rule match stays a rule match, whichever reference came first.
+            by_rule = by_rule or best[key][3]
+            if found[1:3] >= best[key][:2]:
+                best[key] = (*best[key][:3], by_rule)
+                return
+        best[key] = (found[1], found[2], found[3], by_rule)
+
+    def first(found: list[_Found]) -> list[_Found]:
+        targets: dict[str, _Found] = {}
+        for item in found:
+            if item[0] not in targets or item[1:3] < targets[item[0]][1:3]:
+                targets[item[0]] = item
+        return list(targets.values())
+
+    for (address, path), found in references.items():
+        source_type = types[address]
+        if link_rules.joins(source_type):
+            for item in first(found):
+                for rule in link_rules.rules(source_type, path, types[item[0]]):
+                    for other in first(references.get((address, rule.via), [])):
+                        if other[0] != item[0]:
+                            ruled.add(frozenset((other[0], item[0])))
+                            ruled_ordered.add((other[0], item[0]))
+                            # Every pair a joining part makes stays, so stop before it is too many.
+                            if len(ruled_ordered) - len(alone) > MAX_CONNECTIONS:
+                                raise CaptureError(
+                                    f"A design can have at most {MAX_CONNECTIONS:,} links; "
+                                    "this one has more"
+                                )
+                            rank = max(item[1], other[1])
+                            joined.add((other[0], item[0], rule.kind))
+                            add(other[0], item[0], rule.kind, (item[0], rank, *item[2:]), True)
+            continue
+        for item in found:
+            target = item[0]
+            matched = [
+                rule for rule in link_rules.rules(source_type, path, types[target]) if not rule.via
+            ]
+            for rule in matched:
+                ends = (target, address) if rule.turned else (address, target)
+                ruled.add(frozenset(ends))
+                ruled_ordered.add(ends)
+                if rule.alone:
+                    alone.add(ends)
+                add(*ends, rule.kind, item, True)
+            if matched:
+                continue
+            if path != "depends_on" and link_rules.infer_needs(source_type, types[target]):
+                add(address, target, "needs", item, False)
+            else:
+                add(address, target, "unknown", item, False)
+
+    # Targets that get requests from a link that is not only a fallback, such as a rule.
+    sent = {
+        target
+        for source, target, kind in best
+        if kind == "sends_to" and (source, target) not in alone
+    }
+    # A reference of unknown meaning adds nothing where the same parts have a link with a kind.
+    known = {key[:2] for key in best if key[2] != "unknown"}
+
+    def dropped_link(key: tuple[str, str, LinkKind], by_rule: bool) -> bool:
+        if by_rule:
+            return False
+        if key[2] == "unknown":
+            return frozenset(key[:2]) in ruled or key[:2] in known
+        # A link worked out from a reference only adds nothing where a rule links the same way.
+        return key[:2] in ruled_ordered
+
+    kept = sorted(
+        key
+        for key, (_, _, _, by_rule) in best.items()
+        if not dropped_link(key, by_rule)
+        and not (key[2] == "sends_to" and key[:2] in alone and key[1] in sent)
+    )
+    pairs = Counter(key[:2] for key in kept)
+    dropped: dict[tuple[str, str], tuple[int, int, str]] = {}
+    for (source, target, kind), (rank, line, evidence, by_rule) in sorted(best.items()):
+        if dropped_link((source, target, kind), by_rule):
+            dropped[(source, target)] = min(
+                dropped.get((source, target), (rank, line, evidence)), (rank, line, evidence)
+            )
+    connections = []
+    for source, target, kind in kept:
+        rank, line, evidence, by_rule = best[(source, target, kind)]
+        if (
+            pairs[(source, target)] == 1
+            and (source, target) in dropped
+            and (source, target, kind) not in joined
+        ):
+            # The link keeps the first place where one part refers to the other. A joining part
+            # is the only proof of the link that it makes.
+            rank, line, evidence = min((rank, line, evidence), dropped[(source, target)])
+        plain = f"{source} -> {target}"
+        connections.append(
+            Connection(
+                id=link_id(plain if pairs[(source, target)] == 1 else f"{plain} ({kind})"),
+                source=source,
+                target=target,
+                evidence=Evidence(source=evidence, status="inferred" if rank == 2 else "observed"),
+                kind=kind,
+                kind_status="inferred" if kind == "needs" and not by_rule else "observed",
+            )
+        )
+    return connections
+
+
 def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
     _validate_files(files)
     blocks: list[tuple[str, Tree[Any]]] = []
@@ -1363,8 +1529,8 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
         for folder, definitions in sorted(local_definitions.items())
     }
     nodes: list[Node] = []
-    connections: dict[tuple[str, str], Connection] = {}
-    ranks: dict[tuple[str, str], tuple[int, int]] = {}
+    references_by_path: dict[tuple[str, str], list[tuple[str, int, int, str]]] = {}
+    types = {f"{kind}.{name}": kind for _, _, kind, name, _ in resources}
     for filename, block, kind, name, body in resources:
         address = f"{kind}.{name}"
         attrs = _attributes(body)
@@ -1413,17 +1579,14 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 evidence=Evidence(source=f"{filename}:{block.meta.line}", status="observed"),
             )
         )
-        for attr in _children(body, "attribute") + _children(body, "block"):
-            if (
-                attr.data == "attribute"
-                and _identifier(_children(attr, "identifier")[0]) == "provider"
-            ):
+        folder = filename.rsplit("/", 1)[0] if "/" in filename else ""
+        for path, attr, bound in _paths(body):
+            if path == "provider":
                 continue
             try:
-                references = _reference_lines(attr, filename)
+                references = _reference_lines(attr, filename, bound)
             except RecursionError as exc:
                 raise CaptureError(f"{filename}:1: Terraform nesting is too deep") from exc
-            folder = filename.rsplit("/", 1)[0] if "/" in filename else ""
             for reference, line in references:
                 if reference.startswith("local."):
                     local_name = _local_parts(reference)[0]
@@ -1448,20 +1611,12 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                     continue
                 else:
                     found = [(reference, 0, f"{filename}:{line}")]
-                for target, rank, source in found:
-                    edge_key = (address, target)
-                    if edge_key not in connections or (rank, line) < ranks[edge_key]:
-                        ranks[edge_key] = (rank, line)
-                        connections[edge_key] = Connection(
-                            id=link_id(f"{address} -> {target}"),
-                            source=address,
-                            target=target,
-                            evidence=Evidence(
-                                source=source, status="inferred" if rank == 2 else "observed"
-                            ),
-                        )
+                references_by_path.setdefault((address, path), []).extend(
+                    (target, rank, line, source) for target, rank, source in found
+                )
 
-    graph = Graph(nodes=nodes, connections=[connections[key] for key in sorted(connections)])
+    connections = _links(references_by_path, types)
+    graph = Graph(nodes=nodes, connections=connections)
     return graph, warnings
 
 

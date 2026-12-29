@@ -8,7 +8,7 @@ import {
 } from "./answers";
 import type { GraphData } from "./GraphView";
 
-const read = { source: "main.tf", status: "observed" as const };
+const read = { source: "main.tf:1", status: "observed" as const };
 const part = (id: string, name: string, region: string | null = "eu") => ({
   id,
   name,
@@ -254,7 +254,7 @@ test("traffic: names the first likely bottleneck and groups the rest", () => {
   );
   expect(summary.groups[0]?.lines[0]?.notes).toEqual(["Note for orders."]);
   expect(summary.receivers).toEqual([
-    { id: "paid", name: "Paid orders", reason: "Needs Front door" },
+    { id: "paid", name: "Paid orders", reason: "Needs Front door", notes: [] },
   ]);
   expect(summary.limits).toEqual(["The multiplier is passed on unchanged."]);
 });
@@ -571,4 +571,125 @@ test("traffic: parts behind a link of unknown meaning are listed under We cannot
     tag: "cannotTell",
     reason: "The design does not say why it is linked, so it might get this traffic too",
   });
+});
+
+test("an answer that rests on a worked-out kind says so, and a link without kind does not", () => {
+  const data = {
+    affected: [
+      { node_id: "orders", status: "failed" as const, path: ["orders"] },
+      { node_id: "shop", status: "failed" as const, path: ["orders", "shop"] },
+    ],
+    unknown: [],
+    total: 6,
+    affected_count: 2,
+    unaffected_count: 4,
+  };
+  const notes = (design: GraphData) =>
+    failureSummary(design, { type: "node", value: "orders" }, data).groups[0]?.lines.map((line) => [
+      line.name,
+      line.notes,
+    ]);
+  const worked = {
+    ...graph,
+    connections: graph.connections.map((link) =>
+      link.id === "c2"
+        ? { ...link, kind: "needs" as const, kind_status: "inferred" as const }
+        : link,
+    ),
+  };
+  expect(notes(worked)).toEqual([
+    ["Orders", []],
+    ["Shop", ["We worked this out from a reference in the file."]],
+  ]);
+  expect(notes(graph)).toEqual([
+    ["Orders", []],
+    ["Shop", []],
+  ]);
+  const read = {
+    ...graph,
+    connections: graph.connections.map((link) =>
+      link.id === "c2"
+        ? { ...link, kind: "needs" as const, kind_status: "observed" as const }
+        : link,
+    ),
+  };
+  expect(notes(read)?.[1]).toEqual(["Shop", []]);
+});
+
+test("traffic: a possible receiver whose need was worked out says so", () => {
+  const data = {
+    multiplier: 2,
+    possible: [],
+    assumption: "a",
+    affected: [effect("front", ["front"], "check_limits", ["paid"])],
+  };
+  const link = (kind_status: "inferred" | "observed") => ({
+    ...graph,
+    connections: [
+      ...graph.connections,
+      {
+        id: "c4",
+        source: "paid",
+        target: "front",
+        evidence: read,
+        kind: "needs" as const,
+        kind_status,
+      },
+    ],
+  });
+  expect(trafficSummary(link("inferred"), "front", data).receivers[0]?.notes).toEqual([
+    "We worked this out from a reference in the file.",
+  ]);
+  expect(trafficSummary(link("observed"), "front", data).receivers[0]?.notes).toEqual([]);
+  expect(trafficSummary(graph, "front", data).receivers[0]?.notes).toEqual([]);
+});
+
+test("the note about a reference is only for the link that the answer used", () => {
+  const link = (
+    source: string,
+    target: string,
+    kind: "needs" | "sends_to",
+    from = "main.tf:1",
+  ) => ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    kind,
+    kind_status: kind === "needs" ? ("inferred" as const) : ("observed" as const),
+    evidence: { source: from, status: "observed" as const },
+  });
+  const attack = (connections: GraphData["connections"]) =>
+    compromiseSummary({ ...graph, connections }, "front", {
+      possible: [],
+      reachable: [
+        reach("front", ["front"], "not_sensitive"),
+        reach("shop", ["front", "shop"], "not_sensitive"),
+      ],
+      limits,
+    }).groups.flatMap((group) => group.lines.flatMap((line) => line.notes));
+  const note = "We worked this out from a reference in the file.";
+  expect(attack([link("front", "shop", "needs")])).toEqual([note]);
+  expect(attack([link("front", "shop", "sends_to"), link("shop", "front", "needs")])).toEqual([]);
+  expect(attack([link("front", "shop", "needs", "shop.png: HTTPS:443")])).toEqual([]);
+
+  const growth = trafficSummary(
+    {
+      ...graph,
+      connections: [
+        link("front", "shop", "needs"),
+        { ...link("paid", "shop", "needs"), kind_status: "observed" as const },
+      ],
+    },
+    "front",
+    {
+      multiplier: 2,
+      possible: [],
+      assumption: "a",
+      affected: [
+        effect("front", ["front"], "check_limits"),
+        effect("shop", ["front", "shop"], "check_limits", ["paid"]),
+      ],
+    },
+  );
+  expect(growth.receivers[0]?.notes).toEqual([note]);
 });

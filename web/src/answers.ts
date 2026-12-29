@@ -123,7 +123,7 @@ export type Summary = {
   sentence: string;
   bar?: ("stops" | "unreachable" | "weakened" | "unknown" | "fine")[];
   groups: Group[];
-  receivers: { id: string; name: string; reason: string }[];
+  receivers: { id: string; name: string; reason: string; notes: string[] }[];
   limits: string[];
 };
 
@@ -142,6 +142,7 @@ export function plural(count: number, one: string, many: string) {
 
 const inferredNote = "Based on something that was inferred, not read. Check it.";
 const inferredPartNote = "Inferred, not read. Check it.";
+const inferredKindNote = "We worked this out from a reference in the file.";
 
 // True when a part or a connection along the path was inferred rather than read.
 function inferred(graph: GraphData, path: string[]) {
@@ -154,6 +155,23 @@ function inferred(graph: GraphData, path: string[]) {
         connection.evidence.status === "inferred" &&
         ((connection.source === id && connection.target === previous) ||
           (connection.source === previous && connection.target === id)),
+    );
+  });
+}
+
+// True when a need along the path was worked out from a line in a file, not read from a rule.
+// Attack and traffic follow a need forwards. A failure follows it backwards.
+function inferredKind(graph: GraphData, path: string[], direction: "forwards" | "backwards") {
+  return path.slice(1).some((id, index) => {
+    const previous = path[index];
+    const [source, target] = direction === "forwards" ? [previous, id] : [id, previous];
+    return graph.connections.some(
+      (connection) =>
+        connection.source === source &&
+        connection.target === target &&
+        connection.kind !== undefined &&
+        connection.kind_status === "inferred" &&
+        /\.tf:\d+$/.test(connection.evidence.source),
     );
   });
 }
@@ -228,6 +246,7 @@ export function failureSummary(
       reason = `It runs in zone ${failure.value} and in other zones`;
     }
     const notes = inferred(graph, effect.path) ? [inferredNote] : [];
+    if (inferredKind(graph, effect.path, "backwards")) notes.push(inferredKindNote);
     if (effect.status !== "failed" && unknownIds.has(effect.node_id)) {
       notes.push(`Its ${location} not recorded, so it might stop too`);
     }
@@ -357,6 +376,7 @@ export function compromiseSummary(graph: GraphData, start: string, data: Comprom
     if (entry.crosses_tool_gateway) notes.push("The way there passes a tool gateway");
     if (entry.crosses_approval_step) notes.push("The way there passes a human approval step");
     if (inferred(graph, entry.path)) notes.push(inferredNote);
+    if (inferredKind(graph, entry.path, "forwards")) notes.push(inferredKindNote);
     const middle = entry.path.slice(1, -1).map(name);
     return {
       id: entry.node_id,
@@ -437,6 +457,7 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
     const group = trafficGroups.find((item) => item.status === effect.status);
     const notes = [effect.note, effect.buffer_warning ?? ""].filter(Boolean);
     if (inferred(graph, effect.path)) notes.push(inferredNote);
+    if (inferredKind(graph, effect.path, "forwards")) notes.push(inferredKindNote);
     const line: Line = {
       id: effect.node_id,
       name: name(effect.node_id),
@@ -480,7 +501,7 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
     sentence += ` ${unknown} ${plural(unknown, "part is", "parts are")} of unknown type and ${plural(unknown, "was", "were")} not checked.`;
   }
   if (data.possible.length) sentence += cannotTell(data.possible.length);
-  const receivers = new Map<string, { id: string; name: string; reason: string }>();
+  const receivers = new Map<string, Summary["receivers"][number]>();
   for (const effect of data.affected) {
     for (const receiver of effect.possible_receivers) {
       if (!receivers.has(receiver.node_id)) {
@@ -488,6 +509,11 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
           id: receiver.node_id,
           name: name(receiver.node_id),
           reason: `Needs ${name(receiver.depends_on)}`,
+          notes:
+            inferredKind(graph, effect.path, "forwards") ||
+            inferredKind(graph, [receiver.depends_on, receiver.node_id], "backwards")
+              ? [inferredKindNote]
+              : [],
         });
       }
     }
