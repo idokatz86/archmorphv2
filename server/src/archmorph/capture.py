@@ -1057,8 +1057,16 @@ def _setting_value(
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
-def _ports(start: _Literal, end: _Literal) -> str | None:
-    if not isinstance(start, int) or not isinstance(end, int) or isinstance(start, bool):
+def _port(value: _Literal) -> int | None:
+    """Terraform also accepts a port in quotes."""
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,5}", value):
+        return int(value)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _ports(first: _Literal, last: _Literal) -> str | None:
+    start, end = _port(first), _port(last)
+    if start is None or end is None:
         return None
     return str(start) if start == end else f"{start}-{end}"
 
@@ -1157,7 +1165,7 @@ def _rule_settings(kind: str, body: Tree[Any], filename: str, line: int) -> list
     # google_compute_firewall: one setting for each source range and each allowed port.
     active = applies(
         ("direction", lambda written: written is None or str(written).upper() == "INGRESS"),
-        ("disabled", lambda written: written is None or written is False),
+        ("disabled", lambda written: written is None or str(written).lower() == "false"),
     )
     if not active:
         return [] if active is False else unknown_rule
@@ -1222,9 +1230,9 @@ def _settings(kind: str, block: Tree[Any], body: Tree[Any], filename: str) -> li
         for child in _children(body, "block"):
             child_type = _identifier(_children(child, "identifier")[0])
             labels = [
-                _literal_string(label)
+                _identifier(label) if label.data == "identifier" else _literal_string(label)
                 for label in child.children[1:]
-                if isinstance(label, Tree) and label.data == "string"
+                if isinstance(label, Tree) and label.data in ("identifier", "string")
             ]
             if child_type == "dynamic" and labels == [_RULE_BLOCKS[kind]]:
                 settings.append(

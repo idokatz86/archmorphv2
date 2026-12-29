@@ -297,6 +297,35 @@ def test_aws_security_group_ingress_rules() -> None:
     ]
 
 
+def test_values_in_quotes_and_labels_without_them_are_read() -> None:
+    assert rules(
+        """resource "aws_security_group" "web" {
+  ingress {
+    protocol    = "tcp"
+    from_port   = "22"
+    to_port     = "22"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  dynamic ingress {
+    for_each = var.rules
+    content {}
+  }
+}
+"""
+    ) == [("0.0.0.0/0", "22"), (None, None)]
+    assert rules(
+        """resource "google_compute_firewall" "web" {
+  disabled      = "false"
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+"""
+    ) == [("0.0.0.0/0", "22")]
+
+
 def test_aws_rule_resources() -> None:
     assert rules(
         """resource "aws_security_group_rule" "ssh" {
