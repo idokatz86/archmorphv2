@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { CaptureKind } from "./CaptureStep";
-import { type GraphData, isGraph } from "./graph";
+import { type Corrections, type GraphData, isCorrections, isGraph } from "./graph";
 import type { Question } from "./StressStep";
 import type { Cloud } from "./StudioSteps";
 
@@ -29,6 +29,8 @@ export type Design = {
   captureKind?: CaptureKind;
   description?: string;
   original: GraphData | null;
+  /** The person's corrections on top of the original reading. Older designs have none. */
+  corrections?: Corrections;
   warnings: string[];
   variant: MorphResult | null;
   variantDescription: string;
@@ -94,6 +96,8 @@ function isDesign(value: unknown): value is Design {
       value.captureKind === "description") &&
     (value.description === undefined || typeof value.description === "string") &&
     (value.original === null || isGraph(value.original)) &&
+    (value.corrections === undefined ||
+      isCorrections(value.corrections, value.original as GraphData | null)) &&
     strings(value.warnings) &&
     (value.variant === null || (value.original !== null && isMorph(value.variant))) &&
     typeof value.variantDescription === "string" &&
@@ -188,6 +192,7 @@ export function DesignFiles({
           captureKind: data.captureKind ?? "terraform",
           description: data.description ?? "",
           original: data.original,
+          corrections: data.corrections ?? {},
           warnings: data.warnings,
           variant: data.variant,
           variantDescription: data.variantDescription,

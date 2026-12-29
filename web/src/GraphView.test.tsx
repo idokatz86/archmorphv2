@@ -271,6 +271,30 @@ test("a path chosen in an answer stays on the canvas while a search hides other 
   expect(screen.getByText("3 of 3 components")).toBeTruthy();
 });
 
+test("an open part stays shown when a correction renames it away from the search", () => {
+  const part = (id: string, name: string) => ({
+    id,
+    name,
+    kind: "service",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf", status: "observed" },
+  });
+  const graph = { nodes: [part("shop", "Shop"), part("mail", "Mail")], connections: [] };
+  const { rerender, container } = render(<GraphView graph={graph} panelMode="search" />);
+  fireEvent.change(screen.getByLabelText("Search by name or kind"), {
+    target: { value: "shop" },
+  });
+  fireEvent.click(container.querySelector('.react-flow__node[data-id="shop"]') as HTMLElement);
+  rerender(<GraphView graph={graph} panelMode="details" />);
+  expect(screen.getByRole("heading", { level: 3, name: "Shop" })).toBeTruthy();
+  const renamed = { ...graph, nodes: [part("shop", "Storefront"), part("mail", "Mail")] };
+  rerender(<GraphView graph={renamed} panelMode="details" />);
+  expect(screen.getByRole("heading", { level: 3, name: "Storefront" })).toBeTruthy();
+  rerender(<GraphView graph={renamed} panelMode="search" />);
+  expect(container.querySelector('.react-flow__node[data-id="shop"]')).toBeNull();
+});
+
 test("updates annotations without recomputing graph layout", () => {
   const layout = vi.spyOn(dagre, "layout");
   const graph = {
