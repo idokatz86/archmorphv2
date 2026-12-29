@@ -890,6 +890,58 @@ test("a canvas that cannot load keeps Save and loads when tried again", async ({
   await expect(page.locator(".react-flow__node")).toHaveCount(6);
 });
 
+test("on a phone the canvas ends where a short or moving sheet begins", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await showWebShop(page);
+  const canvas = page.locator(".workspace-graph");
+  const gap = async (sheet: ReturnType<Page["locator"]>) => {
+    const graph = await canvas.boundingBox();
+    const top = (await sheet.boundingBox())?.y;
+    return graph && top !== undefined ? Math.abs(graph.y + graph.height - top) : Infinity;
+  };
+  await tools(page).getByRole("button", { name: "Test", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "test panel" });
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: question.failure }).click();
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Lower the panel" }).click();
+  await expect(panel).toHaveClass(/sheet-lowered/);
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+  const raise = page.getByRole("button", { name: "Raise the panel" });
+  await raise.click();
+  await expect(raise).toHaveCount(0);
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+
+  const top = async () => (await panel.boundingBox())?.y ?? 0;
+  let before = -1;
+  await expect
+    .poll(async () => {
+      const last = before;
+      before = await top();
+      return before - last;
+    })
+    .toBe(0);
+  const handle = await page.getByRole("button", { name: "Lower the panel" }).boundingBox();
+  if (!handle) throw new Error("The handle has no bounds");
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 40, { steps: 5 });
+  await expect.poll(top).toBeGreaterThan(before + 30);
+  await expect.poll(() => gap(panel)).toBeLessThanOrEqual(1);
+  await page.mouse.up();
+  await expect(page.getByRole("button", { name: "Lower the panel" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Close panel" }).click();
+  await page.locator(".react-flow__node").first().click();
+  const details = page.locator(".graph-integrated-panel");
+  await expect(details).toBeVisible();
+  await expect.poll(() => gap(details)).toBeLessThanOrEqual(1);
+});
+
 // 640 pixels is a 1280 pixel window at 200% zoom.
 for (const width of [320, 640]) {
   test(`the start page and the workspace do not scroll sideways at ${width} pixels`, async ({

@@ -9,7 +9,7 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { applyTheme, shownTheme, type Theme } from "./theme";
 
 export type Panel =
@@ -46,6 +46,8 @@ export function Workspace({
   const [theme, setTheme] = useState<Theme>(shownTheme);
   const [sheetLowered, setSheetLowered] = useState(false);
   const [sheetDrag, setSheetDrag] = useState(0);
+  const [sheetHeight, setSheetHeight] = useState<number | null>(null);
+  const shellRef = useRef<HTMLElement>(null);
   const dragStart = useRef<number | null>(null);
   const dragged = useRef(false);
   const trigger = useRef<HTMLElement | null>(null);
@@ -81,6 +83,33 @@ export function Workspace({
     }
     previousPanel.current = panel;
     setSheetLowered(false);
+  }, [panel]);
+
+  // On a phone the canvas ends where the open panel begins, whatever its height.
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell || !panel) {
+      setSheetHeight(null);
+      return;
+    }
+    let observed: Element | null = null;
+    const sizes = new ResizeObserver(measure);
+    const changes = new MutationObserver(measure);
+    function measure() {
+      const sheet = shell?.querySelector(".workspace-panel:not([hidden]), .graph-integrated-panel");
+      if (sheet !== observed) {
+        if (observed) sizes.unobserve(observed);
+        if (sheet) sizes.observe(sheet);
+        observed = sheet ?? null;
+      }
+      setSheetHeight(sheet instanceof HTMLElement ? sheet.offsetHeight : null);
+    }
+    measure();
+    changes.observe(shell, { childList: true, subtree: true });
+    return () => {
+      sizes.disconnect();
+      changes.disconnect();
+    };
   }, [panel]);
 
   // A sheet lowered on a phone is raised again when the window becomes wide.
@@ -136,7 +165,15 @@ export function Workspace({
 
   return (
     <main
+      ref={shellRef}
       className={`workspace-shell${panel ? " has-panel" : ""}${hasVariant ? " has-versions" : ""}${sheetLowered ? " sheet-lowered" : ""}`}
+      style={
+        sheetHeight === null
+          ? undefined
+          : ({
+              "--sheet-height": `${Math.max(0, sheetHeight - Math.max(0, sheetDrag))}px`,
+            } as CSSProperties)
+      }
     >
       <div className="workspace-graph">{children}</div>
       <div className="workspace-menu">

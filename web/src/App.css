@@ -755,7 +755,7 @@ p {
   }
   .workspace-shell.has-panel .workspace-graph {
     right: 0;
-    bottom: 58%;
+    bottom: var(--sheet-height, 58%);
   }
   .workspace-graph .node-details,
   .workspace-graph .graph-toolbar,
@@ -975,9 +975,6 @@ p {
   .workspace-panel.sheet-lowered {
     max-height: 104px;
     overflow: hidden;
-  }
-  .workspace-shell.has-panel.sheet-lowered .workspace-graph {
-    bottom: 104px;
   }
 }
 

@@ -917,3 +917,25 @@ test("a lowered panel keeps its content out of reach until it is raised", async 
   fireEvent.click(screen.getByRole("button", { name: "Raise the panel" }));
   expect(question.closest("[inert]")).toBeNull();
 });
+
+test("an open panel tells the canvas how tall it is, and a closed one does not", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        headers: new Headers(),
+        json: async () => (url === "/api/capture/terraform" ? oneService : []),
+      }),
+    ),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  const tools = await screen.findByRole("navigation", { name: "System tools" });
+  const shell = document.querySelector("main.workspace-shell") as HTMLElement;
+  expect(shell.style.getPropertyValue("--sheet-height")).toBe("");
+  fireEvent.click(within(tools).getByRole("button", { name: "Test" }));
+  await waitFor(() => expect(shell.style.getPropertyValue("--sheet-height")).toBe("0px"));
+  fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+  await waitFor(() => expect(shell.style.getPropertyValue("--sheet-height")).toBe(""));
+});
