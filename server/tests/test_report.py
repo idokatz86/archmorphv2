@@ -219,6 +219,9 @@ def test_open_points_that_are_not_shown_still_count() -> None:
     nodes = [part("a", region="eu-west-1", settings=[])]
     text = text_of(nodes, warnings=warnings, warning_count=250)
     assert "250 open points could change this answer." in text
+    text = text_of(nodes, warning_count=10)
+    assert "10 open points could change this answer." in text
+    assert "10 warnings from reading the files." in text
     assert "For 1 part we have no settings" in text_of([part("a", region="eu-west-1")])
 
 

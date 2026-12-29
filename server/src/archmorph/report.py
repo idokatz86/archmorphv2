@@ -341,8 +341,9 @@ class _Writer:
             (warnings, "warning from reading the files", "warnings from reading the files"),
         ):
             size = max(warning_count, len(warnings)) if all_of is warnings else len(all_of)
-            if size > SHOWN_ITEMS:
-                items.append(f"And {_count(size - SHOWN_ITEMS, one, many)}.")
+            shown = min(len(all_of), SHOWN_ITEMS)
+            if size > shown:
+                items.append(f"{'And ' if shown else ''}{_count(size - shown, one, many)}.")
             total += size
         return items, total
 
