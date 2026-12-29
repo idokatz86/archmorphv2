@@ -26,6 +26,28 @@ export type Evidence = {
   status: EvidenceStatus;
 };
 
+export const settingNames = [
+  "inbound_rule",
+  "public_access",
+  "encryption",
+  "deletion_protection",
+  "backup_retention_days",
+  "multi_zone",
+  "engine",
+  "engine_version",
+  "size",
+  "copies",
+] as const;
+export type SettingName = (typeof settingNames)[number];
+
+/** A setting read for a part. `value: null` means not known. */
+export type Setting = {
+  name: SettingName;
+  value: boolean | number | string | null;
+  ports?: string | null;
+  source: string;
+};
+
 export type GraphNode = {
   id: string;
   name: string;
@@ -33,6 +55,7 @@ export type GraphNode = {
   provider: Provider;
   region: string | null;
   zones?: string[];
+  settings?: Setting[];
   evidence: Evidence;
 };
 
@@ -247,6 +270,41 @@ function isEvidence(value: unknown): value is Evidence {
   );
 }
 
+/** The server's limit on settings for one part. */
+const maxSettings = 200;
+
+function isSetting(value: unknown): value is Setting {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["name", "value", "ports", "source"]) ||
+    !settingNames.includes(value.name as SettingName) ||
+    typeof value.source !== "string" ||
+    !value.source.trim()
+  )
+    return false;
+  const known = value.value;
+  if (value.name === "inbound_rule")
+    return (
+      (known === null || typeof known === "string") &&
+      (value.ports === undefined || value.ports === null || typeof value.ports === "string")
+    );
+  return (
+    (value.ports === undefined || value.ports === null) &&
+    (known === null ||
+      typeof known === "boolean" ||
+      typeof known === "string" ||
+      Number.isInteger(known))
+  );
+}
+
+/** Settings as the server allows them: within the limit, each name once except inbound rules. */
+function isSettings(value: unknown): value is Setting[] {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > maxSettings || !value.every(isSetting)) return false;
+  const names = value.map((setting) => setting.name).filter((name) => name !== "inbound_rule");
+  return new Set(names).size === names.length;
+}
+
 export function isGraph(value: unknown): value is GraphData {
   if (
     !isRecord(value) ||
@@ -262,7 +320,16 @@ export function isGraph(value: unknown): value is GraphData {
   for (const item of value.nodes) {
     if (
       !isRecord(item) ||
-      !hasOnlyKeys(item, ["id", "name", "kind", "provider", "region", "zones", "evidence"]) ||
+      !hasOnlyKeys(item, [
+        "id",
+        "name",
+        "kind",
+        "provider",
+        "region",
+        "zones",
+        "settings",
+        "evidence",
+      ]) ||
       typeof item.id !== "string" ||
       !item.id ||
       typeof item.name !== "string" ||
@@ -276,6 +343,7 @@ export function isGraph(value: unknown): value is GraphData {
         (Array.isArray(item.zones) &&
           item.zones.every((zone: unknown) => typeof zone === "string" && zone.trim().length > 0))
       ) ||
+      !isSettings(item.settings) ||
       !isEvidence(item.evidence) ||
       ids.has(item.id)
     ) {

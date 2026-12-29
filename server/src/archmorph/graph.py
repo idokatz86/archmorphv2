@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+from collections import deque
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Self
 
@@ -9,6 +10,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
+    StrictInt,
     ValidationError,
     ValidationInfo,
     field_validator,
@@ -30,6 +33,7 @@ MAX_NAME_LENGTH = 200
 MAX_LABEL_LENGTH = 100  # kind, region and zone names
 MAX_SOURCE_LENGTH = 500
 MAX_ZONES = 10
+MAX_SETTINGS = 200
 # Answers show at most this many parts of a path: the first and the last halves.
 MAX_PATH_LENGTH = 20
 
@@ -158,6 +162,52 @@ class Evidence(_GraphModel):
         return value
 
 
+# The only settings a design keeps: the ones that matter for a decision. Nothing else is read,
+# so no secret can be stored.
+SettingName = Literal[
+    "inbound_rule",
+    "public_access",
+    "encryption",
+    "deletion_protection",
+    "backup_retention_days",
+    "multi_zone",
+    "engine",
+    "engine_version",
+    "size",
+    "copies",
+]
+
+
+class Setting(_GraphModel):
+    name: SettingName
+    value: StrictBool | StrictInt | Label | None = Field(
+        description="The value as written, or null when it is not known, such as a variable. "
+        "For an inbound rule, the address range it is open to."
+    )
+    ports: Label | None = Field(
+        default=None,
+        description="Inbound rules only: a port such as 22, a range such as 80-443, or all. "
+        "Null when it is not known.",
+    )
+    source: Source
+
+    @field_validator("source")
+    @classmethod
+    def source_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("setting source must not be blank")
+        return value
+
+    @model_validator(mode="after")
+    def ports_only_for_rules(self) -> Self:
+        if self.name == "inbound_rule":
+            if isinstance(self.value, bool | int):
+                raise ValueError("an inbound rule's value is an address range")
+        elif self.ports is not None:
+            raise ValueError("only an inbound rule has ports")
+        return self
+
+
 class Node(_GraphModel):
     id: Id
     name: Name
@@ -165,7 +215,27 @@ class Node(_GraphModel):
     provider: Provider
     region: Label | None = None
     zones: list[Zone] = Field(default_factory=list)
+    settings: list[Setting] | None = Field(
+        default=None,
+        exclude_if=lambda settings: settings is None,
+        description="Left out when the part's settings were not read. An empty list means that "
+        "they were read and there are none, such as a firewall that is open to nobody.",
+    )
     evidence: Evidence
+
+    @field_validator("settings", mode="before")
+    @classmethod
+    def settings_within_limit(cls, value: Any) -> Any:
+        if isinstance(value, list) and len(value) > MAX_SETTINGS:
+            raise _limit("A part", MAX_SETTINGS, "settings", len(value))
+        return value
+
+    @model_validator(mode="after")
+    def one_value_per_setting(self) -> Self:
+        names = [item.name for item in self.settings or [] if item.name != "inbound_rule"]
+        if len(names) != len(set(names)):
+            raise ValueError("a part can have each setting only once, except inbound rules")
+        return self
 
     @field_validator("zones", mode="before")
     @classmethod
@@ -241,3 +311,37 @@ def check_size(graph: Graph) -> None:
         raise ValueError(
             _limit("A design", MAX_CONNECTIONS, "links", len(graph.connections)).message()
         )
+
+
+def follow_requests(graph: Graph, start: str) -> tuple[dict[str, str | None], list[str]]:
+    """Follow ``needs`` and ``sends_to`` from source to target, never ``placed_in``.
+
+    Returns the parent of every part that is reached for certain, in the order they are
+    reached: shortest path first, ties broken by ID. Also returns the sorted IDs of the
+    parts that can be reached only through a link of ``unknown`` meaning.
+    """
+    certain: dict[str, set[str]] = {}
+    unclear: dict[str, set[str]] = {}
+    for link in graph.connections:
+        if link.kind != "placed_in":
+            unclear.setdefault(link.source, set()).add(link.target)
+        if link.kind in {"needs", "sends_to"}:
+            certain.setdefault(link.source, set()).add(link.target)
+
+    parents: dict[str, str | None] = {start: None}
+    pending = deque([start])
+    while pending:
+        current = pending.popleft()
+        for target in sorted(certain.get(current, ())):
+            if target not in parents:
+                parents[target] = current
+                pending.append(target)
+
+    possible: set[str] = set()
+    stack = list(parents)
+    while stack:
+        for target in unclear.get(stack.pop(), ()):
+            if target not in parents and target not in possible:
+                possible.add(target)
+                stack.append(target)
+    return parents, sorted(possible)

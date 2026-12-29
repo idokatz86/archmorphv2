@@ -42,6 +42,7 @@ Two parts can be linked for different reasons, and the reason decides what happe
 - When several results meet, the worst counts: failed, unreachable, weakened. A certain result counts before "we cannot tell".
 - A weakened target weakens its source.
 - Attackers and traffic follow `needs` and `sends_to`, never `placed_in`. What lies behind an `unknown` link is listed as possible.
+- A load balancer, queue or topic with no `sends_to` link does not say where its requests go. Only then are the parts that need it listed as "may also receive this traffic".
 - **The Terraform attribute decides, not only the two types.** `depends_on` orders the creation and says nothing about running, so it is `unknown`. Where Terraform points against the request, the link is turned around.
 - A part that runs something and refers to a database, queue or other running part `needs` it. This is likely, not proven, so the kind is marked as inferred. Every other pair that the rules do not know is `unknown`.
 - Every step of a route stays a part of its own, because each can fail. Only screens may shorten it.

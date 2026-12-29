@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
-from archmorph.compromise import analyze_compromise
-from archmorph.graph import Connection, Evidence, Graph, Node
+from archmorph.compromise import LIMITS, analyze_compromise
+from archmorph.graph import Connection, Evidence, Graph, LinkKind, Node
 
 EVIDENCE = Evidence(source="test", status="observed")
 
@@ -20,8 +20,10 @@ def node(node_id: str, kind: str = "aws_lambda_function") -> Node:
     )
 
 
-def edge(source: str, target: str) -> Connection:
-    return Connection(id=f"{source}->{target}", source=source, target=target, evidence=EVIDENCE)
+def edge(source: str, target: str, kind: LinkKind = "needs") -> Connection:
+    return Connection(
+        id=f"{source}->{target}", source=source, target=target, evidence=EVIDENCE, kind=kind
+    )
 
 
 def test_paths_are_shortest_stable_and_follow_dependency_direction() -> None:
@@ -109,12 +111,7 @@ def test_marks_approval_and_tool_gateway_on_the_path() -> None:
     assert target.path == ["root", "gateway", "approval", "target"]
     assert target.crosses_tool_gateway
     assert target.crosses_approval_step
-    assert result.limits == [
-        "Reach is based on dependencies only.",
-        "Network rules, permissions and software flaws are not checked.",
-        "Components that only depend on this one, such as a service behind a load balancer, "
-        "are not listed.",
-    ]
+    assert result.limits == LIMITS
 
 
 def test_unknown_node_is_a_clear_422_problem_response() -> None:
@@ -143,12 +140,7 @@ def test_api_accepts_graph_and_returns_compromise_paths() -> None:
     body = response.json()
     assert body["reachable"][1]["path"] == ["root", "target"]
     assert body["reachable"][1]["steps"] == 1
-    assert body["limits"] == [
-        "Reach is based on dependencies only.",
-        "Network rules, permissions and software flaws are not checked.",
-        "Components that only depend on this one, such as a service behind a load balancer, "
-        "are not listed.",
-    ]
+    assert body["limits"] == LIMITS
 
 
 def test_large_graph_finishes_under_one_second() -> None:
@@ -172,3 +164,47 @@ def test_unknown_node_id_is_rejected_by_analysis() -> None:
     graph = Graph(nodes=[node("known")])
     with pytest.raises(ValueError, match="node_id does not match"):
         analyze_compromise(graph, "missing")
+
+
+def test_attacker_follows_requests_and_needs_and_lists_unknown_links_as_possible() -> None:
+    graph = Graph(
+        nodes=[
+            node("front", "aws_lb"),
+            node("app", "aws_ecs_service"),
+            node("db", "aws_db_instance"),
+            node("subnet", "aws_subnet"),
+            node("vpc", "aws_vpc"),
+            node("suffix", "random_id"),
+            node("behind", "aws_s3_bucket"),
+            node("both", "aws_s3_bucket"),
+        ],
+        connections=[
+            edge("front", "app", "sends_to"),
+            edge("app", "db"),
+            edge("front", "subnet", "placed_in"),
+            edge("subnet", "vpc", "placed_in"),
+            edge("app", "suffix", "unknown"),
+            edge("suffix", "behind"),
+            edge("front", "both", "unknown"),
+            edge("db", "both"),
+            edge("behind", "vpc", "placed_in"),
+        ],
+    )
+
+    result = analyze_compromise(graph, "front")
+
+    assert [item.node_id for item in result.reachable] == ["front", "app", "db", "both"]
+    assert result.possible == ["behind", "suffix"]
+    assert "Reach follows requests and needs" in result.limits[0]
+
+
+def test_design_without_kinds_reaches_every_target_and_nothing_is_possible() -> None:
+    graph = Graph(
+        nodes=[node("front", "aws_lb"), node("subnet", "aws_subnet")],
+        connections=[edge("front", "subnet")],
+    )
+
+    result = analyze_compromise(graph, "front")
+
+    assert [item.node_id for item in result.reachable] == ["front", "subnet"]
+    assert result.possible == []
