@@ -572,3 +572,46 @@ test("traffic: parts behind a link of unknown meaning are listed under We cannot
     reason: "The design does not say why it is linked, so it might get this traffic too",
   });
 });
+
+test("an answer that rests on a worked-out kind says so, and a link without kind does not", () => {
+  const data = {
+    affected: [
+      { node_id: "orders", status: "failed" as const, path: ["orders"] },
+      { node_id: "shop", status: "failed" as const, path: ["orders", "shop"] },
+    ],
+    unknown: [],
+    total: 6,
+    affected_count: 2,
+    unaffected_count: 4,
+  };
+  const notes = (design: GraphData) =>
+    failureSummary(design, { type: "node", value: "orders" }, data).groups[0]?.lines.map((line) => [
+      line.name,
+      line.notes,
+    ]);
+  const worked = {
+    ...graph,
+    connections: graph.connections.map((link) =>
+      link.id === "c2"
+        ? { ...link, kind: "needs" as const, kind_status: "inferred" as const }
+        : link,
+    ),
+  };
+  expect(notes(worked)).toEqual([
+    ["Orders", []],
+    ["Shop", ["We worked this out from a reference in the file."]],
+  ]);
+  expect(notes(graph)).toEqual([
+    ["Orders", []],
+    ["Shop", []],
+  ]);
+  const read = {
+    ...graph,
+    connections: graph.connections.map((link) =>
+      link.id === "c2"
+        ? { ...link, kind: "needs" as const, kind_status: "observed" as const }
+        : link,
+    ),
+  };
+  expect(notes(read)?.[1]).toEqual(["Shop", []]);
+});
