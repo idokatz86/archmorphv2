@@ -8,6 +8,7 @@ import {
   type GraphNode,
   PartIcon,
   PartProduct,
+  productOf,
   readable,
   type Setting,
   type SettingName,
@@ -100,13 +101,21 @@ function cloud(value: unknown) {
 }
 
 /** The service a part used before and the one it uses now, each with its icon. */
-function Swap({ before, after, catalog }: { before: string; after: string; catalog?: Catalog }) {
-  const side = (kind: string) => {
-    const match = catalog?.get(kind);
+function Swap({
+  before,
+  after,
+  catalog,
+}: {
+  before: GraphNode;
+  after: GraphNode;
+  catalog?: Catalog;
+}) {
+  const side = (node: GraphNode) => {
+    const match = productOf(catalog, node);
     return (
       <span className="part-product">
         <PartIcon match={match} />
-        <span>{match?.serviceName ?? readable(kind)}</span>
+        <span>{match?.serviceName ?? readable(node.kind)}</span>
       </span>
     );
   };
@@ -271,8 +280,9 @@ export function CompareDesigns({
       <h4>Changed</h4>
       <ul className="answer-list">
         {changed.map(({ id, fields, settings }) => {
-          const { before, after } = fields.kind ?? {};
-          const swapped = typeof before === "string" && typeof after === "string";
+          const before = original.nodes.find((node) => node.id === id);
+          const after = variant.nodes.find((node) => node.id === id);
+          const swapped = !!fields.kind && !!before && !!after;
           return (
             <Part
               key={id}

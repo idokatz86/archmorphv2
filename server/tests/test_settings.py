@@ -697,7 +697,8 @@ def test_morph_does_not_copy_settings_and_lists_them() -> None:
     result = morph_cloud(graph, "azure")
 
     assert result.graph.nodes[0].settings is None
-    assert result.report.entries[0].settings_to_set == ["engine", "inbound_rule"]
+    # The Azure type is one engine, so there is no engine to set.
+    assert result.report.entries[0].settings_to_set == ["inbound_rule"]
     assert morph_cloud(graph, "aws").graph.nodes[0].settings == graph.nodes[0].settings
     assert morph_cloud(graph, "aws").report.entries[0].settings_to_set == []
 

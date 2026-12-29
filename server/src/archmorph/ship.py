@@ -103,9 +103,12 @@ def ship_graph(graph: Graph) -> ShipResult:
         capability, cloud = match
         providers.add(cloud)
         if capability.name == "postgresql_database" and node.evidence.status == "inferred":
+            engines = [s.value for s in node.settings or [] if s.name == "engine"]
+            is_mysql = node.kind == "azurerm_mysql_flexible_server" or "mysql" in engines
             open_decisions.append(
-                f"- TODO: check that {_markdown(node.id)} really is PostgreSQL. This was "
-                "inferred. MySQL and other engines do not match."
+                f"- TODO: check that {_markdown(node.id)} really is "
+                f"{'MySQL' if is_mysql else 'PostgreSQL'}. This was inferred. "
+                "Other engines do not match."
             )
         if node.provider != cloud:
             open_decisions.append(

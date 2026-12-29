@@ -46,6 +46,7 @@ import {
   type NodeAnnotation,
   PartIcon,
   PartProduct,
+  productOf,
   readable,
   readableProvider,
   specificIcons,
@@ -789,7 +790,10 @@ export function GraphView({
   const dependencies = selectedNode
     ? graphData.connections.filter((connection) => connection.source === selectedNode.id)
     : [];
-  const nodeById = new Map(graphData.nodes.map((node) => [node.id, node]));
+  const nodeById = useMemo(
+    () => new Map(graphData.nodes.map((node) => [node.id, node])),
+    [graphData],
+  );
   const openId =
     (panelMode === undefined || panelMode === "details") && selectedNode ? selectedNode.id : null;
   const otherPanel = panelMode === "search" || panelMode === "list";
@@ -827,7 +831,8 @@ export function GraphView({
   const flowNodes = useMemo(
     () =>
       layout.nodes.map((node) => {
-        const catalogMatch = capabilities.get(node.data.kind);
+        const part = nodeById.get(node.id);
+        const catalogMatch = part && productOf(capabilities, part);
         const capability = catalogMatch?.capability ?? "other";
         const subtitle = catalogMatch?.serviceName ?? node.data.kind;
         const badge = annotations[node.id]?.tag
@@ -850,7 +855,7 @@ export function GraphView({
           ariaLabel: `${readableName(node.data.name)}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}`,
         };
       }),
-    [layout, selectedId, annotations, capabilities, paths, focusPath],
+    [layout, selectedId, annotations, capabilities, paths, focusPath, nodeById],
   );
   const columnOf = new Map(layout.nodes.map((node) => [node.id, node.position.x]));
   const sideLanes = { left: 0, right: 0 };
@@ -914,13 +919,13 @@ export function GraphView({
     } as BuiltInEdge | RoutedEdge;
   });
 
-  const serviceOf = (kind: string) => capabilities.get(kind)?.serviceName;
   function partDetails(node: GraphNode) {
     const annotation = annotations[node.id];
-    const match = capabilities.get(node.kind);
+    const match = productOf(capabilities, node);
     const service =
       match?.serviceName ?? (match?.capabilityName ? readable(match.capabilityName) : undefined);
-    const newService = serviceOf(annotation?.newKind ?? "") ?? "a matching service";
+    const newService =
+      productOf(capabilities, node, annotation?.newKind ?? "")?.serviceName ?? "a matching service";
     const needs = dependencies.map((connection) => connection.target);
     const neededBy = dependents.map((connection) => connection.source);
     const matched =
@@ -1039,7 +1044,7 @@ export function GraphView({
           <div className="part-reading">
             <p>
               Read before as <strong>{readableName(reading.name)}</strong>,{" "}
-              {serviceOf(reading.kind) ?? `type ${reading.kind}`}.{" "}
+              {productOf(capabilities, reading)?.serviceName ?? `type ${reading.kind}`}.{" "}
               {evidenceWords[reading.evidence.status]} {reading.evidence.source}
             </p>
             {onCorrect && (

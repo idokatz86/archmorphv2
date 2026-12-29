@@ -1,12 +1,15 @@
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   type Catalog,
+  type CatalogProduct,
   type Correction,
   catalogProducts,
   type GraphNode,
   PartIcon,
+  productOf,
   readable,
   somethingElse,
+  writtenEngine,
 } from "./graph";
 
 /** A form to correct the name and the type of a part that was read wrongly. */
@@ -24,20 +27,26 @@ export function CorrectPart({
   const id = useId();
   const products = useMemo(() => catalogProducts(catalog), [catalog]);
   // A type that the catalog lists under another name of the same product stays as it was read.
-  const productOf = (kind: string) => {
-    const match = catalog.get(kind);
-    return products.find(
-      (product) =>
-        product.kind === kind ||
-        (!!match?.serviceName &&
-          product.match.serviceName === match.serviceName &&
-          product.match.productIcon === match.productIcon),
-    );
-  };
+  const current = productOf(catalog, node);
+  const recorded = writtenEngine(node);
+  const read = products.find(
+    ({ kind, engine, match }) =>
+      (kind === node.kind && !engine) ||
+      (!!current?.serviceName &&
+        (!current.engines || !!recorded) &&
+        match.serviceName === current.serviceName &&
+        match.productIcon === current.productIcon),
+  );
   // "Something else" keeps a type the catalog does not know, so a name can be fixed alone.
-  const otherKind = productOf(node.kind) ? somethingElse : node.kind;
+  const otherKind = current ? somethingElse : node.kind;
+  const unread =
+    current?.engines && !recorded
+      ? `${current.generalName ?? current.serviceName} (engine not known)`
+      : current?.serviceName;
   const [name, setName] = useState(node.name);
-  const [kind, setKind] = useState(node.kind);
+  // Undefined until the person picks a type, because the list of products may still be loading.
+  const [picked, setPicked] = useState<CatalogProduct | null>();
+  const chosen = picked === undefined ? read : picked;
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
@@ -57,7 +66,6 @@ export function CorrectPart({
             .includes(words),
       )
     : products;
-  const chosen = productOf(kind);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -68,7 +76,12 @@ export function CorrectPart({
       return;
     }
     // A product from another cloud moves the part to that cloud. "Something else" keeps its cloud.
-    onSave({ name: trimmed, kind, provider: chosen?.match.provider ?? node.provider });
+    onSave({
+      name: trimmed,
+      kind: chosen === read || picked === undefined ? node.kind : (chosen?.kind ?? otherKind),
+      provider: chosen?.match.provider ?? node.provider,
+      ...(chosen?.engine ? { engine: chosen === read ? recorded : chosen.engine } : {}),
+    });
   }
 
   return (
@@ -104,7 +117,10 @@ export function CorrectPart({
           onChange={(event) => setQuery(event.target.value)}
         />
         <p className="correct-chosen" aria-live="polite">
-          Chosen: {chosen?.match.serviceName ?? "Something else"}
+          Chosen:{" "}
+          {chosen?.match.serviceName ??
+            (picked === undefined ? unread : undefined) ??
+            "Something else"}
         </p>
         {!products.length && (
           <p>The list of products is unavailable. You can still correct the name.</p>
@@ -112,14 +128,13 @@ export function CorrectPart({
         {!!products.length && !shown.length && <p>No products match “{query}”.</p>}
         <ul className="correct-options">
           {shown.map((product) => (
-            <li key={product.kind}>
+            <li key={`${product.kind} ${product.engine ?? ""}`}>
               <label>
                 <input
                   type="radio"
                   name={`${id}-kind`}
-                  value={product.kind}
                   checked={chosen === product}
-                  onChange={() => setKind(product.kind)}
+                  onChange={() => setPicked(product)}
                 />
                 <PartIcon match={product.match} />
                 <span>{product.match.serviceName}</span>
@@ -131,9 +146,8 @@ export function CorrectPart({
               <input
                 type="radio"
                 name={`${id}-kind`}
-                value={otherKind}
-                checked={!chosen}
-                onChange={() => setKind(otherKind)}
+                checked={picked === null || (picked === undefined && !current)}
+                onChange={() => setPicked(null)}
               />
               <PartIcon />
               <span>Something else</span>

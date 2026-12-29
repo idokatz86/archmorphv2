@@ -124,9 +124,9 @@
         "scaling": {"mode": "fixed", "note": "Check machine tier; automatic storage increase is optional."}, "documentation": "https://cloud.google.com/sql/docs/postgres/introduction"}
       },
       "comparisons": [
-        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance and aws_rds_cluster can represent multiple database engines. MySQL and other engines are not like-for-like matches.", "Check target PostgreSQL extension support, authentication and high availability; Aurora readers and failover must be reconfigured."]},
-        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because aws_db_instance, aws_rds_cluster and google_sql_database_instance can represent multiple database engines. MySQL and other engines are not like-for-like matches.", "Check PostgreSQL extension support and administrative privileges; Aurora reader topology and Cloud SQL regional high availability are not interchangeable."]},
-        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["This assumes PostgreSQL and must be checked because google_sql_database_instance can represent multiple database engines. MySQL and other engines are not like-for-like matches.", "Check the target extension allowlist, private connectivity options, and backup retention and point-in-time restore settings."]}
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Check target PostgreSQL extension support, authentication and high availability; Aurora readers and failover must be reconfigured."]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Check PostgreSQL extension support and administrative privileges; Aurora reader topology and Cloud SQL regional high availability are not interchangeable."]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Check the target extension allowlist, private connectivity options, and backup retention and point-in-time restore settings."]}
       ]
     },
     {
@@ -434,6 +434,32 @@
       ]
     }
   ],
+  "databases": {
+    "unknown_engine": "We do not know which database this is, so this assumes PostgreSQL. Check it: MySQL and other engines are not like-for-like matches.",
+    "products": {"aws": "Amazon RDS", "gcp": "Cloud SQL"},
+    "engines": [
+      {"id": "postgres", "name": "PostgreSQL", "written_as": ["postgres_*"], "products": {"aws": {"name": "Amazon RDS for PostgreSQL", "terraform_type": "aws_db_instance"}, "gcp": {"name": "Cloud SQL for PostgreSQL", "terraform_type": "google_sql_database_instance"}}, "moves_as": "postgres"},
+      {"id": "aurora-postgresql", "name": "Aurora PostgreSQL", "products": {"aws": {"name": "Amazon Aurora PostgreSQL", "terraform_type": "aws_rds_cluster"}}, "moves_as": "postgres"},
+      {"id": "mysql", "name": "MySQL", "written_as": ["mysql_*"], "products": {"aws": {"name": "Amazon RDS for MySQL", "terraform_type": "aws_db_instance"}, "gcp": {"name": "Cloud SQL for MySQL", "terraform_type": "google_sql_database_instance"}}, "moves_as": "mysql"},
+      {"id": "aurora-mysql", "name": "Aurora MySQL", "written_as": ["aurora"], "products": {"aws": {"name": "Amazon Aurora MySQL", "terraform_type": "aws_rds_cluster"}}, "moves_as": "mysql", "difference": "Aurora readers and failover must be set up again."},
+      {"id": "mariadb", "name": "MariaDB", "products": {"aws": {"name": "Amazon RDS for MariaDB", "terraform_type": "aws_db_instance"}}, "moves_as": "mysql", "difference": "MariaDB and MySQL are different products, and the differences grow with each MariaDB version. Test the application on MySQL first.", "source": "https://mariadb.com/docs/release-notes/community-server/about/compatibility-and-differences/mariadb-vs-mysql-compatibility"},
+      {"id": "sqlserver", "name": "SQL Server", "written_as": ["sqlserver-*", "custom-sqlserver-*", "sqlserver_*"], "products": {"aws": {"name": "Amazon RDS for SQL Server", "terraform_type": "aws_db_instance"}, "gcp": {"name": "Cloud SQL for SQL Server", "terraform_type": "google_sql_database_instance"}}, "moves_as": null},
+      {"id": "oracle", "name": "Oracle", "written_as": ["oracle-*", "custom-oracle-*"], "products": {"aws": {"name": "Amazon RDS for Oracle", "terraform_type": "aws_db_instance"}}, "moves_as": null},
+      {"id": "db2", "name": "Db2", "written_as": ["db2-*"], "products": {"aws": {"name": "Amazon RDS for Db2", "terraform_type": "aws_db_instance"}}, "moves_as": null}
+    ],
+    "mysql": {
+      "services": {
+        "aws": {"name": "Amazon RDS for MySQL", "terraform_type": "aws_db_instance", "scaling": {"mode": "fixed", "note": "Check instance classes: provisioned RDS compute is fixed by instance class."}, "documentation": "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_MySQL.html"},
+        "azure": {"name": "Azure Database for MySQL Flexible Server", "terraform_type": "azurerm_mysql_flexible_server", "scaling": {"mode": "fixed", "note": "Check compute tier; storage autogrow is optional."}, "documentation": "https://learn.microsoft.com/en-us/azure/mysql/flexible-server/overview"},
+        "gcp": {"name": "Cloud SQL for MySQL", "terraform_type": "google_sql_database_instance", "scaling": {"mode": "fixed", "note": "Check machine tier; automatic storage increase is optional."}, "documentation": "https://cloud.google.com/sql/docs/mysql/introduction"}
+      },
+      "comparisons": [
+        {"clouds": ["aws", "azure"], "verdict": "works_with_changes", "differences": ["Amazon RDS can keep table names case-sensitive. Azure stores or compares them in lower case, and you choose how when you create the server.", "Azure does not support MyISAM tables. Use InnoDB.", "In Azure, zone-redundant high availability must be chosen when you create the server, and the Burstable tier does not have it."], "sources": ["https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-limitations", "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/MySQL.KnownIssuesAndLimitations.html", "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/MySQL.Concepts.FeatureSupport.html"]},
+        {"clouds": ["aws", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud SQL supports only InnoDB tables, so no MyISAM or MEMORY tables.", "Cloud SQL does not run SELECT ... INTO OUTFILE, and LOAD DATA INFILE only with LOCAL."], "sources": ["https://cloud.google.com/sql/docs/mysql/features", "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/MySQL.Concepts.FeatureSupport.html"]},
+        {"clouds": ["azure", "gcp"], "verdict": "works_with_changes", "differences": ["Cloud SQL supports only InnoDB tables. Azure supports MEMORY tables too.", "Azure stores or compares table names in lower case, and you choose how when you create the server.", "In Azure, zone-redundant high availability must be chosen when you create the server, and the Burstable tier does not have it."], "sources": ["https://learn.microsoft.com/en-us/azure/mysql/flexible-server/concepts-limitations", "https://cloud.google.com/sql/docs/mysql/features"]}
+      ]
+    }
+  },
   "products": [
     {"name": "AWS Elastic Beanstalk", "cloud": "aws", "kind": "runs", "icon": "elastic_beanstalk", "terraform_types": ["aws_elastic_beanstalk_environment", "aws_elastic_beanstalk_application"]},
     {"name": "AWS App Runner", "cloud": "aws", "kind": "runs", "icon": "app_runner", "terraform_types": ["aws_apprunner_service"]},

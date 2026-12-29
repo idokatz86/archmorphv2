@@ -3,8 +3,15 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from archmorph.catalog import Cloud, resolve_terraform_type
-from archmorph.graph import MAX_SOURCE_LENGTH, Evidence, Graph, SettingName
+from archmorph.catalog import Cloud, ServiceSet, catalog, find_engine, resolve_terraform_type
+from archmorph.graph import (
+    MAX_SOURCE_LENGTH,
+    Evidence,
+    Graph,
+    Node,
+    Setting,
+    SettingName,
+)
 
 router = APIRouter(prefix="/api/morph", tags=["morph"])
 
@@ -54,6 +61,24 @@ def _provenance(node_id: str, name: str, kind: str, capability: str) -> str:
     return text(name[: max(MAX_SOURCE_LENGTH - len(text("")) - 1, 0)] + "\u2026")
 
 
+# These types can only be one engine, so the file does not name it.
+_ENGINE_OF_TYPE = {
+    "azurerm_postgresql_flexible_server": "postgres",
+    "azurerm_mysql_flexible_server": "mysql",
+}
+
+
+def _written_engine(node: Node) -> str | None:
+    """Return the database engine as the file names it, or None when it is not known."""
+    if node.kind in _ENGINE_OF_TYPE:
+        return _ENGINE_OF_TYPE[node.kind]
+    values = {setting.name: setting.value for setting in node.settings or []}
+    value = values.get("engine")
+    if value is None and node.kind == "google_sql_database_instance":
+        value = values.get("engine_version")  # Google names both in one, such as MYSQL_8_0.
+    return value if isinstance(value, str) else None
+
+
 def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
     result = graph.model_copy(deep=True)
     entries: list[MorphEntry] = []
@@ -71,6 +96,9 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
         differences: list[str] = []
         location_required = False
         settings_to_set: list[SettingName] = []
+        is_database = match is not None and match[0].name == "postgresql_database"
+        written = _written_engine(node) if is_database else None
+        engine = find_engine(written) if written else None
 
         if node.provider == target_cloud:
             verdict = "unchanged"
@@ -78,25 +106,44 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             verdict = "unsupported"
         elif match[1] == target_cloud:
             verdict = "unchanged"
+        elif written and (engine is None or engine.moves_as is None):
+            verdict = "unsupported"
+            shown = engine.name if engine else f'"{written[:40]}"'
+            differences = [
+                f"This database runs {shown}, which cannot be moved to another cloud here yet."
+            ]
         else:
             capability, source_cloud = match
+            family: ServiceSet = capability
+            family_name = str(capability.name)
+            if engine and engine.moves_as == "mysql":
+                family = catalog.databases.mysql
+                family_name = "mysql_database"
             comparison = next(
                 item
-                for item in capability.comparisons
+                for item in family.comparisons
                 if set(item.clouds) == {source_cloud, target_cloud}
             )
             verdict = comparison.verdict
             differences = list(comparison.differences)
-            node.kind = capability.services[target_cloud].terraform_type
+            if engine and engine.difference:
+                differences.insert(0, engine.difference)
+            elif is_database and not written:
+                differences.insert(0, catalog.databases.unknown_engine)
+            node.kind = family.services[target_cloud].terraform_type
             node.provider = target_cloud
             node.region = None
             node.zones = []
-            settings_to_set = sorted({setting.name for setting in node.settings or []})
+            to_set = {setting.name for setting in node.settings or []}
             node.settings = None
-            node.evidence = Evidence(
-                source=_provenance(node.id, node.name, original_kind, capability.name),
-                status="inferred",
-            )
+            source = _provenance(node.id, node.name, original_kind, family_name)
+            node.evidence = Evidence(source=source, status="inferred")
+            if node.kind in _ENGINE_OF_TYPE:
+                to_set.discard("engine")
+            elif engine and engine.moves_as:
+                to_set.add("engine")
+                node.settings = [Setting(name="engine", value=engine.moves_as, source=source)]
+            settings_to_set = sorted(to_set)
             location_required = True
 
         entries.append(

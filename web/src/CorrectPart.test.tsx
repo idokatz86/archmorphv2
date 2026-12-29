@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { CorrectPart } from "./CorrectPart";
@@ -139,4 +140,78 @@ test("the type is searched and chosen from the catalog, or something else", () =
     kind: "custom_thing",
     provider: "other",
   });
+});
+
+const databases = capabilityMap(
+  JSON.parse(readFileSync("../server/src/archmorph/catalog.json", "utf8")),
+);
+/** Correct a database: open the form, pick a product if one is given, and save. */
+function correctDatabase(node: GraphNode, product?: string) {
+  const onSave = vi.fn();
+  render(<CorrectPart node={node} catalog={databases} onSave={onSave} onCancel={() => {}} />);
+  const checked = screen.queryByRole("radio", { checked: true })?.closest("label")?.textContent;
+  if (product) fireEvent.click(screen.getByRole("radio", { name: product }));
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  const correction = onSave.mock.lastCall?.[0];
+  const graph = { nodes: [node], connections: [] };
+  expect(isCorrections({ db: correction }, graph)).toBe(true);
+  const [corrected] = applyCorrections(graph, { db: correction }).nodes;
+  const engine = corrected?.settings?.map(({ name, value }) => [name, value]);
+  cleanup();
+  return { checked, kind: corrected?.kind, settings: engine };
+}
+const database = (engine: string | null, version = "8.0"): GraphNode => ({
+  id: "db",
+  name: "orders",
+  kind: "aws_db_instance",
+  provider: "aws",
+  region: null,
+  settings: [
+    { name: "engine", value: engine, source: "main.tf:2" },
+    { name: "engine_version", value: version, source: "main.tf:3" },
+  ],
+  evidence: { source: "main.tf:1", status: "observed" },
+});
+
+test("a database keeps what the file says when only its name is corrected", () => {
+  for (const [engine, checked] of [
+    ["mysql", "Amazon RDS for MySQL"],
+    ["oracle-ee", "Amazon RDS for Oracle"],
+    ["mysql-fork", undefined],
+    [null, undefined],
+  ] as const) {
+    expect(correctDatabase(database(engine))).toEqual({
+      checked,
+      kind: "aws_db_instance",
+      settings: [
+        ["engine", engine],
+        ["engine_version", "8.0"],
+      ],
+    });
+  }
+});
+
+test("choosing another database changes its engine and drops the old version", () => {
+  for (const engine of ["mysql", "postgresql", null]) {
+    expect(correctDatabase(database(engine), "Amazon RDS for PostgreSQL")).toMatchObject({
+      kind: "aws_db_instance",
+      settings: [["engine", "postgres"]],
+    });
+  }
+  expect(correctDatabase(database("mysql-fork"), "Amazon RDS for MySQL").settings).toEqual([
+    ["engine", "mysql"],
+  ]);
+  expect(
+    correctDatabase(database("mysql"), "Azure Database for PostgreSQL Flexible Server"),
+  ).toMatchObject({ kind: "azurerm_postgresql_flexible_server", settings: [] });
+});
+
+test("a type that nobody touched stays, even when the products arrive late", () => {
+  const onSave = vi.fn();
+  const node = reading.nodes[0] as GraphNode;
+  const props = { node, onSave, onCancel: () => {} };
+  const { rerender } = render(<CorrectPart {...props} catalog={new Map()} />);
+  rerender(<CorrectPart {...props} catalog={catalog} />);
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  expect(onSave.mock.lastCall?.[0]).toMatchObject({ kind: node.kind, provider: "azure" });
 });
