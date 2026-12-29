@@ -550,18 +550,36 @@ resource "aws_subnet" "app" {{ {"x" * (MAX_NAME + 1)}vpc_id = aws_vpc.net.id }}
     assert _rules_for.cache_info().currsize == before
 
 
-def test_a_code_that_proves_a_domain_is_not_a_route() -> None:
+def test_a_dns_record_is_a_route_only_when_its_value_is_an_address() -> None:
     assert kinds("""
 resource "aws_ses_domain_identity" "shop" {}
-resource "aws_eip" "shop" {}
+resource "azurerm_linux_web_app" "shop" {}
+resource "aws_db_instance" "orders" {}
 resource "aws_route53_record" "proof" {
   type    = "TXT"
-  records = [aws_ses_domain_identity.shop.verification_token]
+  records = [
+    aws_ses_domain_identity.shop.verification_token,
+    azurerm_linux_web_app.shop.custom_domain_verification_id,
+  ]
 }
-resource "aws_route53_record" "www" { records = [aws_eip.shop.public_ip] }
+resource "aws_route53_record" "db" {
+  type    = "CNAME"
+  records = [aws_db_instance.orders.address]
+}
+resource "google_compute_global_address" "shop" {}
+resource "google_dns_record_set" "www" {
+  type    = "A"
+  rrdatas = [google_compute_global_address.shop.address]
+}
+resource "azurerm_dns_cname_record" "www" {
+  record = azurerm_linux_web_app.shop.default_hostname
+}
 """) == {
         ("aws_route53_record.proof", "unknown", "aws_ses_domain_identity.shop"),
-        ("aws_route53_record.www", "sends_to", "aws_eip.shop"),
+        ("aws_route53_record.proof", "unknown", "azurerm_linux_web_app.shop"),
+        ("aws_route53_record.db", "sends_to", "aws_db_instance.orders"),
+        ("google_dns_record_set.www", "sends_to", "google_compute_global_address.shop"),
+        ("azurerm_dns_cname_record.www", "sends_to", "azurerm_linux_web_app.shop"),
     }
 
 

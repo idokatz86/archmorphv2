@@ -1593,9 +1593,11 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
             )
         )
         folder = filename.rsplit("/", 1)[0] if "/" in filename else ""
+        record_type = _literal(_value(attrs["type"]))[1] if "type" in attrs else None
         for path, attr, bound in _paths(body):
             if path == "provider":
                 continue
+            path = link_rules.rule_path(kind, path, record_type)
             try:
                 references = _reference_lines(attr, filename, bound)
             except RecursionError as exc:
