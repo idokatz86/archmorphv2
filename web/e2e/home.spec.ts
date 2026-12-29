@@ -1281,3 +1281,15 @@ for (const { width, height } of [
     await expect(page.getByRole("list", { name: "Components" })).toBeVisible();
   });
 }
+
+test("lines are drawn even when the browser never reports the size of a card", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  });
+  await showWebShop(page);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(5);
+});
