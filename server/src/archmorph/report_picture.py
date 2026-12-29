@@ -119,7 +119,7 @@ def picture(
     height = FLAG + len(rows) * (HEIGHT + GAP_Y) - GAP_Y + 4
     return (
         f'<div class="picture"><svg xmlns="http://www.w3.org/2000/svg" role="img" '
-        f'aria-label="The linked parts of the system. The end of this report lists the links as text." '
+        f'aria-label="The linked parts of the system. The end of this report lists the links." '
         f'width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
         f"{''.join(lines)}{''.join(boxes)}</svg>{note}</div>"
     )
