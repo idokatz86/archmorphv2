@@ -4,7 +4,14 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from archmorph.graph import Graph, Node, location_key, region_of
+from archmorph.graph import (
+    Graph,
+    Node,
+    location_key,
+    parent_path,
+    path_shortened_field,
+    region_of,
+)
 
 router = APIRouter(prefix="/api/stress", tags=["stress"])
 
@@ -34,6 +41,7 @@ class Effect(BaseModel):
     node_id: str
     status: Literal["failed", "degraded"]
     path: list[str]
+    path_shortened: bool = path_shortened_field()
 
 
 class FailureResult(BaseModel):
@@ -124,12 +132,10 @@ def analyze_failure(graph: Graph, failure: Failure) -> FailureResult:
 
     affected = []
     for node_id in sorted(statuses):
-        path = []
-        current: str | None = node_id
-        while current is not None:
-            path.append(current)
-            current = parents[current]
-        affected.append(Effect(node_id=node_id, status=statuses[node_id], path=path[::-1]))
+        path, shortened = parent_path(node_id, parents)
+        affected.append(
+            Effect(node_id=node_id, status=statuses[node_id], path=path, path_shortened=shortened)
+        )
 
     return FailureResult(
         affected=affected,

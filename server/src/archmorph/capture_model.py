@@ -223,6 +223,8 @@ def read_capture(
     try:
         answer = models.read("capture", PROMPT, content, model_schema())
         return graph_from_answer(answer, name=name, text=text)
+    except ValidationError:
+        raise models.ModelError("The reading service returned an invalid answer.") from None
     except ValueError:
         raise CaptureInputError("No components were found in the input.") from None
 

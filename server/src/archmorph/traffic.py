@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from archmorph.catalog import resolve_terraform_type
-from archmorph.graph import Graph
+from archmorph.graph import Graph, parent_path, path_shortened_field
 
 router = APIRouter(prefix="/api/stress", tags=["stress"])
 
@@ -49,6 +49,7 @@ class PossibleReceiver(BaseModel):
 class TrafficEffect(BaseModel):
     node_id: str
     path: list[str]
+    path_shortened: bool = path_shortened_field()
     scaling_mode: ScalingMode
     note: str
     status: TrafficStatus
@@ -90,12 +91,7 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
     affected = []
     crosses_buffer: dict[str, bool] = {}
     for current in parents:
-        path = []
-        ancestor: str | None = current
-        while ancestor is not None:
-            path.append(ancestor)
-            ancestor = parents[ancestor]
-        path.reverse()
+        path, shortened = parent_path(current, parents)
         match = resolve_terraform_type(nodes[current].kind)
         if match:
             capability, cloud = match
@@ -122,6 +118,7 @@ def analyze_traffic(graph: Graph, node_id: str, multiplier: float) -> TrafficRes
             TrafficEffect(
                 node_id=current,
                 path=path,
+                path_shortened=shortened,
                 scaling_mode=mode,
                 note=note,
                 status=STATUSES[mode],

@@ -19,7 +19,7 @@ from archmorph.capture_model import DescriptionRequest, DiagramRequest
 from archmorph.catalog import Cloud
 from archmorph.compare import compare_graphs
 from archmorph.errors import VALIDATION_MESSAGES
-from archmorph.graph import Graph
+from archmorph.graph import Graph, limit_message
 from archmorph.models import ModelError
 from archmorph.morph import MorphResult, morph_cloud
 from archmorph.ship import ship_graph
@@ -209,8 +209,11 @@ def move_to_cloud_tool(
         graph = Graph.model_validate(graph)
         target_cloud = TypeAdapter(Cloud).validate_python(target_cloud)
         result = morph_cloud(graph, target_cloud)
-    except ValidationError:
-        return _error("Provide a valid graph and target_cloud set to aws, azure, or gcp.")
+    except ValidationError as exc:
+        return _error(
+            limit_message(exc)
+            or "Provide a valid graph and target_cloud set to aws, azure, or gcp."
+        )
     except Exception:
         return _error("Cloud mapping failed. Check the graph and target cloud, then retry.")
     data = result.model_dump(mode="json")
@@ -242,9 +245,10 @@ def make_agent_ready_tool(
         cloud = TypeAdapter(AgentReadyCloud).validate_python(cloud)
         access = TypeAdapter(list[Access]).validate_python(access or [])
         result = agent_ready(graph, cloud, access or [])
-    except ValidationError:
+    except ValidationError as exc:
         return _error(
-            "Provide a valid graph, cloud set to aws, azure, or gcp, and access targets "
+            limit_message(exc)
+            or "Provide a valid graph, cloud set to aws, azure, or gcp, and access targets "
             "with node_id and read or write access."
         )
     except ValueError as exc:
@@ -275,9 +279,10 @@ def test_failure_tool(graph: GraphInput, failure: FailureInput) -> CallToolResul
         graph = Graph.model_validate(graph)
         failure = Failure.model_validate(failure)
         result = analyze_failure(graph, failure)
-    except ValidationError:
+    except ValidationError as exc:
         return _error(
-            "Provide a valid graph and a failure with type node, zone, or region "
+            limit_message(exc)
+            or "Provide a valid graph and a failure with type node, zone, or region "
             "and a non-blank value."
         )
     except ValueError as exc:
@@ -311,9 +316,10 @@ def compare_graphs_tool(before: GraphInput, after: GraphInput) -> CallToolResult
         before = Graph.model_validate(before)
         after = Graph.model_validate(after)
         result = compare_graphs(before, after)
-    except ValidationError:
+    except ValidationError as exc:
         return _error(
-            "Provide valid before and after graphs with unique IDs and valid connections."
+            limit_message(exc)
+            or "Provide valid before and after graphs with unique IDs and valid connections."
         )
     except Exception:
         return _error("Graph comparison failed. Check both graphs and retry.")
@@ -338,8 +344,10 @@ def export_terraform_tool(graph: GraphInput) -> CallToolResult:
     try:
         graph = Graph.model_validate(graph)
         result = ship_graph(graph)
-    except ValidationError:
-        return _error("Provide a valid graph with unique IDs and valid connections.")
+    except ValidationError as exc:
+        return _error(
+            limit_message(exc) or "Provide a valid graph with unique IDs and valid connections."
+        )
     except Exception:
         return _error("Terraform export failed. Check the graph and retry.")
     return _result(result.message, result.model_dump(mode="json"))
@@ -358,6 +366,8 @@ def _feature_result(name: str, data: dict[str, Any]) -> CallToolResult:
             )
         return _result(summarize_feature(name, output), output)
     except ValidationError as exc:
+        if message := limit_message(exc):
+            return _error(message)
         error = exc.errors(include_url=False)[0]
         field = ".".join(str(part) for part in error["loc"])[:200] or "input"
         return _error(f"{field}: {VALIDATION_MESSAGES.get(error['type'], 'Invalid value.')}")
