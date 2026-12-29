@@ -616,6 +616,14 @@ resource "aws_sns_topic_subscription" "mail" {
   endpoint  = "orders@example.com"
 }
 """) == {("aws_sns_topic_subscription.mail", "unknown", "aws_sns_topic.paid")}
+    assert kinds("""
+locals { topic = var.topic_arn }
+resource "aws_lambda_function" "mail" {}
+resource "aws_sns_topic_subscription" "mail" {
+  topic_arn = local.topic
+  endpoint  = aws_lambda_function.mail.arn
+}
+""") == {("aws_sns_topic_subscription.mail", "unknown", "aws_lambda_function.mail")}
 
 
 def test_a_scheduler_keeps_nothing_so_its_job_fails_with_its_only_target() -> None:

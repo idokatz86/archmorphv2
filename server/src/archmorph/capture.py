@@ -1354,7 +1354,7 @@ def _links(
         for (address, path), targets in named.items()
         for target in targets
         for rule in link_rules.rules(types[address], path, types[target])
-        if rule.via and named.get((address, rule.via), {target}) != {target}
+        if rule.via and (named.get((address, rule.via)) or {target}) != {target}
     }
 
     for (address, path), found in references.items():
