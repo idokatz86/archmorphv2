@@ -20,4 +20,4 @@ The first four cases cover capture, failure of one resource and which resources 
 
 In `mixed-and-unclear`, a storage account is expected to be unsupported when moving to AWS, for the same reason as a resource group or a Service Bus namespace: it is a wrapper, and the container inside it is what maps to a bucket. The answer was changed after its first run, and the owner approved it on 27 December 2026.
 
-The failure in the same case starts at the storage account since 29 December 2026. Before, it started at `random_id.suffix` and expected the storage account to stop. A random name is used once, when the account is created, so that answer was wrong.
+The failure in the same case starts at `aws_instance.legacy` since 29 December 2026, which nothing refers to. Before, it started at `random_id.suffix` and expected the storage account to stop. A random name is used once, when the account is created, so that answer was wrong.
