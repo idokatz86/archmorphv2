@@ -59,10 +59,15 @@ export type GraphNode = {
   evidence: Evidence;
 };
 
+export type ConnectionKind = "needs" | "sends_to" | "placed_in" | "unknown";
+const connectionKinds: ConnectionKind[] = ["needs", "sends_to", "placed_in", "unknown"];
+
 export type GraphConnection = {
   id: string;
   source: string;
   target: string;
+  kind?: ConnectionKind;
+  kind_status?: EvidenceStatus;
   evidence: Evidence;
 };
 
@@ -351,7 +356,9 @@ export function isGraph(value: unknown): value is GraphData {
   for (const item of value.connections) {
     if (
       !isRecord(item) ||
-      !hasOnlyKeys(item, ["id", "source", "target", "evidence"]) ||
+      !hasOnlyKeys(item, ["id", "source", "target", "kind", "kind_status", "evidence"]) ||
+      !(item.kind === undefined || connectionKinds.includes(item.kind as ConnectionKind)) ||
+      !(item.kind_status === undefined || statuses.includes(item.kind_status as EvidenceStatus)) ||
       typeof item.id !== "string" ||
       !item.id ||
       typeof item.source !== "string" ||

@@ -296,7 +296,7 @@ def test_failure_tool(graph: GraphInput, failure: FailureInput) -> CallToolResul
     data = result.model_dump(mode="json")
     return _result(
         f"Failure affects {result.affected_count} of {result.total} resources; "
-        f"location is unknown for {len(result.unknown)}.",
+        f"cannot tell for {len(result.unknown)}, because of an unknown location or link.",
         data,
     )
 

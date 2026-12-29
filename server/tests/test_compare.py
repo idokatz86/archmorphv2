@@ -310,3 +310,22 @@ def test_different_zones_are_changed_and_keep_written_text() -> None:
 
     assert result.nodes.changed[0].fields["zones"].before == ["us-east-1a"]
     assert result.nodes.changed[0].fields["zones"].after == ["US-EAST-1B"]
+
+
+def test_changed_link_kind_is_reported() -> None:
+    after_data = graph_data()
+    after_data["connections"][0] |= {"kind": "sends_to", "kind_status": "stated"}
+    response = TestClient(create_app()).post(
+        "/api/compare", json={"before": graph_data(), "after": after_data}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["connections"]["changed"] == [
+        {
+            "id": "web-db",
+            "fields": {
+                "kind": {"before": "needs", "after": "sends_to"},
+                "kind_status": {"before": "inferred", "after": "stated"},
+            },
+        }
+    ]

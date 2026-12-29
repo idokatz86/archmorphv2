@@ -10,6 +10,7 @@ import {
   Settings,
   ShieldAlert,
   TriangleAlert,
+  Unlink,
 } from "lucide-react";
 import type { GraphData } from "./graph";
 
@@ -17,7 +18,7 @@ export type Question = "failure" | "compromise" | "traffic";
 export type FailureType = "node" | "zone" | "region";
 
 export type FailureData = {
-  affected: { node_id: string; status: "failed" | "degraded"; path: string[] }[];
+  affected: { node_id: string; status: "failed" | "degraded" | "unreachable"; path: string[] }[];
   unknown: string[];
   total?: number;
   affected_count: number;
@@ -52,8 +53,10 @@ export type Tone = "bad" | "warn" | "good" | "info";
 export type TagKind =
   | "off"
   | "stops"
+  | "unreachable"
   | "weakened"
   | "unknownLocation"
+  | "cannotTell"
   | "takenOver"
   | "sensitive"
   | "reachable"
@@ -65,8 +68,10 @@ export type TagKind =
 export const tagInfo: Record<TagKind, { label: string; tone: Tone }> = {
   off: { label: "Off", tone: "bad" },
   stops: { label: "Stops", tone: "bad" },
+  unreachable: { label: "Cannot be reached", tone: "bad" },
   weakened: { label: "Weakened", tone: "warn" },
   unknownLocation: { label: "Unknown location", tone: "info" },
+  cannotTell: { label: "Cannot tell", tone: "info" },
   takenOver: { label: "Taken over", tone: "bad" },
   sensitive: { label: "Sensitive", tone: "bad" },
   reachable: { label: "Reachable", tone: "warn" },
@@ -79,8 +84,10 @@ export const tagInfo: Record<TagKind, { label: string; tone: Tone }> = {
 export const tagIcons: Record<TagKind, LucideIcon> = {
   off: Power,
   stops: CircleX,
+  unreachable: Unlink,
   weakened: TriangleAlert,
   unknownLocation: CircleHelp,
+  cannotTell: CircleHelp,
   takenOver: ShieldAlert,
   sensitive: Lock,
   reachable: Route,
@@ -109,7 +116,7 @@ export type Group = { title: string; lines: Line[] };
 export type Summary = {
   title: string;
   sentence: string;
-  bar?: ("stops" | "weakened" | "unknown" | "fine")[];
+  bar?: ("stops" | "unreachable" | "weakened" | "unknown" | "fine")[];
   groups: Group[];
   receivers: { id: string; name: string; reason: string }[];
   limits: string[];
@@ -165,12 +172,27 @@ export function failureSummary(
   const unknownIds = new Set(data.unknown);
   const unknown = data.unknown.filter((id) => !affectedIds.has(id));
   const location = failure.type === "zone" ? "zones are" : "region is";
+  const places = new Map(graph.nodes.map((node) => [node.id, node]));
+  // A part can also be unknown because of a link that nobody can explain.
+  const noLocation = (id: string) => {
+    const node = places.get(id);
+    return failure.type === "zone"
+      ? !node?.zones?.length
+      : failure.type === "region" && !node?.region;
+  };
   const stops: Line[] = [];
+  const unreachable: Line[] = [];
   const weakened: Line[] = [];
   for (const effect of data.affected) {
     const root = effect.path.length === 1;
     let reason: string;
-    if (!root) {
+    if (!root && effect.status === "unreachable") {
+      reason = chain(
+        effect.path.slice(0, -1).reverse().map(name),
+        "Reached through",
+        "which is reached through",
+      );
+    } else if (!root) {
       reason = chain(effect.path.slice(0, -1).reverse().map(name), "Needs", "which needs");
     } else if (failure.type === "node") {
       reason = "You switched this off";
@@ -193,22 +215,36 @@ export function failureSummary(
       tag:
         effect.status === "degraded"
           ? "weakened"
-          : root && failure.type === "node"
-            ? "off"
-            : "stops",
+          : effect.status === "unreachable"
+            ? "unreachable"
+            : root && failure.type === "node"
+              ? "off"
+              : "stops",
       path: effect.path,
     };
-    (effect.status === "failed" ? stops : weakened).push(line);
+    (effect.status === "failed"
+      ? stops
+      : effect.status === "unreachable"
+        ? unreachable
+        : weakened
+    ).push(line);
   }
+  const unexplainedLink = (id: string) =>
+    graph.connections.some((link) => link.source === id && link.kind === "unknown");
   const unknownLines: Line[] = unknown.map((id) => ({
     id,
     name: name(id),
-    reason: `Its ${location} not recorded, so it might stop too`,
+    reason: noLocation(id)
+      ? `Its ${location} not recorded, so it might stop too`
+      : unexplainedLink(id)
+        ? "The design does not say why it is linked, so it might stop too"
+        : "The design does not tell us enough, so it might stop too",
     notes: [],
-    tag: "unknownLocation",
+    tag: noLocation(id) ? "unknownLocation" : "cannotTell",
     path: [id],
   }));
   stops.sort(byDistance);
+  unreachable.sort(byDistance);
   weakened.sort(byDistance);
   unknownLines.sort(byDistance);
 
@@ -219,21 +255,28 @@ export function failureSummary(
         ? `zone ${failure.value}`
         : `region ${failure.value}`;
   const f = stops.length;
+  const r = unreachable.length;
   const d = weakened.length;
   const u = unknownLines.length;
+  const onlyLocations = unknown.every(noLocation);
   let sentence = `If ${subject} goes down, `;
-  if (!f && !d && !u) {
+  if (!f && !r && !d && !u) {
     sentence += "no part stops.";
   } else {
     sentence += `${f} of ${total} ${plural(total, "part", "parts")} ${plural(f, "stops", "stop")}`;
+    if (r && d) sentence += `, ${r} cannot be reached`;
+    else if (r) sentence += ` and ${r} cannot be reached`;
     if (d) sentence += `, and ${d} ${plural(d, "is", "are")} weakened`;
     sentence += ".";
     if (u) {
-      sentence += ` ${u} more ${plural(u, "part has", "parts have")} an unknown location, so ${plural(u, "it", "they")} might stop too.`;
+      sentence += onlyLocations
+        ? ` ${u} more ${plural(u, "part has", "parts have")} an unknown location, so ${plural(u, "it", "they")} might stop too.`
+        : ` We cannot tell for ${u} more ${plural(u, "part", "parts")}.`;
     }
   }
   const bar: NonNullable<Summary["bar"]> = [
     ...stops.map(() => "stops" as const),
+    ...unreachable.map(() => "unreachable" as const),
     ...weakened.map(() => "weakened" as const),
     ...unknownLines.map(() => "unknown" as const),
   ];
@@ -245,16 +288,21 @@ export function failureSummary(
     bar,
     groups: [
       { title: "Stops", lines: stops },
+      { title: "Cannot be reached", lines: unreachable },
       { title: "Weakened", lines: weakened },
-      { title: "Unknown location", lines: unknownLines },
+      { title: onlyLocations ? "Unknown location" : "We cannot tell", lines: unknownLines },
     ].filter((group) => group.lines.length),
     receivers: [],
     limits: [
       "Backups, copies and retries are not in the design, so this assumes there are none.",
       ...(u
-        ? ["Parts with an unknown location are listed separately. They might or might not stop."]
+        ? [
+            onlyLocations
+              ? "Parts with an unknown location are listed separately. They might or might not stop."
+              : "Parts that we cannot judge are listed separately. They might or might not stop.",
+          ]
         : []),
-      ...([...stops, ...weakened].some((line) => line.notes.length)
+      ...([...stops, ...unreachable, ...weakened].some((line) => line.notes.length)
         ? ["Some lines rely on parts or connections that were inferred, not read. They say so."]
         : []),
     ],

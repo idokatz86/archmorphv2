@@ -1,3 +1,4 @@
+from random import Random
 from time import perf_counter
 from typing import Literal
 
@@ -5,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
-from archmorph.graph import Connection, Evidence, Graph, Node, Provider
+from archmorph.graph import Connection, Evidence, Graph, LinkKind, Node, Provider
 from archmorph.stress import Failure, analyze_failure
 
 EVIDENCE = Evidence(source="test", status="observed")
@@ -318,3 +319,233 @@ def test_azure_zone_without_region_is_rejected_in_any_form() -> None:
 
     with pytest.raises(ValueError, match="Azure zone failures require a region"):
         analyze_failure(graph, Failure(type="zone", value="zone1"))
+
+
+def link(source: str, kind: LinkKind, target: str) -> Connection:
+    return edge(source, target).model_copy(
+        update={"id": f"{source}-{kind}->{target}", "kind": kind}
+    )
+
+
+def effects(graph: Graph, failure: Failure) -> list[tuple[str, str, list[str]]]:
+    result = analyze_failure(graph, failure)
+    return [(item.node_id, item.status, item.path) for item in result.affected]
+
+
+def test_unreachable_follows_requests_from_the_failed_part() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["front", "listener", "group", "app", "db", "worker"]],
+        connections=[
+            link("front", "sends_to", "listener"),
+            link("listener", "sends_to", "group"),
+            link("group", "sends_to", "app"),
+            link("app", "needs", "db"),
+            link("worker", "needs", "app"),
+        ],
+    )
+    result = analyze_failure(graph, Failure(type="node", value="listener"))
+
+    assert [(item.node_id, item.status, item.path) for item in result.affected] == [
+        ("app", "unreachable", ["listener", "group", "app"]),
+        ("front", "failed", ["listener", "front"]),
+        ("group", "unreachable", ["listener", "group"]),
+        ("listener", "failed", ["listener"]),
+    ]
+    assert (result.affected_count, result.unaffected_count) == (4, 2)
+
+
+def test_load_balancer_fails_only_when_all_targets_fail() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["front", "blue", "green", "caller"]],
+        connections=[
+            link("front", "sends_to", "blue"),
+            link("front", "sends_to", "green"),
+            link("caller", "needs", "front"),
+        ],
+    )
+    assert effects(graph, Failure(type="node", value="blue")) == [
+        ("blue", "failed", ["blue"]),
+        ("caller", "degraded", ["blue", "front", "caller"]),
+        ("front", "degraded", ["blue", "front"]),
+    ]
+    both = graph.model_copy(
+        update={"connections": [*graph.connections, link("blue", "needs", "green")]}
+    )
+    assert effects(both, Failure(type="node", value="green")) == [
+        ("blue", "failed", ["green", "blue"]),
+        ("caller", "failed", ["green", "blue", "front", "caller"]),
+        ("front", "failed", ["green", "blue", "front"]),
+        ("green", "failed", ["green"]),
+    ]
+
+
+def test_placement_fails_only_when_all_places_of_one_type_fail() -> None:
+    def part(node_id: str, kind: str) -> Node:
+        return node(node_id).model_copy(update={"kind": kind})
+
+    graph = Graph(
+        nodes=[
+            part("net", "aws_vpc"),
+            part("a", "aws_subnet"),
+            part("b", "aws_subnet"),
+            part("vm", "aws_instance"),
+        ],
+        connections=[
+            link("vm", "placed_in", "net"),
+            link("vm", "placed_in", "a"),
+            link("vm", "placed_in", "b"),
+        ],
+    )
+    assert effects(graph, Failure(type="node", value="a")) == [
+        ("a", "failed", ["a"]),
+        ("vm", "degraded", ["a", "vm"]),
+    ]
+    assert effects(graph, Failure(type="node", value="net")) == [
+        ("net", "failed", ["net"]),
+        ("vm", "failed", ["net", "vm"]),
+    ]
+
+
+def test_link_of_unknown_meaning_is_never_counted_as_unaffected() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["suffix", "archive", "app", "other", "sure"]],
+        connections=[
+            link("archive", "unknown", "suffix"),
+            link("app", "needs", "archive"),
+            link("sure", "unknown", "suffix"),
+            link("sure", "needs", "suffix"),
+        ],
+    )
+    result = analyze_failure(graph, Failure(type="node", value="suffix"))
+
+    assert [(item.node_id, item.status) for item in result.affected] == [
+        ("suffix", "failed"),
+        ("sure", "failed"),
+    ]
+    assert result.unknown == ["app", "archive"]
+    assert result.unaffected_count == 1
+
+
+def test_circles_end_and_requests_inside_a_cut_circle_cannot_reach() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["entry", "a", "b", "c", "d"]],
+        connections=[
+            link("entry", "sends_to", "a"),
+            link("a", "sends_to", "b"),
+            link("b", "sends_to", "a"),
+            link("c", "sends_to", "d"),
+            link("d", "sends_to", "c"),
+            link("c", "needs", "d"),
+        ],
+    )
+    assert effects(graph, Failure(type="node", value="entry")) == [
+        ("a", "unreachable", ["entry", "a"]),
+        ("b", "unreachable", ["entry", "a", "b"]),
+        ("entry", "failed", ["entry"]),
+    ]
+    # A circle with a sender of its own keeps a way in.
+    alive = graph.model_copy(
+        update={
+            "nodes": [*graph.nodes, node("other")],
+            "connections": [*graph.connections, link("other", "sends_to", "b")],
+        }
+    )
+    assert effects(alive, Failure(type="node", value="entry")) == [
+        ("a", "degraded", ["entry", "a"]),
+        ("entry", "failed", ["entry"]),
+    ]
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_result_does_not_depend_on_order_with_kinds(seed: int) -> None:
+    rng = Random(seed)  # noqa: S311 - a repeatable shuffle, not a secret
+    names = [f"n{i:02}" for i in range(30)]
+    kinds: list[LinkKind] = ["needs", "sends_to", "placed_in", "unknown"]
+    connections = list(
+        {(rng.choice(names), rng.choice(kinds), rng.choice(names)): None for _ in range(80)}
+    )
+    graph = Graph(
+        nodes=[node(name, zones=[rng.choice(["za", "zb"])]) for name in names],
+        connections=[
+            link(s, k, t).model_copy(update={"id": f"{s}-{k}-{t}"}) for s, k, t in connections
+        ],
+    )
+    for failure in (Failure(type="node", value="n00"), Failure(type="zone", value="za")):
+        expected = analyze_failure(graph, failure)
+        for _ in range(5):
+            shuffled = Graph(
+                nodes=rng.sample(graph.nodes, len(graph.nodes)),
+                connections=rng.sample(graph.connections, len(graph.connections)),
+            )
+            assert analyze_failure(shuffled, failure) == expected
+        for item in expected.affected:
+            assert item.path[-1] == item.node_id
+
+
+def test_large_graph_with_every_kind_finishes_quickly() -> None:
+    kinds: list[LinkKind] = ["needs", "sends_to", "placed_in", "unknown"]
+    nodes = [node(f"n{i:04}") for i in range(2000)]
+    connections = [
+        link(f"n{i:04}", kinds[(i + j) % 4], f"n{(i * 7 + j * 13 + 1) % 2000:04}").model_copy(
+            update={"id": f"{i}-{j}"}
+        )
+        for i in range(2000)
+        for j in range(3)
+    ][:5000]
+    graph = Graph(nodes=nodes, connections=connections)
+    start = perf_counter()
+    for value in ("n0000", "n0001", "n1999"):
+        analyze_failure(graph, Failure(type="node", value=value))
+    assert perf_counter() - start < 5
+
+
+def test_paths_behind_a_failed_sender_begin_at_that_sender() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["cert", "front", "app", "inner", "other"]],
+        connections=[
+            link("front", "needs", "cert"),
+            link("front", "sends_to", "app"),
+            link("app", "sends_to", "inner"),
+            link("other", "sends_to", "inner"),
+        ],
+    )
+    assert effects(graph, Failure(type="node", value="cert")) == [
+        ("app", "unreachable", ["front", "app"]),
+        ("cert", "failed", ["cert"]),
+        ("front", "failed", ["cert", "front"]),
+        ("inner", "degraded", ["front", "app", "inner"]),
+    ]
+
+
+def test_a_part_that_lost_one_way_in_still_works_for_what_relies_on_it() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["public", "internal", "app", "worker", "opaque"]],
+        connections=[
+            link("public", "sends_to", "app"),
+            link("internal", "sends_to", "app"),
+            link("worker", "needs", "app"),
+            link("opaque", "unknown", "app"),
+        ],
+    )
+    result = analyze_failure(graph, Failure(type="node", value="public"))
+
+    assert [(item.node_id, item.status, item.path) for item in result.affected] == [
+        ("app", "degraded", ["public", "app"]),
+        ("public", "failed", ["public"]),
+    ]
+    assert result.unknown == []
+    assert result.unaffected_count == 3
+
+
+def test_a_link_of_unknown_meaning_to_an_unreachable_part_is_not_uncertain() -> None:
+    graph = Graph(
+        nodes=[node(name) for name in ["front", "app", "opaque"]],
+        connections=[link("front", "sends_to", "app"), link("opaque", "unknown", "app")],
+    )
+    result = analyze_failure(graph, Failure(type="node", value="front"))
+
+    assert [(item.node_id, item.status) for item in result.affected] == [
+        ("app", "unreachable"),
+        ("front", "failed"),
+    ]
+    assert result.unknown == []
