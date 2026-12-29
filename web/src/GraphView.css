@@ -739,6 +739,20 @@ p.part-product {
   overflow-wrap: anywhere;
 }
 
+.graph-integrated-panel .correct-options label {
+  font-weight: 400;
+}
+
+.graph-integrated-panel .correct-options input,
+.correct-part .correct-options input {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
 .correct-options label:has(input:checked) {
   background: var(--color-badge);
 }

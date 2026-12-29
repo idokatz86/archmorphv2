@@ -1622,3 +1622,112 @@ test("Zoom to fit shows every part of a tall system", async ({ page }) => {
     )
     .toBe(31);
 });
+
+test("a part read wrongly is corrected, used by tests, saved, undone and redone", async ({
+  page,
+}) => {
+  await showWebShop(page);
+  await createNewVersion(page);
+  await versions(page).getByRole("button", { name: "Original" }).click();
+  const shop = node(page, "aws_ecs_service.shop");
+  await shop.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Correct this" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
+  await page.getByRole("textbox", { name: "Name" }).fill("Storefront");
+  await page.getByLabel("Search products").fill("lambda");
+  await page.getByRole("radio", { name: "AWS Lambda" }).focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("Chosen: AWS Lambda")).toBeVisible();
+  await page.getByRole("button", { name: "Save correction" }).focus();
+  await page.keyboard.press("Enter");
+
+  const panel = page.locator(".node-details");
+  await expect(page.getByRole("heading", { level: 3, name: "Storefront" })).toBeFocused();
+  await expect(panel).toContainText("Stated by you.");
+  await expect(panel).toContainText("Read before as Shop, Amazon ECS");
+  await expect(panel).toContainText("aws_ecs_service.shop");
+  await expect(panel.locator(".part-product").first()).toContainText("AWS Lambda");
+  await expect(page.getByRole("status").filter({ hasText: "Corrected Storefront." })).toHaveText(
+    /The new version was removed/,
+  );
+  await expect(versions(page)).toHaveCount(0);
+
+  await tools(page).getByRole("button", { name: "Test" }).click();
+  await page.getByRole("button", { name: question.failure }).click();
+  await pickPart(page, "Storefront");
+  await expect(page.getByRole("heading", { name: /^If Storefront goes down/ })).toBeVisible();
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const saved = JSON.parse((await readFile((await (await download).path()) as string)).toString());
+  expect(saved.corrections).toEqual({
+    "aws_ecs_service.shop": { name: "Storefront", kind: "aws_lambda_function" },
+  });
+  const reading = saved.original.nodes.find(
+    (part: { id: string }) => part.id === "aws_ecs_service.shop",
+  );
+  expect(reading).toMatchObject({ name: "shop", kind: "aws_ecs_service" });
+  expect(reading.evidence.status).toBe("observed");
+
+  // A correction makes the answer out of date: it is cleared, not shown as current.
+  await page.locator("body").click({ position: { x: 5, y: 400 } });
+  await page.keyboard.press("Control+z");
+  await expect(page.getByRole("heading", { name: /^If Storefront goes down/ })).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Correction undone." })).toHaveText(
+    /Earlier test answers were cleared/,
+  );
+  await expect(shop).toContainText(/shop/i);
+  await page.keyboard.press("Control+Shift+z");
+  await expect(shop).toContainText("Storefront");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(shop).not.toContainText("Storefront");
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(shop).toContainText("Storefront");
+
+  const open = async (design: unknown) =>
+    page.getByLabel("Open design").setInputFiles({
+      name: "design.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(design)),
+    });
+  page.on("dialog", (dialog) => dialog.accept());
+  const { corrections: _, ...older } = saved;
+  await open(older);
+  await expect(page.getByText("Design opened.")).toBeVisible();
+  await expect(shop).not.toContainText("Storefront");
+  await open({ ...saved, corrections: { missing: { name: "X", kind: "unknown" } } });
+  await expect(page.getByRole("alert")).toContainText("invalid data");
+  await open(saved);
+  await expect(shop).toContainText("Storefront");
+  await shop.click();
+  await page.getByRole("button", { name: "Undo correction" }).click();
+  await expect(page.getByRole("heading", { level: 3, name: "Shop" })).toBeFocused();
+  await expect(page.locator(".node-details")).toContainText("Read from your input.");
+});
+
+test("a part is corrected to something else on a 320 pixel phone", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await showWebShop(page);
+  await openMenuItem(page, "View as a list");
+  await page.getByRole("button", { name: "Orders", exact: true }).click();
+  await page.getByRole("button", { name: "Correct this" }).click();
+  await page.getByRole("radio", { name: "Something else" }).check();
+  await page.getByRole("textbox", { name: "Name" }).fill("");
+  await page.getByRole("button", { name: "Save correction" }).click();
+  await expect(page.getByText("Enter a name for this part.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
+  await page.getByRole("textbox", { name: "Name" }).fill("Ledger");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: testInfo.outputPath("correct-320.png") });
+  await page.getByRole("button", { name: "Save correction" }).click();
+  await expect(page.locator(".node-details")).toContainText("Read before as Orders");
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: testInfo.outputPath("corrected-320.png") });
+});

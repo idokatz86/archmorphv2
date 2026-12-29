@@ -307,7 +307,7 @@ export function Workspace({
           <Save size={18} aria-hidden="true" /> Save
         </button>
         <button className="primary" type="button" onClick={() => show("export")}>
-          <Download size={18} aria-hidden="true" /> Export
+          <Download size={18} aria-hidden="true" /> <span className="export-label">Export</span>
         </button>
       </div>
       <nav className="workspace-dock" aria-label="System tools">
