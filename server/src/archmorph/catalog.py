@@ -187,21 +187,34 @@ KEEPS: frozenset[CapabilityName] = frozenset(
     {"queue", "publish_subscribe_topic", "event_stream", "object_storage", "file_storage"}
 )
 
+# Products without a capability that also hold messages, or try again until they arrive.
+# A scheduler or a live connection, such as SignalR, holds nothing and is left out.
+KEEPING_TYPES = frozenset(
+    {
+        "aws_cloudwatch_event_bus",
+        "aws_cloudwatch_event_rule",
+        "aws_kinesis_firehose_delivery_stream",
+        "aws_mq_broker",
+        "aws_msk_cluster",
+        "aws_msk_serverless_cluster",
+        "azurerm_eventgrid_system_topic",
+        "azurerm_eventgrid_topic",
+        "azurerm_eventhub_namespace",
+        "azurerm_servicebus_namespace",
+        "azurerm_servicebus_subscription",
+        "azurerm_storage_queue",
+        "google_eventarc_trigger",
+        "google_pubsub_subscription",
+    }
+)
+
 
 def keeps_what_it_gets(terraform_type: str) -> bool:
     """True for a part that stores messages or files, whoever reads them and whenever."""
     capability = lookup_terraform_type(terraform_type)
     if capability is not None:
         return capability.name in KEEPS
-    return terraform_type in _MESSAGE_TYPES
-
-
-_MESSAGE_TYPES = frozenset(
-    terraform_type
-    for product in catalog.products
-    if product.kind == "messages"
-    for terraform_type in product.terraform_types
-)
+    return terraform_type in KEEPING_TYPES
 
 
 @router.get("/api/catalog")

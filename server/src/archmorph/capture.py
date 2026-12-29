@@ -1343,9 +1343,23 @@ def _links(
                 targets[item[0]] = item
         return list(targets.values())
 
+    # A joining part whose other side is not in the files keeps ordinary links.
+    named = {
+        key: {item[0] for item in found}
+        for key, found in references.items()
+        if link_rules.joins(types[key[0]])
+    }
+    joining = {
+        address
+        for (address, path), targets in named.items()
+        for target in targets
+        for rule in link_rules.rules(types[address], path, types[target])
+        if rule.via and (named.get((address, rule.via)) or {target}) != {target}
+    }
+
     for (address, path), found in references.items():
         source_type = types[address]
-        if link_rules.joins(source_type):
+        if address in joining:
             for item in first(found):
                 for rule in link_rules.rules(source_type, path, types[item[0]]):
                     for other in first(references.get((address, rule.via), [])):
@@ -1580,9 +1594,11 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
             )
         )
         folder = filename.rsplit("/", 1)[0] if "/" in filename else ""
+        record_type = _literal(_value(attrs["type"]))[1] if "type" in attrs else None
         for path, attr, bound in _paths(body):
             if path == "provider":
                 continue
+            path = link_rules.rule_path(kind, path, record_type)
             try:
                 references = _reference_lines(attr, filename, bound)
             except RecursionError as exc:
