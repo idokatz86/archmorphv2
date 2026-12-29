@@ -39,6 +39,7 @@ Two parts can be linked for different reasons, and the reason decides what happe
 | `unknown` | Something refers to something else, and we do not know why | The source is listed under "we cannot tell", and so is what needs it | Nothing |
 
 - **A part that cannot be reached still works.** Other parts that call it directly are not affected. So reachability is calculated last and never changes who fails.
+- **A queue, topic, stream or file storage keeps what it gets.** When a receiver stops, the messages wait and the sender does not notice. So for these sources, a `sends_to` target that fails changes nothing.
 - When several results meet, the worst counts: failed, unreachable, weakened. A certain result counts before "we cannot tell".
 - A weakened target weakens its source.
 - Attackers and traffic follow `needs` and `sends_to`, never `placed_in`. What lies behind an `unknown` link is listed as possible.

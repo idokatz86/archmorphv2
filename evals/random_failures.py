@@ -7,7 +7,8 @@ import random
 from typing import Any
 
 HOLDERS = ("aws_subnet", "aws_vpc")
-KINDS = (*HOLDERS, "aws_lb", "aws_ecs_service", "aws_db_instance")
+KEEPS = ("aws_sqs_queue", "aws_s3_bucket")
+KINDS = (*HOLDERS, *KEEPS, "aws_lb", "aws_ecs_service", "aws_db_instance")
 OK, WEAK, DOWN = 0, 1, 2
 
 Link = tuple[str, str, str]
@@ -26,7 +27,7 @@ def health(nodes: dict[str, str], links: list[Link], failed: str) -> dict[str, i
                     worst = max(worst, state[target])
                 elif source == node and kind == "placed_in":
                     groups.setdefault(nodes[target], set()).add(target)
-                elif source == node and kind == "sends_to":
+                elif source == node and kind == "sends_to" and nodes[node] not in KEEPS:
                     groups.setdefault("requests", set()).add(target)
             for group in groups.values():
                 states = [state[n] for n in group]

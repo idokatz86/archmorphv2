@@ -2,6 +2,7 @@ import pytest
 
 from archmorph.capture import CaptureError, capture_terraform
 from archmorph.link_rules import MAX_NAME, RULES, _rules_for
+from archmorph.stress import Failure, analyze_failure
 
 
 def links(text: str) -> set[tuple[str, str, str, str]]:
@@ -378,6 +379,165 @@ resource "aws_sns_topic_subscription" "send" {
     )
     [link] = graph.connections
     assert (link.kind, link.evidence.source) == ("sends_to", "main.tf:7")
+
+
+def kinds(text: str) -> set[tuple[str, str, str]]:
+    return {(source, kind, target) for source, kind, target, _ in links(text)}
+
+
+def test_an_http_api_sends_requests_through_its_route_to_the_function() -> None:
+    assert kinds("""
+resource "aws_apigatewayv2_api" "shop" {}
+resource "aws_apigatewayv2_route" "pay" {
+  api_id = aws_apigatewayv2_api.shop.id
+  target = "integrations/${aws_apigatewayv2_integration.pay.id}"
+}
+resource "aws_apigatewayv2_integration" "pay" {
+  api_id          = aws_apigatewayv2_api.shop.id
+  integration_uri = aws_lambda_function.pay.invoke_arn
+}
+resource "aws_lambda_function" "pay" {}
+""") == {
+        ("aws_apigatewayv2_api.shop", "sends_to", "aws_apigatewayv2_route.pay"),
+        ("aws_apigatewayv2_route.pay", "sends_to", "aws_apigatewayv2_integration.pay"),
+        ("aws_apigatewayv2_integration.pay", "sends_to", "aws_lambda_function.pay"),
+    }
+
+
+def test_one_broken_function_does_not_weaken_the_other_routes_of_a_rest_api() -> None:
+    text = 'resource "aws_api_gateway_rest_api" "shop" {}\n'
+    for name in ("pay", "find"):
+        text += f"""
+resource "aws_api_gateway_resource" "{name}" {{
+  rest_api_id = aws_api_gateway_rest_api.shop.id
+  parent_id   = aws_api_gateway_rest_api.shop.root_resource_id
+}}
+resource "aws_api_gateway_method" "{name}" {{
+  rest_api_id = aws_api_gateway_rest_api.shop.id
+  resource_id = aws_api_gateway_resource.{name}.id
+}}
+resource "aws_api_gateway_integration" "{name}" {{
+  rest_api_id = aws_api_gateway_rest_api.shop.id
+  resource_id = aws_api_gateway_resource.{name}.id
+  http_method = aws_api_gateway_method.{name}.http_method
+  uri         = aws_lambda_function.{name}.invoke_arn
+}}
+resource "aws_lambda_function" "{name}" {{}}
+"""
+    graph = capture_terraform({"main.tf": text})
+    result = analyze_failure(graph, Failure(type="node", value="aws_lambda_function.pay"))
+    assert {effect.node_id: effect.status for effect in result.affected} == {
+        "aws_lambda_function.pay": "failed",
+        "aws_api_gateway_integration.pay": "failed",
+        "aws_api_gateway_method.pay": "failed",
+        "aws_api_gateway_resource.pay": "failed",
+        "aws_api_gateway_rest_api.shop": "degraded",
+    }
+    assert result.unknown == []
+
+
+def test_a_name_and_a_content_network_send_requests_to_what_is_behind_them() -> None:
+    assert kinds("""
+resource "aws_route53_zone" "shop" {}
+resource "aws_route53_record" "www" {
+  zone_id = aws_route53_zone.shop.zone_id
+  alias { name = aws_cloudfront_distribution.shop.domain_name }
+}
+resource "aws_cloudfront_distribution" "shop" {
+  origin { domain_name = aws_s3_bucket.pages.bucket_regional_domain_name }
+}
+resource "aws_s3_bucket" "pages" {}
+""") == {
+        ("aws_route53_record.www", "placed_in", "aws_route53_zone.shop"),
+        ("aws_route53_record.www", "sends_to", "aws_cloudfront_distribution.shop"),
+        ("aws_cloudfront_distribution.shop", "sends_to", "aws_s3_bucket.pages"),
+    }
+
+
+def test_the_older_names_of_aws_load_balancers_follow_the_same_rules() -> None:
+    assert kinds("""
+resource "aws_alb" "front" {}
+resource "aws_alb_listener" "https" {
+  load_balancer_arn = aws_alb.front.arn
+  default_action { target_group_arn = aws_alb_target_group.shop.arn }
+}
+resource "aws_alb_target_group" "shop" {}
+resource "aws_alb_target_group_attachment" "shop" {
+  target_group_arn = aws_alb_target_group.shop.arn
+  target_id        = aws_instance.shop.id
+}
+resource "aws_instance" "shop" {}
+""") == {
+        ("aws_alb.front", "sends_to", "aws_alb_listener.https"),
+        ("aws_alb_listener.https", "sends_to", "aws_alb_target_group.shop"),
+        ("aws_alb_target_group.shop", "sends_to", "aws_instance.shop"),
+    }
+
+
+def test_events_are_sent_from_the_rule_the_bucket_and_the_topic() -> None:
+    assert kinds("""
+resource "aws_cloudwatch_event_rule" "night" {}
+resource "aws_cloudwatch_event_target" "night" {
+  rule = aws_cloudwatch_event_rule.night.name
+  arn  = aws_lambda_function.report.arn
+}
+resource "aws_lambda_function" "report" {}
+resource "aws_s3_bucket" "files" {}
+resource "aws_s3_bucket_notification" "files" {
+  bucket = aws_s3_bucket.files.id
+  lambda_function { lambda_function_arn = aws_lambda_function.report.arn }
+}
+resource "google_pubsub_topic" "paid" {}
+resource "google_pubsub_subscription" "paid" {
+  topic = google_pubsub_topic.paid.id
+  push_config { push_endpoint = google_cloud_run_v2_service.mail.uri }
+}
+resource "google_cloud_run_v2_service" "mail" {}
+""") == {
+        ("aws_cloudwatch_event_rule.night", "sends_to", "aws_lambda_function.report"),
+        ("aws_s3_bucket.files", "sends_to", "aws_lambda_function.report"),
+        ("google_pubsub_topic.paid", "sends_to", "google_pubsub_subscription.paid"),
+        ("google_pubsub_subscription.paid", "sends_to", "google_cloud_run_v2_service.mail"),
+    }
+
+
+def test_azure_gateways_send_requests_to_the_apps_behind_them() -> None:
+    assert kinds("""
+resource "azurerm_application_gateway" "front" {
+  backend_address_pool { fqdns = [azurerm_linux_web_app.shop.default_hostname] }
+}
+resource "azurerm_linux_web_app" "shop" {}
+resource "azurerm_api_management" "apis" {}
+resource "azurerm_api_management_api" "orders" {
+  api_management_name = azurerm_api_management.apis.name
+  service_url         = "https://${azurerm_linux_web_app.shop.default_hostname}"
+}
+""") == {
+        ("azurerm_application_gateway.front", "sends_to", "azurerm_linux_web_app.shop"),
+        ("azurerm_api_management.apis", "sends_to", "azurerm_api_management_api.orders"),
+        ("azurerm_api_management_api.orders", "sends_to", "azurerm_linux_web_app.shop"),
+    }
+
+
+def test_a_broken_reader_does_not_stop_the_shop_that_publishes() -> None:
+    graph = capture_terraform(
+        {
+            "main.tf": """resource "google_pubsub_topic" "paid" {}
+resource "google_pubsub_subscription" "paid" {
+  topic = google_pubsub_topic.paid.id
+  push_config { push_endpoint = google_cloud_run_v2_service.mail.uri }
+}
+resource "google_cloud_run_v2_service" "mail" {}
+resource "google_cloud_run_v2_service" "shop" {
+  template { topic = google_pubsub_topic.paid.id }
+}
+"""
+        }
+    )
+    failure = Failure(type="node", value="google_cloud_run_v2_service.mail")
+    result = analyze_failure(graph, failure)
+    assert [effect.node_id for effect in result.affected] == ["google_cloud_run_v2_service.mail"]
+    assert result.unknown == []
 
 
 def test_a_very_long_path_is_not_kept_in_memory() -> None:
