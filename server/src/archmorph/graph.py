@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+from collections import deque
 from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Self
 
@@ -241,3 +242,37 @@ def check_size(graph: Graph) -> None:
         raise ValueError(
             _limit("A design", MAX_CONNECTIONS, "links", len(graph.connections)).message()
         )
+
+
+def follow_requests(graph: Graph, start: str) -> tuple[dict[str, str | None], list[str]]:
+    """Follow ``needs`` and ``sends_to`` from source to target, never ``placed_in``.
+
+    Returns the parent of every part that is reached for certain, in the order they are
+    reached: shortest path first, ties broken by ID. Also returns the sorted IDs of the
+    parts that can be reached only through a link of ``unknown`` meaning.
+    """
+    certain: dict[str, set[str]] = {}
+    unclear: dict[str, set[str]] = {}
+    for link in graph.connections:
+        if link.kind != "placed_in":
+            unclear.setdefault(link.source, set()).add(link.target)
+        if link.kind in {"needs", "sends_to"}:
+            certain.setdefault(link.source, set()).add(link.target)
+
+    parents: dict[str, str | None] = {start: None}
+    pending = deque([start])
+    while pending:
+        current = pending.popleft()
+        for target in sorted(certain.get(current, ())):
+            if target not in parents:
+                parents[target] = current
+                pending.append(target)
+
+    possible: set[str] = set()
+    stack = list(parents)
+    while stack:
+        for target in unclear.get(stack.pop(), ()):
+            if target not in parents and target not in possible:
+                possible.add(target)
+                stack.append(target)
+    return parents, sorted(possible)

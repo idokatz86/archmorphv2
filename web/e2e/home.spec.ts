@@ -111,6 +111,7 @@ test("wraps long test results and receiver buttons on narrow screens", async ({ 
     route.fulfill({
       json: {
         multiplier: 2,
+        possible: [],
         assumption: id,
         affected: [
           {
@@ -182,7 +183,7 @@ test("asks all three test questions against the server", async ({ page }, testIn
   ).toBeVisible();
   await expect(panel.getByRole("region", { name: "Holds something sensitive" })).toBeVisible();
   await panel.getByText("What this does not check").click();
-  await expect(panel.getByText("Reach is based on dependencies only.")).toBeVisible();
+  await expect(panel.getByText(/^Reach follows requests and needs/)).toBeVisible();
   await expect(node(page, "aws_ecs_service.shop").locator(".part-tag")).toHaveText("Taken over");
   await shot("compromise");
 

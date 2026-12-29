@@ -32,7 +32,7 @@ export type Reach = {
   crosses_tool_gateway: boolean;
   crosses_approval_step: boolean;
 };
-export type CompromiseData = { reachable: Reach[]; limits: string[] };
+export type CompromiseData = { reachable: Reach[]; possible: string[]; limits: string[] };
 export type TrafficEffect = {
   node_id: string;
   path: string[];
@@ -42,7 +42,12 @@ export type TrafficEffect = {
   buffer_warning: string | null;
   possible_receivers: { node_id: string; depends_on: string }[];
 };
-export type TrafficData = { affected: TrafficEffect[]; assumption: string; multiplier: number };
+export type TrafficData = {
+  affected: TrafficEffect[];
+  possible: string[];
+  assumption: string;
+  multiplier: number;
+};
 
 export type Answer =
   | { kind: "failure"; data: FailureData; failure: { type: FailureType; value: string } }
@@ -153,6 +158,25 @@ function inferred(graph: GraphData, path: string[]) {
   });
 }
 
+const unexplainedLinkReason = "The design does not say why it is linked";
+
+function cannotTell(count: number) {
+  return ` We cannot tell for ${count} more ${plural(count, "part", "parts")}.`;
+}
+
+// Parts reached only through a link of unknown meaning, listed apart from the certain results.
+function cannotTellGroup(name: (id: string) => string, ids: string[], outcome: string): Group {
+  const lines: Line[] = ids.map((id) => ({
+    id,
+    name: name(id),
+    reason: `${unexplainedLinkReason}, so ${outcome}`,
+    notes: [],
+    tag: "cannotTell",
+    path: [id],
+  }));
+  return { title: "We cannot tell", lines: lines.sort(byDistance) };
+}
+
 function byDistance(a: Line, b: Line) {
   return a.path.length - b.path.length || a.name.localeCompare(b.name);
 }
@@ -237,7 +261,7 @@ export function failureSummary(
     reason: noLocation(id)
       ? `Its ${location} not recorded, so it might stop too`
       : unexplainedLink(id)
-        ? "The design does not say why it is linked, so it might stop too"
+        ? `${unexplainedLinkReason}, so it might stop too`
         : "The design does not tell us enough, so it might stop too",
     notes: [],
     tag: noLocation(id) ? "unknownLocation" : "cannotTell",
@@ -271,7 +295,7 @@ export function failureSummary(
     if (u) {
       sentence += onlyLocations
         ? ` ${u} more ${plural(u, "part has", "parts have")} an unknown location, so ${plural(u, "it", "they")} might stop too.`
-        : ` We cannot tell for ${u} more ${plural(u, "part", "parts")}.`;
+        : cannotTell(u);
     }
   }
   const bar: NonNullable<Summary["bar"]> = [
@@ -367,6 +391,7 @@ export function compromiseSummary(graph: GraphData, start: string, data: Comprom
       sentence += ` ${u} ${plural(u, "is", "are")} of unknown type, so ${plural(u, "it", "they")} might too.`;
     }
   }
+  if (data.possible.length) sentence += cannotTell(data.possible.length);
   const group = (title: string, entries: Reach[]) => ({ title, lines: entries.map(line) });
   return {
     title: "Attack test",
@@ -385,6 +410,7 @@ export function compromiseSummary(graph: GraphData, start: string, data: Comprom
         "Nothing sensitive found",
         others.filter((entry) => !["sensitive", "unknown"].includes(entry.sensitivity)),
       ),
+      cannotTellGroup(name, data.possible, "an attacker might reach it too"),
     ].filter((item) => item.lines.length),
     receivers: [],
     limits: data.limits,
@@ -453,6 +479,7 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
   if (unknown) {
     sentence += ` ${unknown} ${plural(unknown, "part is", "parts are")} of unknown type and ${plural(unknown, "was", "were")} not checked.`;
   }
+  if (data.possible.length) sentence += cannotTell(data.possible.length);
   const receivers = new Map<string, { id: string; name: string; reason: string }>();
   for (const effect of data.affected) {
     for (const receiver of effect.possible_receivers) {
@@ -468,9 +495,13 @@ export function trafficSummary(graph: GraphData, start: string, data: TrafficDat
   return {
     title: "Traffic test",
     sentence,
-    groups: trafficGroups
-      .map((group) => ({ title: group.title, lines: lines.get(group.status) ?? [] }))
-      .filter((group) => group.lines.length),
+    groups: [
+      ...trafficGroups.map((group) => ({
+        title: group.title,
+        lines: lines.get(group.status) ?? [],
+      })),
+      cannotTellGroup(name, data.possible, "it might get this traffic too"),
+    ].filter((group) => group.lines.length),
     receivers: [...receivers.values()].sort((a, b) => a.name.localeCompare(b.name)),
     limits: [data.assumption],
   };
