@@ -110,11 +110,16 @@ def picture(
             f"{_short(product(node), 29)}</text>"
             f"{flag if node_id == worst else ''}</g>"
         )
+    others = len(graph.nodes) - len(nodes)
+    note = ""
+    if others:
+        parts = "1 other part is" if others == 1 else f"{others:,} other parts are"
+        note = f'<p class="small">{parts} not in the picture. The table has every part.</p>'
     width = 8 + PER_ROW * (WIDTH + GAP_X)
     height = FLAG + len(rows) * (HEIGHT + GAP_Y) - GAP_Y + 4
     return (
         f'<div class="picture"><svg xmlns="http://www.w3.org/2000/svg" role="img" '
-        f'aria-label="The parts of the system and their links. The table at the end lists them." '
+        f'aria-label="The linked parts of the system. The end of this report lists the links as text." '
         f'width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
-        f"{''.join(lines)}{''.join(boxes)}</svg></div>"
+        f"{''.join(lines)}{''.join(boxes)}</svg>{note}</div>"
     )

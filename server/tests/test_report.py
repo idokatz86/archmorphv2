@@ -2,6 +2,7 @@ import time
 from html.parser import HTMLParser
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
@@ -154,13 +155,13 @@ def test_a_design_of_the_largest_size_is_written_in_time() -> None:
         for n in range(2000)
     ]
     links = [
-        {"id": f"l{n}", "source": f"n{n}", "target": f"n{(n * 7 + 1) % 2000}", "evidence": evidence}
-        for n in range(2000)
+        {"id": f"l{n}", "source": f"n{n + 1}", "target": f"n{n}", "evidence": evidence}
+        for n in range(1999)
     ]
     graph = Graph.model_validate({"nodes": nodes, "connections": links})
     start = time.perf_counter()
     report = _Page(write_report(ReportRequest(graph=graph, target_cloud="azure")))
-    assert time.perf_counter() - start < 20
+    assert time.perf_counter() - start < 6
     assert "We tested the 200 parts with the most links, out of 2,000." in report.text
     assert "svg" not in report.tags
 
@@ -215,6 +216,9 @@ def test_open_points_that_are_not_shown_still_count() -> None:
     text = text_of([part("a", region="eu-west-1", settings=[])], warnings=warnings)
     assert "200 open points could change this answer." in text
     assert "And 180 warnings from reading the files." in text
+    nodes = [part("a", region="eu-west-1", settings=[])]
+    text = text_of(nodes, warnings=warnings, warning_count=250)
+    assert "250 open points could change this answer." in text
     assert "For 1 part we have no settings" in text_of([part("a", region="eu-west-1")])
 
 
@@ -232,3 +236,34 @@ def test_a_move_says_what_to_set_again_and_for_which_part() -> None:
     text = text_of(nodes, target_cloud="aws")
     assert "Choose a place for every part that moves." in text
     assert "backup retention of Orders; encryption of Orders and Users; engine of Orders" in text
+
+
+@pytest.mark.parametrize("address", ["0.0.0.0/0", "::/0", "0:0:0:0:0:0:0:0/0", "*", "Internet"])
+def test_every_way_to_write_all_addresses_is_the_internet(address: str) -> None:
+    rule = {"name": "inbound_rule", "value": address, "ports": "all", "source": "main.tf:2"}
+    text = text_of([part("web", settings=[rule])])
+    assert "1 part is open to the internet: Web (all ports)." in text
+    closed = rule | {"value": "10.0.0.0/8"}
+    assert "We found nothing that is open" in text_of([part("web", settings=[closed])])
+
+
+def test_a_blank_place_does_not_stop_the_report() -> None:
+    assert "1 more place was not tested." in text_of([part("a", region="  ")])
+
+
+def test_a_link_that_was_worked_out_says_so() -> None:
+    link = {"id": "l", "source": "front", "target": "shop", "kind": "sends_to"}
+    evidence = {"source": "picture.png: arrow", "status": "inferred"}
+    data = {"nodes": [part("front"), part("shop")], "connections": [link | {"evidence": evidence}]}
+    text = _Page(write_report(ReportRequest(graph=Graph.model_validate(data)))).text
+    assert "Front stops: it sends requests to Shop (worked out, not read) [1]." in text
+    assert "1 link was worked out, not read. A person should confirm this." in text
+
+
+def test_the_picture_says_what_it_leaves_out_and_the_links_are_text() -> None:
+    evidence = {"source": "main.tf:5", "status": "observed"}
+    link = {"id": "l", "source": "shop", "target": "db", "evidence": evidence}
+    data = {"nodes": [part("shop"), part("db"), part("alone")], "connections": [link]}
+    text = _Page(write_report(ReportRequest(graph=Graph.model_validate(data)))).text
+    assert "1 other part is not in the picture." in text
+    assert "Shop needs Db [" in text[text.index("How the parts are linked") :]

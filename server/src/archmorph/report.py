@@ -7,6 +7,7 @@ import html
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from datetime import date
+from ipaddress import ip_network
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -28,7 +29,8 @@ MAX_PLACES = 20
 SHOWN_FAILURES = 10
 SHOWN_REASONS = 12
 SHOWN_ITEMS = 20
-INTERNET = {"0.0.0.0/0", "::/0", "*", "internet", "any"}
+SHOWN_LINKS = 200
+INTERNET = {"*", "internet", "any"}
 # These hold or allow other parts. They do not stop by themselves, so they are not tested.
 _HOLDERS = {"virtual_network", "subnet", "network_firewall", "workload_identity"}
 _HOLDER_TYPES = {"azurerm_resource_group", "aws_db_subnet_group", "aws_db_parameter_group"}
@@ -46,6 +48,9 @@ class ReportRequest(BaseModel):
         default_factory=list,
         max_length=200,
         description="What could not be read, as returned when the design was read.",
+    )
+    warning_count: int | None = Field(
+        default=None, ge=0, description="How many warnings there were, when not all are given."
     )
 
 
@@ -75,6 +80,16 @@ def _and(items: list[str]) -> str:
 
 def _text(value: str) -> str:
     return html.escape(visible(value))
+
+
+def _is_internet(address: str) -> bool:
+    """True for every way to write all addresses, such as ``0.0.0.0/0`` or ``::/0``."""
+    if address.lower() in INTERNET:
+        return True
+    try:
+        return ip_network(address, strict=False).prefixlen == 0
+    except ValueError:
+        return False
 
 
 def _is_link(source: str) -> bool:
@@ -165,13 +180,36 @@ class _Writer:
             words = (
                 "requests come through" if effect.status == "unreachable" else "it lost a way in:"
             )
-            return f"{words} {name}{self.sources.cite(k.evidence.source for k in forward)}"
+            return f"{words} {name}{self.proof(forward)}"
         verbs = {"needs": "needs", "sends_to": "sends requests to", "placed_in": "runs in"}
         used = [link for link in backward if link.kind in verbs]
         verb = verbs.get(used[0].kind, "is linked to") if used else "is linked to"
-        return f"it {verb} {name}{self.sources.cite(link.evidence.source for link in used[:1])}"
+        return f"it {verb} {name}{self.proof(used[:1])}"
 
-    def failure_details(self, node_id: str, result: FailureResult) -> str:
+    def proof(self, links: list[Connection]) -> str:
+        """Cite the links, and say so when one was worked out instead of read."""
+        note = " (worked out, not read)" if any(_worked_out(k) for k in links) else ""
+        return note + self.sources.cite(link.evidence.source for link in links)
+
+    def link_list(self) -> str:
+        """Write the links as text, also for those who cannot see the picture."""
+        verbs = {
+            "needs": "needs",
+            "sends_to": "sends requests to",
+            "placed_in": "runs in",
+            "unknown": "is linked to",
+        }
+        links = self.graph.connections
+        items = [
+            f"<li>{self.name(k.source)} {verbs[k.kind]} {self.name(k.target)}{self.proof([k])}</li>"
+            for k in links[:SHOWN_LINKS]
+        ]
+        if len(links) > SHOWN_LINKS:
+            items.append(f"<li>And {_count(len(links) - SHOWN_LINKS, 'more', 'more')}.</li>")
+        return f"<h3>How the parts are linked</h3><ul>{''.join(items)}</ul>" if items else ""
+
+    def failure_details(self, node_id: str) -> str:
+        result = analyze_failure(self.graph, Failure(type="node", value=node_id))
         words = {"failed": "stops", "unreachable": "cannot be reached", "degraded": "is weakened"}
         order = list(words)
         effects = sorted(
@@ -211,7 +249,7 @@ class _Writer:
                 if setting.name == "public_access" and value is True:
                     found.append((node.id, "public access is on", setting.source))
                 elif isinstance(value, str) and setting.name == "inbound_rule":
-                    if value.lower() in INTERNET:
+                    if _is_internet(value):
                         ports = setting.ports or "ports that are not known"
                         where = "all ports" if ports == "all" else f"port {ports}"
                         found.append((node.id, where if setting.ports else ports, setting.source))
@@ -231,9 +269,9 @@ class _Writer:
                 named.add((kind, value))
                 if len(found) == MAX_PLACES:
                     continue
-                failure = Failure.model_validate({"type": kind.lower(), "value": value})
                 try:
-                    found[(kind, value)] = analyze_failure(self.graph, failure)
+                    failure = Failure.model_validate({"type": kind.lower(), "value": value})
+                    found[(kind, value)] = analyze_failure(self.graph, failure, paths=False)
                 except ValueError:
                     continue
         missing = []
@@ -260,7 +298,9 @@ class _Writer:
         if ids := [n.id for n in nodes if n.evidence.status == "inferred"]:
             items.append(f"{self.names(ids)} {_was(ids)} worked out, not read. Check the type.")
         worked_out = [
-            k for k in self.graph.connections if k.kind == "needs" and k.kind_status == "inferred"
+            k
+            for k in self.graph.connections
+            if k.kind == "needs" and k.kind_status == "inferred" and not _worked_out(k)
         ]
         if worked_out:
             number = _count(len(worked_out), "link", "links")
@@ -268,6 +308,9 @@ class _Writer:
                 f"For {number} we concluded that one part needs the other, because it refers to "
                 "it. A person should confirm this."
             )
+        if guessed := [k for k in self.graph.connections if _worked_out(k)]:
+            were = _count(len(guessed), "link was", "links were")
+            items.append(f"{were} worked out, not read. A person should confirm this.")
         if ids := [n.id for n in nodes if not n.region and not n.zones]:
             parts = _count(len(ids), "part has", "parts have")
             items.append(f"{parts} no recorded place, so the test of places is not complete.")
@@ -290,16 +333,18 @@ class _Writer:
             names = _and(sorted({_setting(s.name) for s in settings}))
             sources = cite(s.source for s in settings[:3])
             items.append(f"The {names} of {self.name(node.id)} could not be read{sources}.")
-        warnings = self.request.warnings
+        warnings, warning_count = self.request.warnings, self.request.warning_count or 0
         items += [f"<bdi>{_text(warning)}</bdi>" for warning in warnings[:SHOWN_ITEMS]]
         for all_of, one, many in (
             (links, "link without a reason", "links without a reason"),
             (unread, "part with settings that could not be read", "parts with such settings"),
             (warnings, "warning from reading the files", "warnings from reading the files"),
         ):
-            if len(all_of) > SHOWN_ITEMS:
-                items.append(f"And {_count(len(all_of) - SHOWN_ITEMS, one, many)}.")
-        return items, total + len(links) + len(unread) + len(warnings)
+            size = max(warning_count, len(warnings)) if all_of is warnings else len(all_of)
+            if size > SHOWN_ITEMS:
+                items.append(f"And {_count(size - SHOWN_ITEMS, one, many)}.")
+            total += size
+        return items, total
 
 
 _READ = {"observed": "Read", "inferred": "Worked out", "stated": "Stated by a person"}
@@ -312,6 +357,10 @@ _SETTINGS = {
     "engine_version": "engine version",
     "copies": "number of copies",
 }
+
+
+def _worked_out(link: Connection) -> bool:
+    return link.evidence.status == "inferred"
 
 
 def _setting(name: str) -> str:
@@ -351,7 +400,7 @@ def _what_stops(writer: _Writer) -> tuple[str, str, str | None]:
     """Return the section, one sentence for the conclusion, and the part that matters most."""
     candidates = writer.tested()
     results = {
-        node_id: analyze_failure(writer.graph, Failure(type="node", value=node_id))
+        node_id: analyze_failure(writer.graph, Failure(type="node", value=node_id), paths=False)
         for node_id in candidates[:MAX_TESTED]
     }
     numbers = {node_id: _numbers(result, node_id) for node_id, result in results.items()}
@@ -387,7 +436,7 @@ def _what_stops(writer: _Writer) -> tuple[str, str, str | None]:
             for n in ranked[:SHOWN_FAILURES]
         ]
         body += _table("The parts that matter most", ["If this stops", *_EFFECTS], rows)
-        body += "".join(writer.failure_details(n, results[n]) for n in ranked[:3])
+        body += "".join(writer.failure_details(node_id) for node_id in ranked[:3])
     else:
         body += f"<p>{sentence}</p>"
     if len(candidates) > MAX_TESTED:
@@ -425,8 +474,10 @@ def _what_is_open(writer: _Writer) -> tuple[str, str]:
     where = f" ({_text(found[0][1])})" if len(found) == 1 else ""
     items = [
         f"<li>{writer.name(node_id)}: {_text(words)}{writer.sources.cite([source])}</li>"
-        for node_id, words, source in found[: SHOWN_ITEMS * 5]
+        for node_id, words, source in found[:SHOWN_LINKS]
     ]
+    if len(found) > SHOWN_LINKS:
+        items.append(f"<li>And {_count(len(found) - SHOWN_LINKS, 'more', 'more')}.</li>")
     opened = _count(len(ids), "part is", "parts are")
     sentence = f"<strong>{opened} open to the internet</strong>: {writer.names(ids)}{where}."
     return f"<ul>{''.join(items)}</ul>", sentence
@@ -529,7 +580,7 @@ def write_report(request: ReportRequest) -> str:
         conclusion.append(
             f"{_count(open_points, 'open point', 'open points')} could change this answer."
         )
-    sections.append(("What is in the system?", writer.parts()))
+    sections.append(("What is in the system?", writer.parts() + writer.link_list()))
     names = {node.id: _readable(node.name) for node in request.graph.nodes}
     drawing = picture(writer.graph, names, _product, worst)
     body = "".join(f"<section><h2>{head}</h2>{text}</section>" for head, text in sections)

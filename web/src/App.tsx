@@ -339,6 +339,7 @@ export function App() {
         target_cloud: reportCloud,
         title: systemName,
         warnings: warnings.slice(0, 200).map((warning) => warning.slice(0, 1000)),
+        warning_count: warnings.length,
       },
       "The report was downloaded. It opens in any browser.",
       ({ name, html }) => download(name, html, "text/html"),
