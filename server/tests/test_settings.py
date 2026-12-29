@@ -14,6 +14,7 @@ from archmorph.morph import morph_cloud
 def settings_of(text: str) -> list[tuple[str, Any, str | None, str]]:
     graph = capture_terraform({"main.tf": text})
     assert len(graph.nodes) == 1
+    assert graph.nodes[0].settings is not None
     return [(item.name, item.value, item.ports, item.source) for item in graph.nodes[0].settings]
 
 
@@ -220,6 +221,7 @@ resource "aws_db_instance" "db" {
     text = graph.model_dump_json()
     assert "hunter2" not in text
     assert "admin" not in text
+    assert graph.nodes[0].settings is not None
     assert [setting.name for setting in graph.nodes[0].settings] == ["engine"]
 
 
@@ -662,6 +664,7 @@ def test_compare_does_not_count_a_partly_known_rule_that_does_not_fit() -> None:
 def test_morph_does_not_copy_settings_and_lists_them() -> None:
     graph = graph_with(rule("0.0.0.0/0", "22"))
     graph.nodes[0].kind = "aws_db_instance"
+    assert graph.nodes[0].settings is not None
     graph.nodes[0].settings.append(Setting(name="engine", value="postgres", source="main.tf:3"))
 
     result = morph_cloud(graph, "azure")
