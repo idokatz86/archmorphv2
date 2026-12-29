@@ -80,8 +80,13 @@ def ship_graph(graph: Graph) -> ShipResult:
             open_decisions.append(f"- TODO: choose a supported resource for {_markdown(node.id)}.")
             continue
 
-        _, cloud = match
+        capability, cloud = match
         providers.add(cloud)
+        if capability.name == "postgresql_database" and node.evidence.status == "inferred":
+            open_decisions.append(
+                f"- TODO: check that {_markdown(node.id)} really is PostgreSQL. The original "
+                "resource type can also hold MySQL and other engines, which do not match."
+            )
         if node.provider != cloud:
             open_decisions.append(
                 f"- TODO: reconcile provider for {_markdown(node.id)} "

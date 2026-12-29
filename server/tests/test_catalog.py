@@ -79,6 +79,8 @@ def test_plan_dependent_scaling_is_configured(terraform_type: str) -> None:
         ("azurerm_container_app", "automatic", "HTTP ingress"),
         ("aws_efs_file_system", "configured", "Elastic throughput"),
         ("azurerm_nat_gateway", "automatic", "SNAT port"),
+        ("aws_db_instance", "fixed", "Aurora Serverless v2"),
+        ("google_compute_backend_service", "configured", "only apply when CDN is enabled"),
     ],
 )
 def test_scaling_facts_match_service_behavior(
@@ -167,6 +169,21 @@ def test_corrected_catalog_targets_and_unsupported_mysql() -> None:
     for comparison in warehouse.comparisons:
         if "azure" in comparison.clouds:
             assert "SQL pool" in " ".join(comparison.differences)
+
+
+@pytest.mark.parametrize(
+    ("name", "clouds", "fragments"),
+    [
+        ("load_balancer", {"aws", "azure"}, ["layer 7", "Application Gateway is the closer"]),
+        ("nat_gateway", {"aws", "azure"}, ["zonal and regional NAT gateways"]),
+        ("cdn", {"aws", "gcp"}, ["assumes Cloud CDN is enabled"]),
+        ("postgresql_database", {"aws", "azure"}, ["MySQL and other engines are not"]),
+    ],
+)
+def test_facts_that_were_wrong_before(name: str, clouds: set[str], fragments: list[str]) -> None:
+    capability = next(item for item in catalog.capabilities if item.name == name)
+    comparison = next(item for item in capability.comparisons if set(item.clouds) == clouds)
+    assert all(fragment in comparison.differences[0] for fragment in fragments)
 
 
 def test_products_without_a_match_are_shown_but_never_moved() -> None:
