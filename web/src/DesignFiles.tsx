@@ -71,7 +71,9 @@ function isMorph(value: unknown): value is MorphResult {
           strings(entry.differences) &&
           typeof entry.location_required === "boolean" &&
           (entry.sources === undefined ||
-            (strings(entry.sources) && entry.sources.every(isHttps))) &&
+            (strings(entry.sources) &&
+              entry.sources.length <= 50 &&
+              entry.sources.every(isHttps))) &&
           (entry.settings_to_set === undefined || strings(entry.settings_to_set)),
       ))
   )

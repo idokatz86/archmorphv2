@@ -31,35 +31,53 @@ VENDORS = (
 )
 
 
-def comparisons(catalog: dict) -> dict[str, list[str]]:
-    """Return the sources of each comparison and engine, under a readable name."""
-    found = {
-        f"{capability['name']} {'-'.join(item['clouds'])}": item.get("sources", [])
-        for capability in catalog["capabilities"]
-        for item in capability["comparisons"]
-    }
+def comparisons(catalog: dict) -> dict[str, tuple[list[str], list[str]]]:
+    """Return the text and the sources of each comparison and engine, under a readable name."""
     databases = catalog["databases"]
-    for item in databases["mysql"]["comparisons"]:
-        found[f"mysql {'-'.join(item['clouds'])}"] = item.get("sources", [])
+    items = [(c["name"], item) for c in catalog["capabilities"] for item in c["comparisons"]]
+    items += [("mysql", item) for item in databases["mysql"]["comparisons"]]
+    found = {
+        f"{name} {'-'.join(item['clouds'])}": (item["differences"], item.get("sources", []))
+        for name, item in items
+    }
     for engine in databases["engines"]:
-        if engine.get("source"):
-            found[f"engine {engine['id']}"] = [engine["source"]]
+        if engine.get("difference"):
+            source = engine.get("source")
+            found[f"engine {engine['id']}"] = ([engine["difference"]], [source] if source else [])
     return found
 
 
+def numbers(text: str) -> set[str]:
+    return set(re.findall(r"\d+(?:\.\d+)?", text.replace(",", "")))
+
+
+def stated_numbers(text: str) -> set[str]:
+    """Return the numbers that stand on their own, so not those in names such as S3 or IPv4."""
+    return numbers(" ".join(re.findall(r"(?<![\w.])\d[\d.,]*(?!\w)", text)))
+
+
 def mismatches(catalog: dict, evidence: dict) -> list[str]:
-    """List comparisons whose sources and evidence do not belong together."""
-    sources = comparisons(catalog)
+    """List comparisons that do not belong together with their evidence.
+
+    The evidence repeats the text it proves, so a fact cannot change without its proof.
+    """
+    found = comparisons(catalog)
     problems = [
         f"{name}: evidence for something that is not in the catalog"
-        for name in evidence.keys() - sources.keys()
+        for name in evidence.keys() - found.keys()
     ]
-    for name, urls in sources.items():
-        claims = evidence.get(name, [])
+    for name, (text, urls) in found.items():
+        proof = evidence.get(name, {"text": [], "claims": []})
+        claims = proof["claims"]
         if not claims:
             problems.append(f"{name}: no evidence")
+        if proof["text"] != text:
+            problems.append(f"{name}: the text changed; check it again and update its evidence")
         if set(urls) != {claim["source"] for claim in claims}:
             problems.append(f"{name}: the sources in the catalog and in the evidence differ")
+        quoted = numbers(" ".join(claim["quote"] for claim in claims))
+        for number in sorted(stated_numbers(" ".join(text)) - quoted):
+            problems.append(f"{name}: no quote has the number {number}")
         for claim in claims:
             address = urlsplit(claim["source"])
             if address.scheme != "https" or address.hostname not in VENDORS:
@@ -101,12 +119,12 @@ def read(url: str) -> str | None:
 
 def outdated(evidence: dict) -> list[str]:
     """List claims whose sentence is no longer on the page."""
-    urls = sorted({claim["source"] for claims in evidence.values() for claim in claims})
+    urls = sorted({claim["source"] for proof in evidence.values() for claim in proof["claims"]})
     with ThreadPoolExecutor(max_workers=8) as pool:
         pages = dict(zip(urls, pool.map(read, urls), strict=True))
     problems = []
-    for name, claims in evidence.items():
-        for claim in claims:
+    for name, proof in evidence.items():
+        for claim in proof["claims"]:
             text = pages[claim["source"]]
             if text is None:
                 problems.append(f"- {name}: this page did not open: {claim['source']}")

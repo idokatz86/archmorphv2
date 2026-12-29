@@ -148,7 +148,9 @@ export function Sources({ urls }: { urls: string[] }) {
     const { hostname } = new URL(url);
     const match = publishers.find(([host]) => hostname === host || hostname.endsWith(`.${host}`));
     const name = match?.[1] ?? hostname;
-    byPublisher.set(name, [...(byPublisher.get(name) ?? []), url]);
+    const pages = byPublisher.get(name);
+    if (pages) pages.push(url);
+    else byPublisher.set(name, [url]);
   }
   const links = [...byPublisher].flatMap(([name, pages]) =>
     pages.map((url, index) => ({ url, label: pages.length > 1 ? `${name} ${index + 1}` : name })),
