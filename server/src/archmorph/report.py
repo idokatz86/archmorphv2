@@ -265,8 +265,8 @@ class _Writer:
         if worked_out:
             number = _count(len(worked_out), "link", "links")
             items.append(
-                f"For {number} we concluded that one part needs the other, because it refers to it. "
-                "A person should confirm this."
+                f"For {number} we concluded that one part needs the other, because it refers to "
+                "it. A person should confirm this."
             )
         if ids := [n.id for n in nodes if not n.region and not n.zones]:
             parts = _count(len(ids), "part has", "parts have")
