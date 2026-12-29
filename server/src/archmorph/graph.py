@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from collections.abc import Mapping
@@ -30,7 +31,7 @@ MAX_LABEL_LENGTH = 100  # kind, region and zone names
 MAX_SOURCE_LENGTH = 500
 MAX_ZONES = 10
 # Answers show at most this many parts of a path: the first and the last halves.
-MAX_PATH_LENGTH = 6
+MAX_PATH_LENGTH = 20
 
 LIMIT_ERROR = "design_limit"
 
@@ -88,9 +89,13 @@ def _length(limit: int, subject: str | None = None) -> AfterValidator:
     return AfterValidator(check)
 
 
+def _json_size(value: str) -> int:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8", "surrogatepass")) - 2
+
+
 def _id_size(value: str, info: ValidationInfo) -> str:
     # Answers repeat IDs many times, so an ID is measured in bytes as written in JSON.
-    size = len(json.dumps(value, ensure_ascii=False).encode()) - 2
+    size = _json_size(value)
     if size > MAX_ID_LENGTH:
         raise _limit(f"The {info.field_name} field", MAX_ID_LENGTH, "bytes", size)
     return value
@@ -101,6 +106,19 @@ Name = Annotated[str, _length(MAX_NAME_LENGTH)]
 Label = Annotated[str, _length(MAX_LABEL_LENGTH)]
 Zone = Annotated[str, _length(MAX_LABEL_LENGTH, "A zone name")]
 Source = Annotated[str, _length(MAX_SOURCE_LENGTH)]
+
+
+def link_id(plain: str) -> str:
+    """Return a generated ID, or a short stable one with a hash when it would be too long."""
+    if _json_size(plain) <= MAX_ID_LENGTH:
+        return plain
+    prefix = ""
+    for char in plain:
+        if _json_size(prefix + char) > 64:
+            break
+        prefix += char
+    digest = hashlib.sha256(plain.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    return f"{prefix}~{digest}"
 
 
 def location_key(location: str) -> str:
@@ -203,3 +221,13 @@ class Graph(_GraphModel):
                         f"connection {connection.id} references missing node: {endpoint}"
                     )
         return self
+
+
+def check_size(graph: Graph) -> None:
+    """Refuse a generated design that has more parts or links than a design may have."""
+    if len(graph.nodes) > MAX_NODES:
+        raise ValueError(_limit("A design", MAX_NODES, "parts", len(graph.nodes)).message())
+    if len(graph.connections) > MAX_CONNECTIONS:
+        raise ValueError(
+            _limit("A design", MAX_CONNECTIONS, "links", len(graph.connections)).message()
+        )
