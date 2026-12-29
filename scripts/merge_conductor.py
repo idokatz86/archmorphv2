@@ -284,7 +284,8 @@ class Conductor:
             ],
             closes=set(tasks),
             queued=os.environ.get("TASK_QUEUE") == "on"
-            and any(n.startswith(QUEUE_LABEL) for names in tasks.values() for n in names),
+            # The agent may have dropped the link to its issue. The queue restores it.
+            and (not tasks or any(n.startswith(QUEUE_LABEL) for t in tasks.values() for n in t)),
             database_id=node["databaseId"],
             pushed_at=datetime.fromisoformat(pushed).astimezone(UTC),
         )
@@ -400,6 +401,7 @@ class Conductor:
             print(f"#{pr.number}: {'ready' if not reasons else '; '.join(reasons)}")
             if (
                 pr.by_agent
+                and pr.agent_finished
                 and not pr.queued
                 and pr.failed_runs >= MAX_FAILED_RUNS
                 and HUMAN_LABEL not in pr.labels
