@@ -1570,3 +1570,15 @@ test("a small graph keeps its usual lines", async ({ page }) => {
   await expect(page.locator(".react-flow__edge")).not.toHaveCount(0);
   await expect(page.locator(".react-flow__edge-routed")).toHaveCount(0);
 });
+
+test("lines are drawn even when the browser never reports the size of a card", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  });
+  await showWebShop(page);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(5);
+});

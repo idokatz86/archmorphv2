@@ -61,7 +61,7 @@ class CatalogModel(BaseModel):
 
 
 class Scaling(CatalogModel):
-    mode: Literal["automatic", "configured", "fixed", "not_applicable"]
+    mode: Literal["automatic", "configured", "fixed", "not_applicable", "unknown"]
     note: str = Field(min_length=1)
 
 
