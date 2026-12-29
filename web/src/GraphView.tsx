@@ -8,6 +8,7 @@ import {
   MarkerType,
   type Node,
   type NodeChangeset,
+  type NodeHandle,
   type NodeProps,
   Position,
   ReactFlow,
@@ -463,6 +464,22 @@ function route(
   };
 }
 
+/** Without these, React Flow measures every card after each update and at times draws no lines. */
+function fixedHandles(width: number): NodeHandle[] {
+  const size = 6;
+  return (["source", "target"] as const).flatMap((type) =>
+    [Position.Left, Position.Right].map((position) => ({
+      id: `${position}-${type}`,
+      type,
+      position,
+      x: (position === Position.Left ? 0 : width) - size / 2,
+      y: (nodeHeight - size) / 2,
+      width: size,
+      height: size,
+    })),
+  );
+}
+
 function layoutNodes(
   nodes: GraphNode[],
   connections: GraphConnection[],
@@ -504,6 +521,7 @@ function layoutNodes(
     nextTop += (blockBottoms[block] ?? 0) - (blockTops[block] ?? 0) + phoneBlockGap;
   }
 
+  const width = vertical ? phoneNodeWidth : nodeWidth;
   return nodes.map((node, index) => {
     const position = centers[index] ?? { x: 0, y: 0 };
     const rank = rankOf(index);
@@ -516,8 +534,9 @@ function layoutNodes(
             y: position.y - nodeHeight / 2 + (blockOffsets[Math.floor(rank / 2)] ?? 0),
           }
         : { x: position.x - nodeWidth / 2, y: position.y - nodeHeight / 2 },
-      width: vertical ? phoneNodeWidth : nodeWidth,
+      width,
       height: nodeHeight,
+      handles: fixedHandles(width),
       data: {
         label: readableName(node.name),
         name: node.name,
