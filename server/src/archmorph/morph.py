@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
 from archmorph.catalog import Cloud, resolve_terraform_type
-from archmorph.graph import Evidence, Graph
+from archmorph.graph import MAX_SOURCE_LENGTH, Evidence, Graph
 
 router = APIRouter(prefix="/api/morph", tags=["morph"])
 
@@ -35,6 +35,18 @@ class MorphReport(BaseModel):
 class MorphResult(BaseModel):
     graph: Graph
     report: MorphReport
+
+
+def _provenance(node_id: str, name: str, kind: str, capability: str) -> str:
+    """Say where a moved part came from, shortening the name so it fits the source limit."""
+
+    def text(shown: str) -> str:
+        return f"Node {node_id} ({shown}; {kind}); catalog capability {capability}"
+
+    full = text(name)
+    if len(full) <= MAX_SOURCE_LENGTH:
+        return full
+    return text(name[: max(MAX_SOURCE_LENGTH - len(text("")) - 1, 0)] + "\u2026")
 
 
 def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
@@ -74,8 +86,7 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
             node.region = None
             node.zones = []
             node.evidence = Evidence(
-                source=f"Node {node.id} ({node.name}; {original_kind}); "
-                f"catalog capability {capability.name}",
+                source=_provenance(node.id, node.name, original_kind, capability.name),
                 status="inferred",
             )
             location_required = True

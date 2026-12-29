@@ -10,6 +10,8 @@ from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 from starlette.types import Scope
 
+from archmorph.graph import LIMIT_ERROR
+
 logger = logging.getLogger(__name__)
 
 VALIDATION_MESSAGES = {
@@ -122,8 +124,14 @@ def configure_error_handling(app: FastAPI) -> None:
         errors = [
             {
                 "field": ".".join(str(part) for part in error["loc"]),
-                "message": VALIDATION_MESSAGES.get(error["type"], "Invalid value."),
+                "message": error["msg"]
+                if error["type"] == LIMIT_ERROR
+                else VALIDATION_MESSAGES.get(error["type"], "Invalid value."),
             }
             for error in exc.errors()
         ]
-        return problem(request, 422, "Request validation failed.", errors=errors)
+        detail = next(
+            (error["msg"] for error in exc.errors() if error["type"] == LIMIT_ERROR),
+            "Request validation failed.",
+        )
+        return problem(request, 422, detail, errors=errors)

@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from archmorph.catalog import SENSITIVE_CAPABILITIES, lookup_terraform_type
-from archmorph.graph import Graph
+from archmorph.graph import Graph, parent_path, path_shortened_field
 
 router = APIRouter(prefix="/api/stress", tags=["stress"])
 
@@ -27,6 +27,7 @@ class CompromiseRequest(BaseModel):
 class ReachableNode(BaseModel):
     node_id: str
     path: list[str]
+    path_shortened: bool = path_shortened_field()
     steps: int
     sensitivity: Literal["sensitive", "not_sensitive", "unknown"]
     crosses_tool_gateway: bool
@@ -71,7 +72,7 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
 
     reachable = []
     for target in sorted(parents, key=lambda item: (depths[item], item)):
-        path = _path(target, parents)
+        path, shortened = parent_path(target, parents)
         capability = lookup_terraform_type(nodes[target].kind)
         if capability is None:
             sensitivity: Literal["sensitive", "not_sensitive", "unknown"] = "unknown"
@@ -83,7 +84,8 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
             ReachableNode(
                 node_id=target,
                 path=path,
-                steps=len(path) - 1,
+                path_shortened=shortened,
+                steps=depths[target],
                 sensitivity=sensitivity,
                 crosses_tool_gateway=crosses_tool_gateway[target],
                 crosses_approval_step=crosses_approval_step[target],
@@ -91,15 +93,6 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
         )
 
     return CompromiseResult(reachable=reachable, limits=LIMITS)
-
-
-def _path(node_id: str, parents: dict[str, str | None]) -> list[str]:
-    path = []
-    current: str | None = node_id
-    while current is not None:
-        path.append(current)
-        current = parents[current]
-    return path[::-1]
 
 
 @router.post("/compromise", response_model=CompromiseResult)

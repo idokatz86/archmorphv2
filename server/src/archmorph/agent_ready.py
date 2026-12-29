@@ -3,7 +3,7 @@ from typing import Literal, NamedTuple, Self
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from archmorph.graph import Connection, Evidence, Graph, Node
+from archmorph.graph import Connection, Evidence, Graph, Node, check_size, link_id
 
 Cloud = Literal["aws", "azure", "gcp"]
 router = APIRouter(prefix="/api/morph", tags=["morph"])
@@ -158,10 +158,10 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     parts: dict[str, Node] = {}
 
     def new_id(base: str) -> str:
-        candidate = base
+        candidate = link_id(base)
         suffix = 2
         while candidate in used_ids:
-            candidate = f"{base}_{suffix}"
+            candidate = link_id(f"{base}_{suffix}")
             suffix += 1
         used_ids.add(candidate)
         return candidate
@@ -245,6 +245,7 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
             continue
         pending.extend((target, through_gateway, through_approval) for target in adjacency[node_id])
 
+    check_size(result)
     return MorphResult(graph=result, added=added)
 
 

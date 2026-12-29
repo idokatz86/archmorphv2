@@ -1,12 +1,124 @@
+import hashlib
+import json
 import re
-from typing import Literal, Self
+from collections.abc import Mapping
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 Provider = Literal["aws", "azure", "gcp", "other"]
 
 _GCP_LOCATION = re.compile(r"(?P<region>[a-z]+-[a-z]+[0-9]+)(?P<zone>-[a-z])?")
 _AWS_LOCATION = re.compile(r"(?P<region>[a-z]{2}(?:-[a-z]+)+-[0-9]+)(?P<zone>[a-z])?")
+
+
+# The limits of a design. They apply to every way a design arrives: REST, MCP, A2A and capture.
+MAX_NODES = 2_000
+MAX_CONNECTIONS = 5_000
+MAX_ID_LENGTH = 256  # bytes as written in JSON
+MAX_NAME_LENGTH = 200
+MAX_LABEL_LENGTH = 100  # kind, region and zone names
+MAX_SOURCE_LENGTH = 500
+MAX_ZONES = 10
+# Answers show at most this many parts of a path: the first and the last halves.
+MAX_PATH_LENGTH = 20
+
+LIMIT_ERROR = "design_limit"
+
+
+def _limit(subject: str, limit: int, unit: str, count: int) -> PydanticCustomError:
+    return PydanticCustomError(
+        LIMIT_ERROR,
+        "{subject} can have at most {limit} {unit}; this one has {count}",
+        {"subject": subject, "limit": f"{limit:,}", "unit": unit, "count": f"{count:,}"},
+    )
+
+
+def limit_message(exc: ValidationError) -> str | None:
+    """Return the sentence of the first design limit that was exceeded, if any."""
+    for error in exc.errors(include_url=False):
+        if error["type"] == LIMIT_ERROR:
+            return error["msg"]
+    return None
+
+
+def parent_path(node_id: str, parents: Mapping[str, str | None]) -> tuple[list[str], bool]:
+    """Return the path from the root to a node and whether it was shortened.
+
+    A path longer than ``MAX_PATH_LENGTH`` keeps only its first and last parts,
+    so an answer stays small for a long chain.
+    """
+    path = []
+    current: str | None = node_id
+    while current is not None:
+        path.append(current)
+        current = parents[current]
+    path.reverse()
+    if len(path) <= MAX_PATH_LENGTH:
+        return path, False
+    half = MAX_PATH_LENGTH // 2
+    return [*path[:half], *path[-half:]], True
+
+
+def path_shortened_field() -> Any:
+    """A flag that appears in an answer only when a path was shortened."""
+    return Field(
+        default=False,
+        exclude_if=lambda shortened: not shortened,
+        description=f"True when the path had more than {MAX_PATH_LENGTH} parts and only "
+        f"the first and last {MAX_PATH_LENGTH // 2} are shown.",
+    )
+
+
+def _length(limit: int, subject: str | None = None) -> AfterValidator:
+    def check(value: str, info: ValidationInfo) -> str:
+        if len(value) > limit:
+            raise _limit(subject or f"The {info.field_name} field", limit, "characters", len(value))
+        return value
+
+    return AfterValidator(check)
+
+
+def _json_size(value: str) -> int:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8", "surrogatepass")) - 2
+
+
+def _id_size(value: str, info: ValidationInfo) -> str:
+    # Answers repeat IDs many times, so an ID is measured in bytes as written in JSON.
+    size = _json_size(value)
+    if size > MAX_ID_LENGTH:
+        raise _limit(f"The {info.field_name} field", MAX_ID_LENGTH, "bytes", size)
+    return value
+
+
+Id = Annotated[str, AfterValidator(_id_size)]
+Name = Annotated[str, _length(MAX_NAME_LENGTH)]
+Label = Annotated[str, _length(MAX_LABEL_LENGTH)]
+Zone = Annotated[str, _length(MAX_LABEL_LENGTH, "A zone name")]
+Source = Annotated[str, _length(MAX_SOURCE_LENGTH)]
+
+
+def link_id(plain: str) -> str:
+    """Return a generated ID, or a short stable one with a hash when it would be too long."""
+    if _json_size(plain) <= MAX_ID_LENGTH:
+        return plain
+    prefix = ""
+    for char in plain:
+        if _json_size(prefix + char) > 64:
+            break
+        prefix += char
+    digest = hashlib.sha256(plain.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    return f"{prefix}~{digest}"
 
 
 def location_key(location: str) -> str:
@@ -35,7 +147,7 @@ class _GraphModel(BaseModel):
 
 
 class Evidence(_GraphModel):
-    source: str
+    source: Source
     status: Literal["observed", "inferred", "stated"]
 
     @field_validator("source")
@@ -47,13 +159,20 @@ class Evidence(_GraphModel):
 
 
 class Node(_GraphModel):
-    id: str
-    name: str
-    kind: str
+    id: Id
+    name: Name
+    kind: Label
     provider: Provider
-    region: str | None = None
-    zones: list[str] = Field(default_factory=list)
+    region: Label | None = None
+    zones: list[Zone] = Field(default_factory=list)
     evidence: Evidence
+
+    @field_validator("zones", mode="before")
+    @classmethod
+    def zones_within_limit(cls, value: Any) -> Any:
+        if isinstance(value, list) and len(value) > MAX_ZONES:
+            raise _limit("A part", MAX_ZONES, "zones", len(value))
+        return value
 
     @field_validator("zones")
     @classmethod
@@ -64,15 +183,26 @@ class Node(_GraphModel):
 
 
 class Connection(_GraphModel):
-    id: str
-    source: str
-    target: str
+    id: Id
+    source: Id
+    target: Id
     evidence: Evidence
 
 
 class Graph(_GraphModel):
     nodes: list[Node] = Field(default_factory=list)
     connections: list[Connection] = Field(default_factory=list)
+
+    @field_validator("nodes", "connections", mode="before")
+    @classmethod
+    def within_limits(cls, value: Any, info: ValidationInfo) -> Any:
+        if not isinstance(value, list):
+            return value
+        if info.field_name == "nodes" and len(value) > MAX_NODES:
+            raise _limit("A design", MAX_NODES, "parts", len(value))
+        if info.field_name == "connections" and len(value) > MAX_CONNECTIONS:
+            raise _limit("A design", MAX_CONNECTIONS, "links", len(value))
+        return value
 
     @model_validator(mode="after")
     def validate_integrity(self) -> Self:
@@ -91,3 +221,13 @@ class Graph(_GraphModel):
                         f"connection {connection.id} references missing node: {endpoint}"
                     )
         return self
+
+
+def check_size(graph: Graph) -> None:
+    """Refuse a generated design that has more parts or links than a design may have."""
+    if len(graph.nodes) > MAX_NODES:
+        raise ValueError(_limit("A design", MAX_NODES, "parts", len(graph.nodes)).message())
+    if len(graph.connections) > MAX_CONNECTIONS:
+        raise ValueError(
+            _limit("A design", MAX_CONNECTIONS, "links", len(graph.connections)).message()
+        )

@@ -6,9 +6,9 @@ from fastapi import APIRouter, HTTPException
 from hcl2.api import parses
 from lark import Token, Tree
 from lark.exceptions import UnexpectedInput
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from archmorph.graph import Connection, Evidence, Graph, Node
+from archmorph.graph import Connection, Evidence, Graph, Node, limit_message, link_id
 
 router = APIRouter()
 
@@ -1069,7 +1069,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                     if edge_key not in connections or (rank, line) < ranks[edge_key]:
                         ranks[edge_key] = (rank, line)
                         connections[edge_key] = Connection(
-                            id=f"{address} -> {target}",
+                            id=link_id(f"{address} -> {target}"),
                             source=address,
                             target=target,
                             evidence=Evidence(
@@ -1082,11 +1082,16 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
 
 
 def capture_terraform(files: Mapping[str, str]) -> Graph:
-    return _capture(files)[0]
+    return capture_terraform_with_warnings(files)[0]
 
 
 def capture_terraform_with_warnings(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
-    return _capture(files)
+    try:
+        return _capture(files)
+    except ValidationError as exc:
+        if message := limit_message(exc):
+            raise CaptureError(message) from None
+        raise
 
 
 @router.post("/api/capture/terraform")

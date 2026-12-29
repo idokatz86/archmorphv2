@@ -11,7 +11,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 from archmorph import models
 from archmorph.catalog import catalog, resolve_terraform_type
 from archmorph.errors import problem
-from archmorph.graph import Connection, Evidence, Graph, Node
+from archmorph.graph import Connection, Evidence, Graph, Node, link_id
 
 router = APIRouter()
 MAX_IMAGE = 5 * 1024 * 1024
@@ -204,7 +204,7 @@ def graph_from_answer(answer: str, *, name: str | None, text: str | None) -> dic
         used_ids.add(connection_id)
         connections.append(
             Connection(
-                id=connection_id,
+                id=link_id(connection_id),
                 source=source_id,
                 target=target_id,
                 evidence=evidence(connection, name=name, text=text),
@@ -223,6 +223,8 @@ def read_capture(
     try:
         answer = models.read("capture", PROMPT, content, model_schema())
         return graph_from_answer(answer, name=name, text=text)
+    except ValidationError:
+        raise models.ModelError("The reading service returned an invalid answer.") from None
     except ValueError:
         raise CaptureInputError("No components were found in the input.") from None
 

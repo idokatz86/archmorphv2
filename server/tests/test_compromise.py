@@ -156,7 +156,7 @@ def test_large_graph_finishes_under_one_second() -> None:
     connections = [
         edge(f"n{i:04}", f"n{(i + offset) % 2000:04}")
         for i in range(2000)
-        for offset in range(1, 6)
+        for offset in range(1, 3)
     ]
     graph = Graph(nodes=nodes, connections=connections)
 

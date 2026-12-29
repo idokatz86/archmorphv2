@@ -49,6 +49,7 @@ from archmorph.agent_ready import agent_ready
 from archmorph.capture import CaptureRequest, capture_terraform_with_warnings
 from archmorph.compare import CompareRequest, compare_graphs
 from archmorph.errors import VALIDATION_MESSAGES
+from archmorph.graph import limit_message
 from archmorph.models import ModelError
 from archmorph.morph import MorphRequest as CloudMorphRequest
 from archmorph.morph import morph_cloud
@@ -250,7 +251,7 @@ class ArchmorphExecutor(AgentExecutor):
                         error = exc.errors(include_url=False)[0]
                         field = ".".join(str(part) for part in error["loc"])[:200] or "input"
                         reason = VALIDATION_MESSAGES.get(error["type"], "Invalid value.")
-                        result = _guidance(f"{field}: {reason}")
+                        result = _guidance(limit_message(exc) or f"{field}: {reason}")
                         status_text = result["error"]
                     except ValueError as exc:
                         result = _guidance(str(exc))
