@@ -554,7 +554,7 @@ resource "aws_cloudwatch_metric_alarm" "alarm" {}
   await expect(page.getByText(moved)).toBeVisible();
   const groups = page.locator(".change-summary .answer-group h4");
   await expect(groups).toHaveText(["No match", "Needs changes"]);
-  await expect(page.getByText("Function handlers, trigger bindings")).toBeVisible();
+  await expect(page.getByText(/Azure Functions needs one trigger per function/)).toBeVisible();
   await page.getByLabel("Cloud", { exact: true }).selectOption("gcp");
   await expect(page.getByText(moved)).toBeVisible();
   await expect(node(page, "aws_iam_role.application").locator(".verdict-badge")).toHaveText(

@@ -20,6 +20,8 @@ The first four cases cover capture, failure of one resource and which resources 
 
 `random_failures.py` answers the failure question a second way, without sharing any code, and compares 1,000 random systems with the real test. If one differs, work out from the rules which of the two is wrong.
 
+`catalog/evidence.json` has the vendor page and the exact sentence behind every fact in the catalog. `scripts/check_sources.py` compares it with the catalog on every pull request. Once a month it also opens each page, and an issue lists the sentences that are gone.
+
 In `mixed-and-unclear`, a storage account is expected to be unsupported when moving to AWS, for the same reason as a resource group or a Service Bus namespace: it is a wrapper, and the container inside it is what maps to a bucket. The answer was changed after its first run, and the owner approved it on 27 December 2026.
 
 The failure in the same case starts at `aws_instance.legacy` since 29 December 2026, which nothing refers to. Before, it started at `random_id.suffix` and expected the storage account to stop. A random name is used once, when the account is created, so that answer was wrong.

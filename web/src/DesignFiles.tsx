@@ -50,6 +50,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const strings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
+/** A saved design can come from someone else, so only ordinary web links are followed. */
+const isHttps = (url: string) => URL.canParse(url) && new URL(url).protocol === "https:";
 
 function isMorph(value: unknown): value is MorphResult {
   if (!isRecord(value) || !isGraph(value.graph)) return false;
@@ -68,6 +70,10 @@ function isMorph(value: unknown): value is MorphResult {
           typeof entry.verdict === "string" &&
           strings(entry.differences) &&
           typeof entry.location_required === "boolean" &&
+          (entry.sources === undefined ||
+            (strings(entry.sources) &&
+              entry.sources.length <= 50 &&
+              entry.sources.every(isHttps))) &&
           (entry.settings_to_set === undefined || strings(entry.settings_to_set)),
       ))
   )

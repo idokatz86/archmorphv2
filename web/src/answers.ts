@@ -114,6 +114,8 @@ export type Line = {
   name: string;
   reason: string;
   notes: string[];
+  /** The vendor pages behind the notes. */
+  sources?: string[];
   tag?: TagKind;
   path: string[];
 };
@@ -546,6 +548,7 @@ export type MorphEntry = {
   verdict: string;
   differences: string[];
   location_required: boolean;
+  sources?: string[];
   settings_to_set?: string[];
 };
 
@@ -604,6 +607,7 @@ export function changeSummary(
         name: name(entry.node_id),
         reason,
         notes: inferredPart(entry.node_id) ? [...all, inferredPartNote] : all,
+        ...(entry.sources?.length ? { sources: entry.sources } : {}),
         path: [entry.node_id],
       };
     };
