@@ -1273,24 +1273,40 @@ def _settings(kind: str, block: Tree[Any], body: Tree[Any], filename: str) -> li
     return settings if settings or reads_rules else None
 
 
-def _paths(body: Tree[Any], prefix: str = "") -> Iterator[tuple[str, Tree[Any]]]:
+def _paths(
+    body: Tree[Any], prefix: str = "", bound: frozenset[str] = frozenset()
+) -> Iterator[tuple[str, Tree[Any], frozenset[str]]]:
     """Yield each attribute with its path, such as ``default_action.target_group_arn``.
 
-    A dynamic block is yielded whole under its label, because its iterator is bound there.
+    The content of a dynamic block has the path of the block it makes. Its iterator is bound
+    there, as in ``_reference_lines``.
     """
     for attribute in _children(body, "attribute"):
-        yield prefix + _identifier(_children(attribute, "identifier")[0]), attribute
+        yield prefix + _identifier(_children(attribute, "identifier")[0]), attribute, bound
     for block in _children(body, "block"):
         name = _identifier(_children(block, "identifier")[0])
-        if name == "dynamic":
-            labels = [
-                _identifier(label) if label.data == "identifier" else _literal_string(label)
-                for label in block.children[1:]
-                if isinstance(label, Tree) and label.data in ("identifier", "string")
-            ]
-            yield prefix + (labels[0] or "dynamic" if labels else "dynamic"), block
-        else:
-            yield from _paths(_children(block, "body")[0], f"{prefix}{name}.")
+        inner = _children(block, "body")[0]
+        if name != "dynamic":
+            yield from _paths(inner, f"{prefix}{name}.", bound)
+            continue
+        labels = [
+            _identifier(label) if label.data == "identifier" else _literal_string(label)
+            for label in block.children[1:]
+            if isinstance(label, Tree) and label.data in ("identifier", "string")
+        ]
+        label = labels[0] if labels and labels[0] else "dynamic"
+        iterator = _attributes(inner).get("iterator")
+        names = _children(_value(iterator), "identifier") if iterator is not None else []
+        local = bound | {_identifier(names[0]) if len(names) == 1 else label}
+        for attribute in _children(inner, "attribute"):
+            key = _identifier(_children(attribute, "identifier")[0])
+            yield f"{prefix}{label}", attribute, bound if key == "for_each" else local
+        for nested in _children(inner, "block"):
+            nested_name = _identifier(_children(nested, "identifier")[0])
+            if nested_name == "content":
+                yield from _paths(_children(nested, "body")[0], f"{prefix}{label}.", local)
+            else:
+                yield f"{prefix}{label}", nested, local
 
 
 _Found = tuple[str, int, int, str]  # target, rank, line, evidence source
@@ -1530,11 +1546,11 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
             )
         )
         folder = filename.rsplit("/", 1)[0] if "/" in filename else ""
-        for path, attr in _paths(body):
+        for path, attr, bound in _paths(body):
             if path == "provider":
                 continue
             try:
-                references = _reference_lines(attr, filename)
+                references = _reference_lines(attr, filename, bound)
             except RecursionError as exc:
                 raise CaptureError(f"{filename}:1: Terraform nesting is too deep") from exc
             for reference, line in references:

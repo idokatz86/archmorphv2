@@ -210,3 +210,34 @@ resource "aws_iam_role" "app" {}
 resource "aws_lambda_function" "app" { role = aws_iam_role.app.arn }
 """)
     assert found == {("aws_lambda_function.app", "needs", "aws_iam_role.app", "inferred")}
+
+
+def test_the_content_of_a_dynamic_block_has_the_path_of_the_block() -> None:
+    found = links("""
+resource "aws_lb_target_group" "api" {}
+resource "aws_ecs_service" "api" {
+  dynamic "load_balancer" {
+    for_each = [1]
+    iterator = aws_lb_target_group
+    content {
+      target_group_arn = aws_lb_target_group.api.arn
+      container_name   = load_balancer.value
+    }
+  }
+  dynamic "load_balancer" {
+    for_each = [aws_lb_target_group.api.arn]
+    content { target_group_arn = load_balancer.value }
+  }
+}
+""")
+    assert found == {("aws_ecs_service.api", "unknown", "aws_lb_target_group.api", "observed")}
+    found = links("""
+resource "aws_lb_target_group" "api" {}
+resource "aws_ecs_service" "api" {
+  dynamic "load_balancer" {
+    for_each = [1]
+    content { target_group_arn = aws_lb_target_group.api.arn }
+  }
+}
+""")
+    assert found == {("aws_lb_target_group.api", "sends_to", "aws_ecs_service.api", "observed")}
