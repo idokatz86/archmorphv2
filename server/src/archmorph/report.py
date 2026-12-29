@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from archmorph.catalog import Cloud, catalog, helper_note, lookup_terraform_type
 from archmorph.graph import Connection, Graph, Node
-from archmorph.morph import MorphEntry, morph_cloud, product_name
+from archmorph.morph import MorphEntry, engine_is_missing, morph_cloud, product_name
 from archmorph.report_picture import picture
 from archmorph.ship import visible
 from archmorph.stress import Effect, Failure, FailureResult, analyze_failure
@@ -58,6 +58,12 @@ def _count(number: int, one: str, many: str) -> str:
     return f"{number:,} {one if number == 1 else many}"
 
 
+def _product(node: Node) -> str:
+    """Name the product, or else the type as the file writes it."""
+    known = None if node.kind == "unknown" else node.kind
+    return product_name(node) or known or "Unknown type"
+
+
 def _readable(name: str) -> str:
     name = name.replace("_", " ")
     return name[:1].upper() + name[1:]
@@ -69,6 +75,14 @@ def _and(items: list[str]) -> str:
 
 def _text(value: str) -> str:
     return html.escape(visible(value))
+
+
+def _is_link(source: str) -> bool:
+    try:
+        address = urlsplit(source)
+    except ValueError:  # Evidence can be any text, also one that only starts like an address.
+        return False
+    return address.scheme == "https" and bool(address.hostname)
 
 
 class _Sources:
@@ -84,9 +98,8 @@ class _Sources:
     def list(self) -> str:
         items = []
         for source, number in self.numbers.items():
-            address = urlsplit(source)
             shown = _text(source)
-            if address.scheme == "https" and address.hostname:
+            if _is_link(source):
                 shown = f'<a href="{html.escape(source)}" rel="noreferrer">{shown}</a>'
             items.append(f'<li id="s{number}"><bdi>{shown}</bdi></li>')
         return f'<ol class="sources">{"".join(items)}</ol>'
@@ -114,7 +127,7 @@ class _Writer:
             }
 
         plain = {node.id: _readable(node.name) for node in self.graph.nodes}
-        return add(add(plain, lambda n: product_name(n) or "unknown type"), lambda n: n.id)
+        return add(add(plain, _product), lambda n: n.id)
 
     def name(self, node_id: str) -> str:
         return f"<bdi>{_text(self.labels[node_id])}</bdi>"
@@ -183,7 +196,7 @@ class _Writer:
             place = ", ".join([*([node.region] if node.region else []), *node.zones])
             rows.append(
                 f'<tr><th scope="row">{self.name(node.id)}</th>'
-                f"<td>{_text(product_name(node) or 'Unknown type')}</td>"
+                f"<td>{_text(_product(node))}</td>"
                 f"<td>{_text(place) if place else 'Not recorded'}</td>"
                 f"<td>{_READ[node.evidence.status]}{self.sources.cite([node.evidence.source])}</td></tr>"
             )
@@ -204,52 +217,89 @@ class _Writer:
                         found.append((node.id, where if setting.ports else ports, setting.source))
         return found
 
-    def places(self) -> list[tuple[str, FailureResult]]:
-        """Test each zone and each region that the design names."""
+    def places(self) -> tuple[list[tuple[str, FailureResult]], list[str]]:
+        """Test each zone and region that the design names, and say what was not tested."""
         found: dict[tuple[str, str], FailureResult] = {}
+        named: set[tuple[str, str]] = set()
+        azure_zones = False
         for node in self.graph.nodes:
+            azure_zones |= node.provider == "azure" and bool(node.zones)
             zones = [] if node.provider == "azure" else [("Zone", zone) for zone in node.zones]
             for kind, value in [*zones, *([("Region", node.region)] if node.region else [])]:
-                if (kind, value) in found or len(found) == MAX_PLACES:
+                if (kind, value) in named:
+                    continue
+                named.add((kind, value))
+                if len(found) == MAX_PLACES:
                     continue
                 failure = Failure.model_validate({"type": kind.lower(), "value": value})
                 try:
                     found[(kind, value)] = analyze_failure(self.graph, failure)
                 except ValueError:
                     continue
-        return [(f"{kind} {value}", result) for (kind, value), result in found.items()]
+        missing = []
+        if azure_zones:
+            missing.append(
+                "The failure of one Azure zone was not tested. The app cannot do that yet."
+            )
+        if len(named) > len(found):
+            places = _count(len(named) - len(found), "more place was", "more places were")
+            missing.append(f"{places} not tested.")
+        return [(f"{kind} {value}", result) for (kind, value), result in found.items()], missing
 
-    def unknowns(self) -> list[str]:
+    def unknowns(self) -> tuple[list[str], int]:
+        """Return the points to show and how many there are, also those that are not shown."""
         nodes, cite = self.graph.nodes, self.sources.cite
         items = []
         if ids := [n.id for n in nodes if not product_name(n) and not helper_note(n.kind)]:
             items.append(f"The app does not know the type of {self.names(ids)}.")
+        if ids := [n.id for n in nodes if engine_is_missing(n)]:
+            items.append(
+                f"The design does not say which database {self.names(ids)} {_is(ids)}. "
+                "This report assumes PostgreSQL."
+            )
         if ids := [n.id for n in nodes if n.evidence.status == "inferred"]:
             items.append(f"{self.names(ids)} {_was(ids)} worked out, not read. Check the type.")
-        for link in [k for k in self.graph.connections if k.kind == "unknown"][:SHOWN_ITEMS]:
-            items.append(
-                f"The design does not say why {self.name(link.source)} is linked to "
-                f"{self.name(link.target)}{cite([link.evidence.source])}."
-            )
         worked_out = [
             k for k in self.graph.connections if k.kind == "needs" and k.kind_status == "inferred"
         ]
         if worked_out:
-            links = _count(len(worked_out), "link", "links")
+            number = _count(len(worked_out), "link", "links")
             items.append(
-                f"For {links} we concluded that one part needs the other, because it refers to it. "
+                f"For {number} we concluded that one part needs the other, because it refers to it. "
                 "A person should confirm this."
             )
         if ids := [n.id for n in nodes if not n.region and not n.zones]:
             parts = _count(len(ids), "part has", "parts have")
             items.append(f"{parts} no recorded place, so the test of places is not complete.")
-        for node in nodes:
-            unknown = [s for s in node.settings or [] if s.value is None]
-            if unknown and len(items) < SHOWN_ITEMS * 2:
-                names = _and(sorted({_SETTINGS.get(s.name, s.name) for s in unknown}))
-                sources = cite(s.source for s in unknown[:3])
-                items.append(f"The {names} of {self.name(node.id)} could not be read{sources}.")
-        return items + [f"<bdi>{_text(w)}</bdi>" for w in self.request.warnings[:SHOWN_ITEMS]]
+        if ids := [n.id for n in nodes if n.settings is None]:
+            parts = _count(len(ids), "part", "parts")
+            items.append(
+                f"For {parts} we have no settings, such as encryption, backups or public access."
+            )
+        total = len(items)
+
+        links = [k for k in self.graph.connections if k.kind == "unknown"]
+        for link in links[:SHOWN_ITEMS]:
+            items.append(
+                f"The design does not say why {self.name(link.source)} is linked to "
+                f"{self.name(link.target)}{cite([link.evidence.source])}."
+            )
+        unread = [(n, [s for s in n.settings or [] if s.value is None]) for n in nodes]
+        unread = [(node, settings) for node, settings in unread if settings]
+        for node, settings in unread[:SHOWN_ITEMS]:
+            names = _and(sorted({_setting(s.name) for s in settings}))
+            sources = cite(s.source for s in settings[:3])
+            items.append(f"The {names} of {self.name(node.id)} could not be read{sources}.")
+        warnings = self.request.warnings
+        items += [f"<bdi>{_text(warning)}</bdi>" for warning in warnings[:SHOWN_ITEMS]]
+        for all_of, one, many in (
+            (links, "link without a reason", "links without a reason"),
+            (unread, "part with settings that could not be read", "parts with such settings"),
+            (warnings, "warning from reading the files", "warnings from reading the files"),
+        ):
+            if len(all_of) > SHOWN_ITEMS:
+                items.append(f"And {_count(len(all_of) - SHOWN_ITEMS, one, many)}.")
+        return items, total + len(links) + len(unread) + len(warnings)
 
 
 _READ = {"observed": "Read", "inferred": "Worked out", "stated": "Stated by a person"}
@@ -262,6 +312,14 @@ _SETTINGS = {
     "engine_version": "engine version",
     "copies": "number of copies",
 }
+
+
+def _setting(name: str) -> str:
+    return _SETTINGS.get(name, name)
+
+
+def _is(ids: list[str]) -> str:
+    return "is" if len(ids) == 1 else "are"
 
 
 def _was(ids: list[str]) -> str:
@@ -337,12 +395,14 @@ def _what_stops(writer: _Writer) -> tuple[str, str, str | None]:
             f"<p>We tested the {MAX_TESTED:,} parts with the most links, "
             f"out of {len(candidates):,}.</p>"
         )
-    if places := writer.places():
+    places, missing = writer.places()
+    if places:
         rows = [
             f'<tr><th scope="row"><bdi>{_text(place)}</bdi></th>{_cells(_numbers(result))}</tr>'
             for place, result in places
         ]
         body += _table("If a whole place fails", ["Place", *_EFFECTS], rows)
+    body += "".join(f"<p>{sentence}</p>" for sentence in missing)
     body += (
         '<p class="small">Networks, permissions and groups are left out, because they do not '
         "stop by themselves.</p>"
@@ -396,13 +456,17 @@ def _what_changes(writer: _Writer, target: Cloud) -> tuple[str, str]:
     if lost:
         items = "".join(
             f"<li>{writer.name(e.node_id)} "
-            f"({_text(product_name(writer.nodes[e.node_id]) or 'unknown type')}). "
+            f"({_text(_product(writer.nodes[e.node_id]))}). "
             f"{_text(' '.join(e.differences))}</li>"
             for e in lost
         )
         body += f"<h3>No match in {cloud}: decide what to do</h3><ul>{items}</ul>"
     if changed:
-        body += f"<h3>Works, with differences</h3>{_changes(writer, changed, moved)}"
+        body += (
+            "<h3>Works, with differences</h3><p>Choose a place for every part that moves. "
+            "Its settings do not come along.</p>"
+            f"{_changes(writer, changed, moved)}"
+        )
     if helpers:
         notes: dict[str, list[str]] = defaultdict(list)
         for entry in helpers:
@@ -416,12 +480,19 @@ def _changes(writer: _Writer, entries: list[MorphEntry], moved: dict[str, Node])
     """Write each kind of move once, with all the parts that it applies to."""
     groups: dict[tuple[str, str, tuple[str, ...]], list[MorphEntry]] = defaultdict(list)
     for entry in entries:
-        before = product_name(writer.nodes[entry.node_id]) or "Unknown type"
-        after = product_name(moved[entry.node_id]) or "Unknown type"
+        before = _product(writer.nodes[entry.node_id])
+        after = _product(moved[entry.node_id])
         groups[(before, after, tuple(entry.differences))].append(entry)
     body = ""
     for (before, after, differences), group in groups.items():
         items = "".join(f"<li>{_text(difference)}</li>" for difference in differences)
+        to_set: dict[str, list[str]] = defaultdict(list)
+        for entry in group:
+            for setting in entry.settings_to_set:
+                to_set[_setting(setting)].append(entry.node_id)
+        if to_set:
+            settings = "; ".join(f"{name} of {writer.names(n)}" for name, n in to_set.items())
+            items += f"<li><strong>Set again:</strong> {settings}.</li>"
         body += (
             f"<h4>{_text(before)} becomes {_text(after)}</h4>"
             f"<p>For {writer.names([entry.node_id for entry in group])}."
@@ -443,7 +514,7 @@ def write_report(request: ReportRequest) -> str:
         changes, move_sentence = _what_changes(writer, request.target_cloud)
         sections.append((f"What changes in {CLOUDS[request.target_cloud]}?", changes))
         conclusion.append(move_sentence)
-    unknowns = writer.unknowns()
+    unknowns, open_points = writer.unknowns()
     known = "<p>We found nothing that we could not read.</p>"
     sections.append(
         (
@@ -456,11 +527,11 @@ def write_report(request: ReportRequest) -> str:
     )
     if unknowns:
         conclusion.append(
-            f"{_count(len(unknowns), 'open point', 'open points')} could change this answer."
+            f"{_count(open_points, 'open point', 'open points')} could change this answer."
         )
     sections.append(("What is in the system?", writer.parts()))
     names = {node.id: _readable(node.name) for node in request.graph.nodes}
-    drawing = picture(writer.graph, names, product_name, worst)
+    drawing = picture(writer.graph, names, _product, worst)
     body = "".join(f"<section><h2>{head}</h2>{text}</section>" for head, text in sections)
     points = "".join(f"<li>{sentence}</li>" for sentence in conclusion if sentence)
     checked = catalog.last_verified

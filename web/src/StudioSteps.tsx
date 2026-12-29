@@ -195,6 +195,7 @@ export function openDecisions(decisionRecord: string | undefined) {
 /** One file for the people who decide: the conclusion, the reasons and the sources. */
 export function ReportStep({
   ready,
+  forAgents,
   target,
   name,
   onName,
@@ -202,6 +203,7 @@ export function ReportStep({
   request,
 }: {
   ready: boolean;
+  forAgents: boolean;
   target: string | undefined;
   name: string;
   onName: (name: string) => void;
@@ -216,7 +218,11 @@ export function ReportStep({
         {target ? `, what changes in ${cloudNames[target] ?? target}` : ""} and what is not known,
         with a source for each fact.
       </p>
-      {!target && <p>To include a move to another cloud, create a new version first.</p>}
+      {forAgents ? (
+        <p>It describes the version that is ready for AI agents.</p>
+      ) : (
+        !target && <p>To include a move to another cloud, create a new version first.</p>
+      )}
       <label htmlFor="report-name">Name of the system</label>
       <input
         id="report-name"

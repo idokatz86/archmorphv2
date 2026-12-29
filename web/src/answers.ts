@@ -576,6 +576,18 @@ export const cloudNames: Record<string, string> = {
 
 export type ChangeSummary = { sentence: string; groups: Group[]; notes: string[] };
 
+/** The cloud that a version was moved to. Older saved designs do not say it. */
+export function movedTo(
+  variant: { graph: GraphData; report?: { entries: MorphEntry[] }; cloud?: string },
+  fallback: string,
+): string {
+  const moved = variant.report?.entries.find(
+    (entry) => entry.verdict === "equivalent" || entry.verdict === "works_with_changes",
+  );
+  const provider = variant.graph.nodes.find((node) => node.id === moved?.node_id)?.provider;
+  return variant.cloud ?? provider ?? fallback;
+}
+
 export function changeSummary(
   variant: {
     graph: GraphData;
@@ -593,7 +605,7 @@ export function changeSummary(
     const moved = entries.filter(
       (entry) => entry.verdict === "equivalent" || entry.verdict === "works_with_changes",
     );
-    const target = variant.cloud ?? nodes.get(moved[0]?.node_id ?? "")?.provider ?? fallbackCloud;
+    const target = movedTo(variant, fallbackCloud);
     const cloud = cloudNames[target] ?? target;
     const line = (entry: MorphEntry, reason: string, notes: string[] = []): Line => {
       const settings = moved.includes(entry) ? (entry.settings_to_set ?? []) : [];

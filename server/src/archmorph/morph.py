@@ -94,6 +94,13 @@ def _written_engine(node: Node) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def engine_is_missing(node: Node) -> bool:
+    """True for a database whose engine nobody recorded, so that the app assumes PostgreSQL."""
+    match = resolve_terraform_type(node.kind)
+    is_database = match is not None and match[0].name == "postgresql_database"
+    return is_database and _written_engine(node) is None
+
+
 def product_name(node: Node) -> str | None:
     """Name the product of a part as the app shows it, or return None when it is not known."""
     for product in catalog.products:

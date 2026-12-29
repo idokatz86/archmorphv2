@@ -53,7 +53,7 @@ def _short(text: str, length: int) -> str:
 def picture(
     graph: Graph,
     labels: dict[str, str],
-    product: Callable[[Node], str | None],
+    product: Callable[[Node], str],
     worst: str | None,
 ) -> str:
     """Return the picture, or nothing for a design that is too large to read as one."""
@@ -107,7 +107,7 @@ def picture(
             f'<rect x="{x}" y="{y}" width="{WIDTH}" height="{HEIGHT}" rx="10"/>'
             f'<text x="{x + 12}" y="{y + 23}">{_short(labels[node_id], 22)}</text>'
             f'<text class="product" x="{x + 12}" y="{y + 41}">'
-            f"{_short(product(node) or 'Unknown type', 29)}</text>"
+            f"{_short(product(node), 29)}</text>"
             f"{flag if node_id == worst else ''}</g>"
         )
     width = 8 + PER_ROW * (WIDTH + GAP_X)

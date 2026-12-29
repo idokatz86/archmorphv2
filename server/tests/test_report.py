@@ -122,8 +122,9 @@ resource "acme_thing" "odd" {}
     assert "does not say why Files is linked to Db" in text
     assert "The public access of Db could not be read" in text
     assert "module block was not expanded" in text
-    assert "4 open points could change this answer." not in text
-    assert "5 open points could change this answer." in text
+    assert "does not say which database Db is. This report assumes PostgreSQL." in text
+    assert "7 open points could change this answer." in text
+    assert "Odd acme_thing" in text.replace("Odd", "Odd ").replace("  ", " ")
 
 
 def test_names_from_a_file_cannot_add_anything_to_the_page() -> None:
@@ -177,3 +178,57 @@ def test_rest_returns_one_file() -> None:
     assert response.json()["name"] == "decision-report.html"
     assert response.json()["html"].startswith("<!doctype html>")
     assert client.post("/api/report", json={"graph": graph, "title": "x" * 101}).status_code == 422
+
+
+def part(name: str, **extra: Any) -> dict[str, Any]:
+    evidence = {"source": "main.tf:1", "status": "observed"}
+    return {
+        "id": name,
+        "name": name,
+        "kind": "aws_ecs_service",
+        "provider": "aws",
+        "evidence": evidence,
+        **extra,
+    }
+
+
+def text_of(nodes: list[dict[str, Any]], **extra: Any) -> str:
+    graph = Graph.model_validate({"nodes": nodes})
+    return _Page(write_report(ReportRequest(graph=graph, **extra))).text
+
+
+def test_a_source_that_only_looks_like_an_address_is_text() -> None:
+    evidence = {"source": "https://[bad", "status": "observed"}
+    assert "https://[bad" in text_of([part("a", evidence=evidence)])
+
+
+def test_places_that_were_not_tested_are_named() -> None:
+    azure = part("vm", kind="azurerm_linux_virtual_machine", provider="azure", zones=["1"])
+    many = [part(f"p{n}", region=f"r{n}") for n in range(23)]
+    text = text_of([azure, *many])
+    assert "The failure of one Azure zone was not tested." in text
+    assert "3 more places were not tested." in text
+
+
+def test_open_points_that_are_not_shown_still_count() -> None:
+    warnings = [f"main.tf:{n}: not read" for n in range(200)]
+    text = text_of([part("a", region="eu-west-1", settings=[])], warnings=warnings)
+    assert "200 open points could change this answer." in text
+    assert "And 180 warnings from reading the files." in text
+    assert "For 1 part we have no settings" in text_of([part("a", region="eu-west-1")])
+
+
+def test_a_move_says_what_to_set_again_and_for_which_part() -> None:
+    settings = [
+        {"name": "encryption", "value": True, "source": "main.tf:3"},
+        {"name": "backup_retention_days", "value": 7, "source": "main.tf:4"},
+    ]
+    nodes = [
+        part("orders", kind="azurerm_postgresql_flexible_server", provider="azure")
+        | {"settings": settings},
+        part("users", kind="azurerm_postgresql_flexible_server", provider="azure")
+        | {"settings": settings[:1]},
+    ]
+    text = text_of(nodes, target_cloud="aws")
+    assert "Choose a place for every part that moves." in text
+    assert "backup retention of Orders; encryption of Orders and Users; engine of Orders" in text

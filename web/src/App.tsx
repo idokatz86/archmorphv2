@@ -14,6 +14,7 @@ import {
   type FailureData,
   type FailureType,
   type Line,
+  movedTo,
   summarize,
   type TrafficData,
   tagInfo,
@@ -326,14 +327,15 @@ export function App() {
     void post<ShipResult>("ship", "/api/ship", { graph }, "", setShip);
   }
 
-  // The report covers the whole decision: the corrected design, and the move when there is one.
-  const reportCloud = variant?.report ? (variant.cloud ?? cloud) : undefined;
+  // The report is about the corrected design and its move, or about the parts added for agents.
+  const reportCloud = variant?.report ? movedTo(variant, cloud) : undefined;
+  const reportGraph = variant?.added ? variant.graph : corrected;
   function runReport() {
     void post<{ name: string; html: string }>(
       "report",
       "/api/report",
       {
-        graph: corrected,
+        graph: reportGraph,
         target_cloud: reportCloud,
         title: systemName,
         warnings: warnings.slice(0, 200).map((warning) => warning.slice(0, 1000)),
@@ -697,7 +699,8 @@ export function App() {
               </div>
               <div hidden={panel !== "export"}>
                 <ReportStep
-                  ready={!!corrected?.nodes.length}
+                  ready={!!reportGraph?.nodes.length}
+                  forAgents={!!variant?.added}
                   target={reportCloud}
                   name={systemName}
                   onName={setSystemName}

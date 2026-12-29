@@ -3,6 +3,7 @@ import {
   changeSummary,
   compromiseSummary,
   failureSummary,
+  movedTo,
   readableName,
   trafficSummary,
 } from "./answers";
@@ -717,4 +718,20 @@ test("change: a piece of another part needs no decision of its own", () => {
     ["Goes with another part", ["front"]],
   ]);
   expect(summary.groups[1]?.lines[0]?.reason).toBe(note);
+});
+
+test("the cloud of a move comes from the move, not from the picker", () => {
+  const nodes = graph.nodes.map((node) => ({ ...node, provider: "azure" as const }));
+  const entry = {
+    node_id: "front",
+    original_kind: "a",
+    new_kind: "b",
+    verdict: "works_with_changes",
+    differences: [],
+    location_required: true,
+  };
+  const old = { graph: { ...graph, nodes }, report: { entries: [entry] } };
+  expect(movedTo(old, "gcp")).toBe("azure");
+  expect(movedTo({ ...old, cloud: "aws" }, "gcp")).toBe("aws");
+  expect(movedTo({ graph, report: { entries: [] } }, "gcp")).toBe("gcp");
 });
