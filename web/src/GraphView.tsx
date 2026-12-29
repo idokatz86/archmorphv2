@@ -1,8 +1,11 @@
 import {
   Background,
+  BaseEdge,
   type BuiltInEdge,
   ControlButton,
   Controls,
+  type Edge,
+  type EdgeProps,
   getNodesBounds,
   Handle,
   MarkerType,
@@ -45,6 +48,7 @@ import {
   specificIcons,
   verdictBadges,
 } from "./graph";
+import { type Point, roundedPath, wrapLayout } from "./wrap";
 
 export type {
   Catalog,
@@ -80,6 +84,8 @@ const nodeHeight = 80;
 const phoneNodeWidth = 192;
 const phoneColumnGap = 40;
 const phoneBlockGap = 56;
+// Room kept free on a desktop fit for the menu, the Save bar, the dock and the zoom controls.
+const fitPadding = { top: 88, right: 24, bottom: 96, left: 24 };
 
 function ServiceNode({ data }: NodeProps<FlowNode>) {
   const Icon = specificIcons[data.capabilityName ?? ""] ?? capabilityIcons[data.capability];
@@ -191,11 +197,27 @@ function route(
   };
 }
 
+type RoutedEdge = Edge<{ points: Point[] }, "routed">;
+
+// A line along a route worked out with the layout, for columns spread over several columns.
+function RoutedLine({ data, markerEnd, style, interactionWidth }: EdgeProps<RoutedEdge>) {
+  return (
+    <BaseEdge
+      path={roundedPath(data?.points ?? [])}
+      markerEnd={markerEnd}
+      style={style}
+      interactionWidth={interactionWidth}
+    />
+  );
+}
+
+const edgeTypes = { routed: RoutedLine };
+
 function layoutNodes(
   nodes: GraphNode[],
   connections: GraphConnection[],
   vertical: boolean,
-): FlowNode[] {
+): { nodes: FlowNode[]; routes: Map<string, Point[]> } {
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
@@ -232,7 +254,18 @@ function layoutNodes(
     nextTop += (blockBottoms[block] ?? 0) - (blockTops[block] ?? 0) + phoneBlockGap;
   }
 
-  return nodes.map((node, index) => {
+  // Very tall columns are spread over several columns, so the picture fits the window.
+  const wrapped = vertical
+    ? null
+    : wrapLayout(
+        new Map(nodes.map((node, index) => [node.id, centers[index] ?? { x: 0, y: 0 }])),
+        connections,
+        Math.max(1, window.innerWidth - fitPadding.left - fitPadding.right) /
+          Math.max(1, window.innerHeight - fitPadding.top - fitPadding.bottom),
+        { width: nodeWidth, height: nodeHeight },
+      );
+
+  const flowNodes: FlowNode[] = nodes.map((node, index) => {
     const position = centers[index] ?? { x: 0, y: 0 };
     const rank = rankOf(index);
     return {
@@ -243,7 +276,10 @@ function layoutNodes(
             x: (rank % 2) * (phoneNodeWidth + phoneColumnGap),
             y: position.y - nodeHeight / 2 + (blockOffsets[Math.floor(rank / 2)] ?? 0),
           }
-        : { x: position.x - nodeWidth / 2, y: position.y - nodeHeight / 2 },
+        : (wrapped?.positions.get(node.id) ?? {
+            x: position.x - nodeWidth / 2,
+            y: position.y - nodeHeight / 2,
+          }),
       width: vertical ? phoneNodeWidth : nodeWidth,
       height: nodeHeight,
       data: {
@@ -260,6 +296,7 @@ function layoutNodes(
       className: `evidence-${node.evidence.status}`,
     };
   });
+  return { nodes: flowNodes, routes: wrapped?.routes ?? new Map() };
 }
 
 const ariaLabels = {
@@ -330,7 +367,7 @@ function GraphCanvas({
   focusPath,
 }: {
   nodes: FlowNode[];
-  edges: BuiltInEdge[];
+  edges: (BuiltInEdge | RoutedEdge)[];
   onSelect: (id: string | null) => void;
   vertical: boolean;
   focusPath?: string[] | null;
@@ -484,6 +521,7 @@ function GraphCanvas({
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           nodesFocusable
           ariaLabelConfig={ariaLabels}
           nodesDraggable={false}
@@ -492,7 +530,7 @@ function GraphCanvas({
           minZoom={0.00001}
           maxZoom={1}
           fitView={!vertical}
-          fitViewOptions={{ padding: 0.2, minZoom: 0.7, maxZoom: 1 }}
+          fitViewOptions={{ padding: fitPadding, minZoom: 0.7, maxZoom: 1 }}
           onInit={(instance) => {
             const canvas = canvasRef.current;
             const first = nodes.find((node) => node.selected) ?? nodes[0];
@@ -519,7 +557,7 @@ function GraphCanvas({
               });
               return;
             }
-            void instance.fitView({ padding: 0.2, minZoom: 0.7, maxZoom: 1 }).then(() => {
+            void instance.fitView({ padding: fitPadding, minZoom: 0.7, maxZoom: 1 }).then(() => {
               if (!canvas || !first) return;
               const viewport = instance.getViewport();
               if (viewport.zoom > 0.701) return;
@@ -542,7 +580,7 @@ function GraphCanvas({
             showInteractive={false}
             showFitView={false}
             orientation="horizontal"
-            fitViewOptions={{ padding: 0.2, minZoom: 0.00001, maxZoom: 1 }}
+            fitViewOptions={{ padding: fitPadding, minZoom: 0.00001, maxZoom: 1 }}
           >
             <ControlButton
               aria-label="Zoom to fit"
@@ -557,7 +595,7 @@ function GraphCanvas({
                           bottom: "80px",
                           left: "16px",
                         }
-                      : 0.2,
+                      : fitPadding,
                   minZoom: 0.00001,
                   maxZoom: 1,
                 })
@@ -758,7 +796,7 @@ export function GraphView({
   );
   const flowNodes = useMemo(
     () =>
-      layout.map((node) => {
+      layout.nodes.map((node) => {
         const catalogMatch = capabilities.get(node.data.kind);
         const capability = catalogMatch?.capability ?? "other";
         const subtitle = catalogMatch?.serviceName ?? node.data.kind;
@@ -784,7 +822,7 @@ export function GraphView({
       }),
     [layout, selectedId, annotations, capabilities, paths, focusPath],
   );
-  const columnOf = new Map(layout.map((node) => [node.id, node.position.x]));
+  const columnOf = new Map(layout.nodes.map((node) => [node.id, node.position.x]));
   const sideLanes = { left: 0, right: 0 };
   const severity: Record<Tone, number> = { good: 0, info: 1, warn: 2, bad: 3 };
   const hot = new Map<string, Tone>();
@@ -809,31 +847,42 @@ export function GraphView({
     info: "var(--color-accent)",
   };
   const quiet = !!paths || !!focusPath;
-  const flowEdges: BuiltInEdge[] = visibleConnections.map((connection) => ({
-    id: connection.id,
-    source: connection.source,
-    target: connection.target,
-    ...route(
-      vertical,
-      columnOf.get(connection.source) ?? 0,
-      columnOf.get(connection.target) ?? 0,
-      sideLanes,
-    ),
-    markerEnd: {
-      type: MarkerType.ArrowClosed,
-      color: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
-      width: 20,
-      height: 20,
-    },
-    className: hot.has(connection.id) ? `edge-hot edge-${hot.get(connection.id)}` : undefined,
-    style: {
-      stroke: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
-      strokeWidth: hot.has(connection.id) ? 2.5 : undefined,
-      opacity: quiet && !hot.has(connection.id) ? 0.35 : undefined,
-      strokeDasharray: connection.evidence.status === "inferred" ? "5 4" : undefined,
-    },
-    ariaLabel: `${readable(connection.evidence.status)} connection from ${readableName(nodeById.get(connection.source)?.name ?? connection.source)} to ${readableName(nodeById.get(connection.target)?.name ?? connection.target)}`,
-  }));
+  const flowEdges: (BuiltInEdge | RoutedEdge)[] = visibleConnections.map((connection) => {
+    const points = layout.routes.get(connection.id);
+    const shape = points
+      ? {
+          type: "routed" as const,
+          data: { points },
+          sourceHandle: "right-source",
+          targetHandle: "left-target",
+        }
+      : route(
+          vertical,
+          columnOf.get(connection.source) ?? 0,
+          columnOf.get(connection.target) ?? 0,
+          sideLanes,
+        );
+    return {
+      id: connection.id,
+      source: connection.source,
+      target: connection.target,
+      ...shape,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        color: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
+        width: 20,
+        height: 20,
+      },
+      className: hot.has(connection.id) ? `edge-hot edge-${hot.get(connection.id)}` : undefined,
+      style: {
+        stroke: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
+        strokeWidth: hot.has(connection.id) ? 2.5 : undefined,
+        opacity: quiet && !hot.has(connection.id) ? 0.35 : undefined,
+        strokeDasharray: connection.evidence.status === "inferred" ? "5 4" : undefined,
+      },
+      ariaLabel: `${readable(connection.evidence.status)} connection from ${readableName(nodeById.get(connection.source)?.name ?? connection.source)} to ${readableName(nodeById.get(connection.target)?.name ?? connection.target)}`,
+    } as BuiltInEdge | RoutedEdge;
+  });
 
   const serviceOf = (kind: string) => capabilities.get(kind)?.serviceName;
   function partDetails(node: GraphNode) {

@@ -1469,3 +1469,104 @@ for (const { width, height } of [
     await expect(page.getByRole("list", { name: "Components" })).toBeVisible();
   });
 }
+
+test("sixty functions are spread over several columns and fit a desktop window", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  const evidence = { source: "description", status: "inferred" };
+  const part = (id: string, kind: string) => ({
+    id,
+    name: id,
+    kind,
+    provider: "aws",
+    region: null,
+    evidence,
+  });
+  const functions = [...Array(60).keys()].map((index) =>
+    part(`orders-fn-${String(index + 1).padStart(2, "0")}`, "aws_lambda_function"),
+  );
+  const queues = [...Array(7).keys()].map((index) =>
+    part(`orders-queue-${index + 1}`, "aws_sqs_queue"),
+  );
+  await page.route("**/api/capture/description", (route) =>
+    route.fulfill({
+      json: {
+        nodes: [...functions, ...queues],
+        connections: functions.map((fn, index) => ({
+          id: `c${index}`,
+          source: fn.id,
+          target: queues[index % 7]?.id,
+          evidence,
+        })),
+        warnings: [],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page
+    .getByRole("textbox", { name: "Terraform" })
+    .fill("Sixty functions that each send orders to one of seven queues");
+  await page.getByRole("button", { name: "Show my system" }).click();
+  const nodes = page.locator(".react-flow__node");
+  await expect(nodes).toHaveCount(67);
+  await expect(page.locator(".react-flow__edge-routed")).toHaveCount(60);
+  await page.getByRole("button", { name: "Zoom to fit" }).click();
+  const viewport = page.locator(".react-flow__viewport");
+  let transform = "";
+  await expect
+    .poll(async () => {
+      const last = transform;
+      transform = (await viewport.getAttribute("style")) ?? "";
+      return transform === last;
+    })
+    .toBe(true);
+
+  const canvas = await page.locator(".react-flow").boundingBox();
+  if (!canvas) throw new Error("The canvas has no bounds");
+  const overlays = await Promise.all(
+    [
+      page.getByRole("button", { name: "Archmorph menu" }),
+      page.locator(".workspace-actions"),
+      tools(page),
+      page.locator(".react-flow__controls"),
+    ].map(async (overlay) => {
+      const box = await overlay.boundingBox();
+      if (!box) throw new Error("An overlay has no bounds");
+      return box;
+    }),
+  );
+  const boxes = await Promise.all((await nodes.all()).map((node) => node.boundingBox()));
+  for (const box of boxes) {
+    if (!box) throw new Error("A part has no bounds");
+    expect(box.x).toBeGreaterThanOrEqual(canvas.x - 1);
+    expect(box.y).toBeGreaterThanOrEqual(canvas.y - 1);
+    expect(box.x + box.width).toBeLessThanOrEqual(canvas.x + canvas.width + 1);
+    expect(box.y + box.height).toBeLessThanOrEqual(canvas.y + canvas.height + 1);
+    for (const overlay of overlays) {
+      const overlaps =
+        box.x < overlay.x + overlay.width &&
+        overlay.x < box.x + box.width &&
+        box.y < overlay.y + overlay.height &&
+        overlay.y < box.y + box.height;
+      expect(overlaps, `A part at ${box.x},${box.y} is under an overlay`).toBe(false);
+    }
+  }
+  const width = boxes[0]?.width ?? 0;
+  const columns = new Set(boxes.map((box) => Math.round(box?.x ?? 0))).size;
+  const rows = new Set(boxes.map((box) => Math.round(box?.y ?? 0))).size;
+  console.log(
+    `Sixty functions fit at zoom ${(width / 224).toFixed(2)} in ${rows} rows and ${columns} columns`,
+  );
+  expect(width).toBeGreaterThanOrEqual(224 * 0.55);
+  await expect(page.locator(".graph-canvas-wrap")).not.toHaveClass(/zoom-(very-)?far/);
+  expect(columns).toBeGreaterThanOrEqual(4);
+  await page.screenshot({ path: testInfo.outputPath("sixty-functions.png") });
+});
+
+test("a small graph keeps its usual lines", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await showWebShop(page);
+  await expect(page.locator(".react-flow__edge")).not.toHaveCount(0);
+  await expect(page.locator(".react-flow__edge-routed")).toHaveCount(0);
+});

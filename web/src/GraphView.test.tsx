@@ -383,10 +383,11 @@ test("uses catalog capabilities, 70 percent initial zoom, and directional unlabe
   expect(canvas.minZoom).toBe(0.00001);
   expect(canvas.maxZoom).toBe(1);
   expect(canvas.fitView).toBe(true);
-  expect(canvas.fitViewOptions).toMatchObject({ minZoom: 0.7, maxZoom: 1, padding: 0.2 });
+  const padding = { top: 88, right: 24, bottom: 96, left: 24 };
+  expect(canvas.fitViewOptions).toMatchObject({ minZoom: 0.7, maxZoom: 1, padding });
   fireEvent.click(screen.getByRole("button", { name: "Zoom to fit" }));
   expect(canvas.fitViewAction).toHaveBeenLastCalledWith({
-    padding: 0.2,
+    padding,
     minZoom: 0.00001,
     maxZoom: 1,
   });
