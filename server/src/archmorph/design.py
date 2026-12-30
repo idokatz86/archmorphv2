@@ -84,6 +84,8 @@ How to write it:
 - reason: one short sentence that says why this system needs it.
 - engine: for a database service that runs several engines, such as Amazon RDS or Cloud SQL, the
   engine of this part, else null.
+- A design has no other settings, such as sizes or public access. When the person asks to change
+  one, say in the reason of the part and in the assumptions that it must be set when it is built.
 - region: only when the person names one, else null.
 - links: "needs" when the source cannot work without the target; "sends_to" when requests go from
   source to target, so from the writer to a queue or stream and from the queue or stream to its
@@ -390,7 +392,11 @@ def design_from_answer(
     return DesignResult(
         nodes=nodes,
         connections=list(connections.values()),
-        warnings=[],
+        warnings=[
+            f"{node.name}: its recorded settings were kept as they are. Change them in the source."
+            for node in nodes
+            if any(setting.name != "engine" for setting in node.settings or [])
+        ],
         design=DesignNotes(
             title=data.title.strip()[:100],
             summary=data.summary.strip()[:1000],

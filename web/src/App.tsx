@@ -365,6 +365,7 @@ export function App() {
         { nodes: data.nodes, connections: data.connections },
         "The design was changed.",
       );
+      setWarnings(data.warnings);
       setBefore(earlier);
     });
   }

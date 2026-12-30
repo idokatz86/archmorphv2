@@ -258,9 +258,13 @@ def test_the_engine_of_a_database_is_kept_and_can_be_changed(
     graph = {"nodes": design["nodes"], "connections": []}
     answer["parts"] = [part("db", "aws_db_instance", engine="postgres")]
     body = {"text": "A shop on AWS", "change": "Use PostgreSQL", "current": graph}
+    public = {"name": "public_access", "value": True, "source": "main.tf:9"}
+    graph["nodes"][0]["settings"].append(public)
     changed = client.post("/api/design", json=body).json()
     assert '"engine": "mysql"' in calls[1].text
-    assert [s["value"] for s in changed["nodes"][0]["settings"]] == ["postgres"]
+    assert [s["value"] for s in changed["nodes"][0]["settings"]] == [True, "postgres"]
+    # Other settings cannot be changed here, and the answer says so.
+    assert "recorded settings were kept" in changed["warnings"][0]
 
 
 def test_agent_parts_belong_to_the_cloud_and_gateways_count_in_the_attack_test(

@@ -172,6 +172,8 @@ type DatabaseEngine = {
 };
 export type Catalog = Map<string, CatalogMatch>;
 
+const outsideTheCloud = new Set(["archmorph_on_premises", "archmorph_external"]);
+
 function providerOf(cloud: unknown): Provider | undefined {
   return providers.find((provider) => provider === cloud);
 }
@@ -212,7 +214,8 @@ export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
       capability: own.kind as CapabilityKind,
       capabilityName: own.terraform_type,
       serviceName: own.name as string,
-      provider: "other",
+      // An agent part belongs to the cloud of its design, so a correction keeps that cloud.
+      provider: outsideTheCloud.has(own.terraform_type) ? "other" : undefined,
     });
   }
   const databases = isRecord(value.databases) ? value.databases : {};

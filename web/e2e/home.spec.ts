@@ -1938,7 +1938,10 @@ for (const width of [1280, 390]) {
     });
     const answer = (chosen: string) => ({
       nodes: [
-        part("Agents", "azurerm_cognitive_account_project", "Agent platform"),
+        {
+          ...part("Agents", "archmorph_agent_identity", "Agent platform"),
+          provider: "azure",
+        },
         part("Gateway", "azurerm_api_management", "Agent platform"),
         part(chosen, "azurerm_virtual_network_gateway", "Network"),
         part("Company tools", "archmorph_on_premises", "Company data centre"),
@@ -2016,6 +2019,7 @@ for (const width of [1280, 390]) {
     await page.getByRole("button", { name: "Save correction" }).click();
     release?.();
     await expect(card("Front desk")).toHaveCount(1);
+    await expect(page.locator(".part-product").first()).toContainText("Azure");
     await expect(card("VPN")).toHaveCount(1);
     await tools.getByRole("button", { name: "Design" }).click();
     await expect(page.getByRole("button", { name: "Change the design" })).toBeVisible();
