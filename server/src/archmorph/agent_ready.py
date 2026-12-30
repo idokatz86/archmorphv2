@@ -3,6 +3,8 @@ from typing import Literal, NamedTuple, Self
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from archmorph.catalog import TERRAFORM_PREFIXES
+from archmorph.compromise import AGENT_RUNTIMES, SHARED_GATEWAYS, TOOL_GATEWAYS, tool_gateways
 from archmorph.graph import Connection, Evidence, Graph, Node, check_size, link_id
 
 Cloud = Literal["aws", "azure", "gcp"]
@@ -77,6 +79,32 @@ PARTS = (
 )
 
 
+CONTROL_KINDS = {part.kind for part in PARTS}
+# The products that provide a part in their own cloud. Each row is one match.
+PRODUCTS = {
+    **dict.fromkeys(AGENT_RUNTIMES - CONTROL_KINDS, "archmorph_agent_runtime"),
+    **dict.fromkeys((TOOL_GATEWAYS | SHARED_GATEWAYS) - CONTROL_KINDS, "archmorph_tool_gateway"),
+    "aws_bedrockagentcore_memory": "archmorph_memory",
+}
+
+
+def _roles(graph: Graph) -> dict[str, str]:
+    """Map each node that provides a part to that part's kind."""
+    gateways = tool_gateways(graph)
+    roles = {node.id: node.kind for node in graph.nodes if node.kind in CONTROL_KINDS}
+    for node in graph.nodes:
+        part = PRODUCTS.get(node.kind)
+        if (
+            part is None
+            or node.provider == "other"
+            or not node.kind.startswith(TERRAFORM_PREFIXES[node.provider])
+            or (part == "archmorph_tool_gateway" and node.id not in gateways)
+        ):
+            continue
+        roles[node.id] = part
+    return roles
+
+
 class Access(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -130,7 +158,8 @@ def _validate_access(graph: Graph, access: list[Access]) -> None:
 
 
 def assess(graph: Graph, cloud: Cloud) -> Assessment:
-    kinds = {node.kind for node in graph.nodes if node.provider == cloud}
+    roles = _roles(graph)
+    kinds = {roles[node.id] for node in graph.nodes if node.provider == cloud and node.id in roles}
     return Assessment(
         present=[part.kind for part in PARTS if part.kind in kinds],
         missing=[part.kind for part in PARTS if part.kind not in kinds],
@@ -139,18 +168,21 @@ def assess(graph: Graph, cloud: Cloud) -> Assessment:
 
 def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     _validate_access(graph, access)
-    control_kinds = {part.kind for part in PARTS}
+    roles = _roles(graph)
     selected = {item.node_id for item in access}
-    if any(node.id in selected and node.kind in control_kinds for node in graph.nodes):
+    if selected & roles.keys():
         raise ValueError("Agent control components cannot be selected as tool targets.")
     result = graph.model_copy(deep=True)
     node_kinds = {node.id: node.kind for node in result.nodes}
+    # Links from our own parts are rebuilt from the request. A product keeps the links of its
+    # design, except those to the selected nodes.
     result.connections = [
         edge
         for edge in result.connections
         if not (
-            node_kinds[edge.source] in {"archmorph_tool_gateway", "archmorph_approval_step"}
-            and node_kinds[edge.target] not in control_kinds
+            roles.get(edge.source) in {"archmorph_tool_gateway", "archmorph_approval_step"}
+            and edge.target not in roles
+            and (node_kinds[edge.source] in CONTROL_KINDS or edge.target in selected)
         )
     ]
     used_ids = {node.id for node in result.nodes} | {edge.id for edge in result.connections}
@@ -168,7 +200,11 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
 
     for part in PARTS:
         existing = sorted(
-            (node for node in result.nodes if node.kind == part.kind and node.provider == cloud),
+            (
+                node
+                for node in result.nodes
+                if roles.get(node.id) == part.kind and node.provider == cloud
+            ),
             key=lambda node: node.id,
         )
         if existing:
@@ -182,6 +218,7 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
             evidence=Evidence(source=part.reason, status="inferred"),
         )
         result.nodes.append(node)
+        roles[node.id] = part.kind
         parts[part.kind] = node
         added.append(
             AddedPart(node_id=node.id, part=part.kind, risk=part.risk, control=part.control)
@@ -202,7 +239,7 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     runtimes = [
         node.id
         for node in result.nodes
-        if node.kind == "archmorph_agent_runtime" and node.provider == cloud
+        if roles.get(node.id) == "archmorph_agent_runtime" and node.provider == cloud
     ]
     for runtime in runtimes:
         for part in PARTS[1:]:
@@ -218,32 +255,37 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         source = gateway if item.access == "read" else approval
         connect(source, item.node_id, f"Allow {item.access} access to the selected node.")
 
-    node_kinds = {node.id: node.kind for node in result.nodes}
     adjacency: dict[str, list[str]] = {node.id: [] for node in result.nodes}
     for edge in result.connections:
         adjacency[edge.source].append(edge.target)
+    # Our own runtime may reach only the selected nodes. A product runtime keeps the other
+    # links of its design, but the selected nodes must still be behind the controls.
     pending = [
-        (node.id, False, False) for node in result.nodes if node.kind == "archmorph_agent_runtime"
+        (node.id, False, False, node.kind in CONTROL_KINDS)
+        for node in result.nodes
+        if roles.get(node.id) == "archmorph_agent_runtime"
     ]
-    seen: set[tuple[str, bool, bool]] = set()
+    seen: set[tuple[str, bool, bool, bool]] = set()
     while pending:
-        node_id, through_gateway, through_approval = pending.pop()
-        kind = node_kinds[node_id]
-        through_gateway |= kind == "archmorph_tool_gateway"
-        through_approval |= kind == "archmorph_approval_step"
-        state = (node_id, through_gateway, through_approval)
+        node_id, through_gateway, through_approval, only_selected = pending.pop()
+        role = roles.get(node_id)
+        through_gateway |= role == "archmorph_tool_gateway"
+        through_approval |= role == "archmorph_approval_step"
+        state = (node_id, through_gateway, through_approval, only_selected)
         if state in seen:
             continue
         seen.add(state)
-        if kind not in control_kinds:
-            if (
-                node_id not in requested
-                or not through_gateway
-                or (requested[node_id] == "write" and not through_approval)
-            ):
+        if role is None:
+            if node_id in requested:
+                if not through_gateway or (requested[node_id] == "write" and not through_approval):
+                    raise ValueError("Existing dependencies bypass the required access controls.")
+            elif only_selected:
                 raise ValueError("Existing dependencies bypass the required access controls.")
             continue
-        pending.extend((target, through_gateway, through_approval) for target in adjacency[node_id])
+        pending.extend(
+            (target, through_gateway, through_approval, only_selected)
+            for target in adjacency[node_id]
+        )
 
     check_size(result)
     return MorphResult(graph=result, added=added)
