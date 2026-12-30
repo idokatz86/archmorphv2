@@ -311,10 +311,14 @@ def test_an_agent_can_design_and_change_over_mcp(calls: list[SimpleNamespace]) -
             assert not first.is_error and first.structured_content is not None
             output = first.structured_content
             assert output["design"]["title"] == "Agent platform"
+            size = {"name": "size", "value": "large", "source": "main.tf:9"}
+            output["graph"]["nodes"][0] |= {"id": "a", "settings": [size]}
+            output["graph"]["connections"] = []
             again = {"text": WISH, "change": "Add a site", "current": output["graph"]}
             second = await mcp.call_tool("design_system", again | {"notes": output["design"]})
             assert not second.is_error
             assert "Open question: Which link?" in str(second.content)
+            assert "recorded settings were kept" in str(second.content)
 
     anyio.run(exercise)
     assert "Add a site" in calls[1].text

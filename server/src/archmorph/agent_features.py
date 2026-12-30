@@ -142,6 +142,7 @@ def summarize_feature(skill: str, output: dict[str, Any]) -> str:
                 f"Proposed design with {len(output['nodes'])} parts: {notes['title']}.",
                 notes["summary"],
                 "An AI model made it; check the result.",
+                *output["warnings"],
                 *(
                     f"Open question: {q['question']} Now: {q['chosen']}."
                     for q in notes["questions"]
