@@ -1229,6 +1229,8 @@ export function GraphView({
               onCorrectLink && !vertical && !onPick
                 ? (source, target) => {
                     selectNode(source);
+                    // The form for the drawn link takes the focus, not the heading of the panel.
+                    focusPanel.current = false;
                     setDrawn({ source, target });
                   }
                 : undefined

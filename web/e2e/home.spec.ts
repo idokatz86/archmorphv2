@@ -1830,3 +1830,27 @@ test("a link is turned around, removed, restored and refused twice on a 320 pixe
   );
   await expect(page.getByRole("heading", { level: 4, name: "Links" })).toBeFocused();
 });
+
+test("on a computer a link is drawn from one part to another and then described", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await showWebShop(page);
+  const from = node(page, "aws_ecs_service.shop").locator(
+    '.react-flow__handle[data-handleid="right-source"]',
+  );
+  const to = node(page, "aws_lb.front_door");
+  await expect(from).toBeVisible();
+  const start = await from.boundingBox();
+  const end = await to.boundingBox();
+  if (!start || !end) throw new Error("The parts have no bounds");
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 4, end.y + end.height / 2, { steps: 10 });
+  await page.mouse.up();
+  const form = page.locator("form").filter({ hasText: "Add a link" });
+  await expect(
+    form.getByRole("group", { name: "The other part" }).getByRole("radio", { checked: true }),
+  ).toHaveCount(1);
+  await expect(form.getByRole("radio").first()).toBeFocused();
+});
