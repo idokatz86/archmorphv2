@@ -1956,10 +1956,17 @@ for (const width of [1280, 390]) {
         questions: [{ question: "Which link?", options: ["VPN", "ExpressRoute"], chosen }],
       },
     });
-    const requests: { change?: string; current?: { nodes: unknown[] } }[] = [];
+    const requests: { text: string; change?: string; current?: { nodes: unknown[] } }[] = [];
+    let release: (() => void) | undefined;
     await page.route("**/api/design", async (route) => {
       requests.push(route.request().postDataJSON());
-      await route.fulfill({ json: answer(requests.length === 1 ? "VPN" : "ExpressRoute") });
+      if (requests.length === 3)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      await route
+        .fulfill({ json: answer(requests.length === 1 ? "VPN" : "ExpressRoute") })
+        .catch(() => {});
     });
     page.on("dialog", (dialog) => dialog.accept());
     await page.setViewportSize({ width, height: 800 });
@@ -1996,5 +2003,20 @@ for (const width of [1280, 390]) {
     if (width === 390) await tools.getByRole("button", { name: "Design" }).click();
     await page.getByRole("button", { name: "Go back to the design before" }).click();
     await expect(card("VPN")).toHaveCount(1);
+
+    // A late answer never replaces what the person did in the meantime.
+    if (width === 390) return;
+    await page.getByLabel("What should be different?").fill("Use ExpressRoute");
+    await page.getByRole("button", { name: "Change the design" }).click();
+    await expect.poll(() => release).toBeTruthy();
+    await card("Agents").click();
+    await page.getByRole("button", { name: "Correct this" }).click();
+    await page.getByRole("textbox", { name: "Name" }).fill("Front desk");
+    await page.getByRole("button", { name: "Save correction" }).click();
+    release?.();
+    await expect(card("Front desk")).toHaveCount(1);
+    await expect(card("VPN")).toHaveCount(1);
+    await tools.getByRole("button", { name: "Design" }).click();
+    await expect(page.getByRole("button", { name: "Change the design" })).toBeVisible();
   });
 }

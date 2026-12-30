@@ -420,7 +420,8 @@ export function CaptureStep({
               type="button"
               onClick={() => {
                 onMode("auto");
-                updateText(agentPlatformWish);
+                onDraft(agentPlatformWish);
+                onDescription(agentPlatformWish);
                 setKind("design");
               }}
             >

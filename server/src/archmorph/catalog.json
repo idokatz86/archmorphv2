@@ -621,6 +621,8 @@
     {"name": "Azure Event Grid namespace", "cloud": "azure", "kind": "messages", "icon": "event_grid", "terraform_types": ["azurerm_eventgrid_namespace"]},
     {"name": "Azure Monitor Private Link Scope", "cloud": "azure", "kind": "connects", "icon": "private_link", "terraform_types": ["azurerm_monitor_private_link_scope"]},
     {"name": "Azure DNS Private Resolver", "cloud": "azure", "kind": "connects", "icon": "dns_private_resolver", "terraform_types": ["azurerm_private_dns_resolver", "azurerm_private_dns_resolver_inbound_endpoint", "azurerm_private_dns_resolver_outbound_endpoint"]},
+    {"name": "Azure Monitor alerts", "cloud": "azure", "kind": "other", "icon": "alerts", "terraform_types": ["azurerm_monitor_action_group", "azurerm_monitor_metric_alert", "azurerm_monitor_scheduled_query_rules_alert_v2"]},
+    {"name": "Azure Communication Services", "cloud": "azure", "kind": "messages", "icon": "communication_services", "terraform_types": ["azurerm_communication_service", "azurerm_email_communication_service"]},
     {"name": "Azure route table", "cloud": "azure", "kind": "connects", "icon": "route_table", "terraform_types": ["azurerm_route_table"]},
     {"name": "Azure VPN or ExpressRoute connection", "cloud": "azure", "kind": "connects", "icon": "gateway_connection", "terraform_types": ["azurerm_virtual_network_gateway_connection"]},
     {"name": "Amazon Bedrock Guardrails", "cloud": "aws", "kind": "protects", "icon": "bedrock", "terraform_types": ["aws_bedrock_guardrail"]},

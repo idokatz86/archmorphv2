@@ -1,0 +1,63 @@
+{
+  "agents-azure": {
+    "text": "Create for me an agent factory on Azure with connectivity to the on-prem",
+    "needs": {
+      "agent platform": ["azurerm_cognitive_account", "azurerm_cognitive_account_project"],
+      "gateway for tools": ["azurerm_api_management"],
+      "link to the data centre": ["azurerm_virtual_network_gateway", "azurerm_express_route_circuit"],
+      "company side": ["archmorph_on_premises"],
+      "logs": ["azurerm_log_analytics_workspace", "azurerm_application_insights"]
+    },
+    "changes": [
+      {
+        "change": "Send an email to the owner when an agent fails",
+        "needs": {"alert or messages": ["azurerm_monitor_action_group", "azurerm_monitor_metric_alert", "azurerm_monitor_scheduled_query_rules_alert_v2", "azurerm_logic_app_workflow", "azurerm_communication_service", "azurerm_email_communication_service"]}
+      }
+    ]
+  },
+  "agents-aws": {
+    "text": "We need a platform on AWS where five teams run their own AI agents, and the agents must call our SAP system in our own building",
+    "needs": {
+      "agent platform": ["aws_bedrockagentcore_agent_runtime"],
+      "gateway for tools": ["aws_bedrockagentcore_gateway"],
+      "link to the building": ["aws_vpn_connection", "aws_dx_connection", "aws_dx_gateway"],
+      "company side": ["archmorph_on_premises"]
+    }
+  },
+  "files-gcp": {
+    "text": "Design a system on Google Cloud that receives 200,000 invoices a day as PDF files, reads them and stores the amounts for reports",
+    "needs": {
+      "file storage": ["google_storage_bucket"],
+      "queue": ["google_pubsub_topic", "google_pubsub_subscription", "google_cloud_tasks_queue"],
+      "something that runs": ["google_cloud_run_v2_service", "google_cloudfunctions2_function", "google_cloud_run_service"],
+      "data for reports": ["google_bigquery_dataset", "google_bigquery_table", "google_sql_database_instance"]
+    }
+  },
+  "small-site": {
+    "text": "I want a small website for my bakery with opening hours and a contact form",
+    "needs": {
+      "website": ["azurerm_static_web_app", "azurerm_linux_web_app", "azurerm_container_app"]
+    },
+    "avoid": ["azurerm_firewall", "azurerm_kubernetes_cluster", "azurerm_virtual_network_gateway", "azurerm_api_management"],
+    "most": 14
+  },
+  "mysql-shop": {
+    "text": "Build an online shop on AWS that must use MySQL and survive the loss of one availability zone",
+    "needs": {
+      "database": ["aws_db_instance", "aws_rds_cluster"],
+      "entry": ["aws_lb", "aws_alb", "aws_cloudfront_distribution"]
+    },
+    "changes": [
+      {"change": "Add a cache for product pages", "needs": {"cache": ["aws_elasticache_replication_group", "aws_elasticache_serverless_cache", "aws_elasticache_cluster", "aws_cloudfront_distribution"]}},
+      {"change": "Send order emails to customers", "needs": {"email": ["aws_ses_domain_identity", "aws_sesv2_email_identity"]}}
+    ]
+  },
+  "hebrew": {
+    "text": "אני צריך מערכת ב-Azure לניהול תורים במרפאה, עם תזכורות ב-SMS",
+    "script": "[\\u0590-\\u05ff]",
+    "needs": {
+      "database": ["azurerm_mssql_database", "azurerm_postgresql_flexible_server", "azurerm_cosmosdb_account", "azurerm_mysql_flexible_server"],
+      "messages": ["azurerm_communication_service", "azurerm_email_communication_service", "archmorph_external"]
+    }
+  }
+}

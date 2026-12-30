@@ -96,7 +96,9 @@ def test_the_model_only_gets_types_and_building_blocks_of_the_named_cloud(
     client.post("/api/design", json={"text": "Create an agent platform on AWS"})
 
     types = calls[0].schema["$defs"]["ModelPart"]["properties"]["type"]["enum"]
-    assert "aws_lambda_function" in types and "archmorph_on_premises" in types
+    assert {"aws_lambda_function", "aws_rds_cluster"} <= set(
+        types
+    ) and "archmorph_on_premises" in types
     assert not [kind for kind in types if kind.startswith(("azurerm_", "google_"))]
     titles = {p.title for p in PATTERNS if p.cloud == "aws"}
     assert all(title in calls[0].instructions for title in titles)
@@ -134,6 +136,51 @@ def test_a_change_sends_the_current_design_and_keeps_its_clouds(
     graph["connections"] = []
     assert client.post("/api/design", json=body).status_code == 422
     assert len(calls) == 2
+
+
+def test_a_change_keeps_what_is_known_about_the_parts_that_stay(
+    client: TestClient, calls: list[SimpleNamespace], answer: dict[str, Any]
+) -> None:
+    def known(key: str, kind: str, **fields: Any) -> dict[str, Any]:
+        evidence = {"source": "main.tf:3", "status": "stated"}
+        base = {"id": key, "name": "Orders", "kind": kind, "provider": "aws", "evidence": evidence}
+        return base | fields
+
+    engine = [{"name": "engine", "value": "mysql", "source": "main.tf:4"}]
+    turned = {"id": "x->db (needs)", "source": "db", "target": "x", "kind": "needs"} | {
+        "evidence": {"source": "a person", "status": "stated"}
+    }
+    current = {
+        "nodes": [
+            known("db", "aws_rds_cluster", region="eu-west-1", zones=["a", "b"], settings=engine),
+            known("x", "some_unknown_type"),
+        ],
+        "connections": [turned],
+    }
+    answer["parts"] = [
+        part("x", "some_unknown_type", name="Orders"),
+        part("db", "aws_rds_cluster", name="Orders", region=None),
+        part("new", "aws_sqs_queue", name="Orders"),
+    ]
+    answer["links"] = [
+        {"source": "db", "target": "x", "kind": "needs", "reason": "Stays"},
+        {"source": "x", "target": "db", "kind": "needs", "reason": "New"},
+    ]
+    notes = {"title": "T", "summary": "S", "assumptions": ["Seven days of backups"]} | {
+        "questions": [{"question": "Which access?", "options": ["Read", "Write"], "chosen": "Read"}]
+    }
+    body = {"text": "A shop on AWS", "change": "Add a queue", "current": current, "notes": notes}
+
+    result = client.post("/api/design", json=body).json()
+
+    nodes = {n["id"]: n for n in result["nodes"]}
+    assert set(nodes) == {"db", "x", "orders"}
+    assert nodes["db"]["settings"][0]["value"] == "mysql"
+    assert nodes["db"]["zones"] == ["a", "b"]
+    assert (nodes["db"]["region"], nodes["db"]["evidence"]["status"]) == ("eu-west-1", "stated")
+    links = {k["id"]: (k["source"], k["evidence"]["status"]) for k in result["connections"]}
+    assert links == {"x->db (needs)": ("db", "stated"), "x->db (needs)+": ("x", "proposed")}
+    assert "Seven days of backups" in calls[0].text and '"Which access?": "Read"' in calls[0].text
 
 
 @pytest.mark.parametrize(

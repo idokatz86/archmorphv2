@@ -110,6 +110,8 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 | `azure/expressroute.svg` | Azure ExpressRoute | `10079-icon-service-ExpressRoute-Circuits.svg` |
 | `azure/file_storage.svg` | Azure Files | `10838-icon-service-Storage-Azure-Files.svg` |
 | `azure/firewall.svg` | Azure Firewall | `10084-icon-service-Firewalls.svg` |
+| `azure/alerts.svg` | Azure Monitor alerts | `00002-icon-service-Alerts.svg` |
+| `azure/communication_services.svg` | Azure Communication Services | `00968-icon-service-Azure-Communication-Services.svg` |
 | `azure/foundry.svg` | Microsoft Foundry | `035746832-icon-service-AI-Foundry.svg` |
 | `azure/foundry_models.svg` | Microsoft Foundry model | `038470614-icon-service-Foundry-Models.svg` |
 | `azure/foundry_project.svg` | Microsoft Foundry project | `036509415-icon-service-Foundry-Project.svg` |

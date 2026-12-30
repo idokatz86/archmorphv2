@@ -23,11 +23,13 @@ from archmorph.capture_model import (
 )
 from archmorph.catalog import TERRAFORM_PREFIXES, Cloud, catalog
 from archmorph.graph import Connection, Evidence, Graph, Node, link_id
+from archmorph.morph import product_name
 
 router = APIRouter()
 MAX_PARTS = 40
 MAX_CURRENT = 60
 MAX_REASON = 300
+MAX_NOTE = 1000
 _CLOUD_WORDS: dict[Cloud, str] = {
     "aws": r"\b(aws|amazon|bedrock|lambda|eks)\b",
     "azure": r"\b(azure|microsoft|foundry|entra|aks)\b",
@@ -88,25 +90,28 @@ class DesignInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class Question(DesignInput):
+    question: Annotated[str, Field(max_length=MAX_NOTE)]
+    options: Annotated[list[Annotated[str, Field(max_length=MAX_NOTE)]], Field(max_length=10)]
+    chosen: Annotated[str, Field(max_length=MAX_NOTE)]
+
+
+class DesignNotes(DesignInput):
+    title: Annotated[str, Field(max_length=200)]
+    summary: Annotated[str, Field(max_length=2000)]
+    assumptions: Annotated[list[Annotated[str, Field(max_length=MAX_NOTE)]], Field(max_length=20)]
+    questions: Annotated[list[Question], Field(max_length=10)]
+
+
 class DesignRequest(DesignInput):
     text: str = Field(min_length=1, max_length=20000, description="What the person wants.")
     change: str = Field(
         default="", max_length=4000, description="What should be different in the current design."
     )
     current: Graph | None = Field(default=None, description="The design to change.")
-
-
-class Question(BaseModel):
-    question: str
-    options: list[str]
-    chosen: str
-
-
-class DesignNotes(BaseModel):
-    title: str
-    summary: str
-    assumptions: list[str]
-    questions: list[Question]
+    notes: DesignNotes | None = Field(
+        default=None, description="What was assumed and answered for the current design."
+    )
 
 
 class DesignResult(Graph):
@@ -199,20 +204,27 @@ def clouds_in(text: str) -> list[Cloud]:
     return _named_clouds(text) or ["azure"]
 
 
-def types_for(clouds: list[Cloud]) -> dict[str, str]:
-    """Return the types that a design may use, with the names of their products."""
-    types = {own.terraform_type: own.name for own in catalog.own_types if own.for_design}
+def types_for(clouds: list[Cloud], current: Graph | None = None) -> dict[str, str]:
+    """Return the types that a design may use, with the names of their products.
+
+    A change may also keep every type of the current design, so that no part has to go.
+    """
+    types = (
+        {node.kind: product_name(node) or node.kind for node in current.nodes} if current else {}
+    )
+    types |= {own.terraform_type: own.name for own in catalog.own_types if own.for_design}
     for capability in catalog.capabilities:
         for cloud in clouds:
-            types[capability.services[cloud].terraform_type] = capability.services[cloud].name
+            service = capability.services[cloud]
+            types |= dict.fromkeys([service.terraform_type, *service.other_types], service.name)
     for product in catalog.products:
         if product.cloud in clouds:
             types |= dict.fromkeys(product.terraform_types, product.name)
     return types
 
 
-def instructions(clouds: list[Cloud]) -> str:
-    types = "\n".join(f"{name} = {kind}" for kind, name in sorted(types_for(clouds).items()))
+def instructions(clouds: list[Cloud], allowed: dict[str, str]) -> str:
+    types = "\n".join(f"{name} = {kind}" for kind, name in sorted(allowed.items()))
     blocks = [
         pattern.model_dump(mode="json", exclude={"id", "sources"})
         for pattern in PATTERNS
@@ -224,11 +236,11 @@ def instructions(clouds: list[Cloud]) -> str:
     )
 
 
-def schema(clouds: list[Cloud]) -> dict[str, Any]:
+def schema(allowed: dict[str, str]) -> dict[str, Any]:
     result = ModelDesign.model_json_schema()
     result["$defs"]["ModelPart"]["properties"]["type"] = {
         "type": "string",
-        "enum": sorted(types_for(clouds)),
+        "enum": sorted(allowed),
     }
     return result
 
@@ -244,24 +256,50 @@ def _provider(kind: str) -> Literal["aws", "azure", "gcp", "other"]:
     return "other"
 
 
-def design_from_answer(answer: str, clouds: list[Cloud]) -> DesignResult:
+def _revised(node: Node, part: ModelPart) -> Node:
+    """Keep what is known about a part that stays, such as its zones and corrected settings."""
+    region = (part.region or "").strip()[:100] or node.region
+    return node.model_copy(
+        update={
+            "name": part.name.strip()[:100],
+            "area": part.area.strip()[:100],
+            "region": region,
+            "zones": node.zones if region == node.region else [],
+            "evidence": _proposal(part.reason)
+            if node.evidence.status == "proposed"
+            else node.evidence,
+        }
+    )
+
+
+def design_from_answer(
+    answer: str, allowed: dict[str, str], current: Graph | None = None
+) -> DesignResult:
     try:
         data = ModelDesign.model_validate_json(answer)
     except ValidationError:
         raise models.ModelError("The design service returned an invalid answer.") from None
-    allowed = types_for(clouds)
     if not data.parts:
         raise CaptureInputError("We could not make a design from this. Say what it should do.")
     if len(data.parts) > MAX_PARTS or any(part.type not in allowed for part in data.parts):
         raise models.ModelError("The design service returned an invalid answer.")
+    earlier = {node.id: node for node in current.nodes} if current else {}
+    links_before = {(k.source, k.target, k.kind): k for k in current.connections} if current else {}
     ids: dict[str, str] = {}
-    used: set[str] = set()
+    used = set(earlier)
     suffixes: dict[str, int] = {}
     nodes = []
     for part in data.parts:
         if part.id in ids:
             raise models.ModelError("The design service returned an invalid answer.")
-        ids[part.id] = unique_component_id(component_id(part.name), used, suffixes)
+        before = earlier.get(part.id)
+        if before:
+            ids[part.id] = before.id
+            if before.kind == part.type:
+                nodes.append(_revised(before, part))
+                continue
+        else:
+            ids[part.id] = unique_component_id(component_id(part.name), used, suffixes)
         nodes.append(
             Node(
                 id=ids[part.id],
@@ -274,26 +312,36 @@ def design_from_answer(answer: str, clouds: list[Cloud]) -> DesignResult:
             )
         )
     connections: dict[tuple[str, str, str], Connection] = {}
+    link_ids = {link.id for link in links_before.values()}
     for link in data.links:
         ends = (ids.get(link.source), ids.get(link.target))
         if ends[0] is None or ends[1] is None or ends[0] == ends[1]:
             continue
         key = (ends[0], ends[1], link.kind)
-        connections.setdefault(
-            key,
-            Connection(
-                id=link_id(f"{key[0]}->{key[1]} ({link.kind})"),
-                source=key[0],
-                target=key[1],
-                kind=link.kind,
-                kind_status="proposed",
-                evidence=_proposal(link.reason),
-            ),
+        if key in connections:
+            continue
+        if key in links_before:
+            connections[key] = links_before[key]
+            continue
+        # A link that a person turned around keeps its ID, so the usual one can be taken.
+        name = f"{key[0]}->{key[1]} ({link.kind})"
+        while link_id(name) in link_ids:
+            name += "+"
+        link_ids.add(link_id(name))
+        connections[key] = Connection(
+            id=link_id(name),
+            source=key[0],
+            target=key[1],
+            kind=link.kind,
+            kind_status="proposed",
+            evidence=_proposal(link.reason),
         )
     questions = [
         Question(question=q.question, options=q.options[:4], chosen=q.chosen)
         for q in data.questions[:4]
-        if len(q.options) > 1 and q.chosen in q.options[:4]
+        if len(q.options) > 1
+        and q.chosen in q.options[:4]
+        and max(map(len, [q.question, *q.options[:4]])) <= MAX_NOTE
     ]
     return DesignResult(
         nodes=nodes,
@@ -335,6 +383,15 @@ def make_design(body: DesignRequest) -> dict[str, Any]:
         for node in body.current.nodes:
             if node.provider != "other" and node.provider not in clouds:
                 clouds.append(node.provider)
+        if body.notes is not None:
+            decided = {
+                "assumptions": body.notes.assumptions,
+                "answers": {item.question: item.chosen for item in body.notes.questions},
+            }
+            text += (
+                "\n\nDecided before. This still holds, except where the change below says "
+                f"otherwise:\n{json.dumps(decided, ensure_ascii=False)}"
+            )
         text += (
             f"\n\nThe current design:\n{_current(body.current)}\n\nWhat should be different:\n"
             f"{body.change or 'Improve it.'}\n\nReturn the whole design. Change only what this "
@@ -342,8 +399,9 @@ def make_design(body: DesignRequest) -> dict[str, Any]:
             "name, type and area, so that people recognise their design."
         )
     content: list[ResponseInputContentParam] = [{"type": "input_text", "text": text}]
-    answer = models.read("design", instructions(clouds), content, schema(clouds))
-    return design_from_answer(answer, clouds).model_dump(mode="json")
+    allowed = types_for(clouds, body.current)
+    answer = models.read("design", instructions(clouds, allowed), content, schema(allowed))
+    return design_from_answer(answer, allowed, body.current).model_dump(mode="json")
 
 
 @router.post("/api/design", response_model=None)

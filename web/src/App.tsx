@@ -116,6 +116,7 @@ type Adopted = {
   draft: string;
   description: string;
   proposal: Proposal | null;
+  before: { proposal: Proposal; graph: GraphData } | null;
   original: GraphData | null;
   corrections: Corrections;
   linkCorrections: LinkCorrections;
@@ -351,10 +352,13 @@ export function App() {
   function changeDesign(change: string) {
     if (!proposal || !corrected) return;
     const earlier = { proposal, graph: corrected };
-    const body = { text: proposal.text, change, current: corrected };
+    const { text, notes } = proposal;
+    const body = { text, change, current: corrected, notes };
+    // The next change must know this one too. The limit is that of the server.
+    const agreed = `${text}\n\nChanged later: ${change}`;
     void post<Capture & { design: DesignNotes }>("design", "/api/design", body, "", (data) => {
       replaceDesign(
-        { text: proposal.text, notes: data.design },
+        { text: agreed.length > 20_000 ? text : agreed, notes: data.design },
         { nodes: data.nodes, connections: data.connections },
         "The design was changed.",
       );
@@ -459,7 +463,7 @@ export function App() {
   }
 
   function openDesign(design: Design) {
-    invalidate("capture", "morph", "stress", "ship");
+    invalidate("design", "capture", "morph", "stress", "ship");
     dropNewer();
     setTerraform(design.terraform);
     setCaptureKind(design.captureKind ?? "terraform");
@@ -594,6 +598,7 @@ export function App() {
       draft,
       description,
       proposal,
+      before,
       original,
       corrections,
       linkCorrections,
@@ -617,7 +622,7 @@ export function App() {
       newer,
       newerTerraform,
     });
-    invalidate("newer", "morph", "stress", "ship");
+    invalidate("design", "newer", "morph", "stress", "ship");
     setTerraform(newer.terraform);
     setCaptureKind("terraform");
     setCaptureMode("auto");
@@ -647,13 +652,14 @@ export function App() {
 
   function undoAdoptNewer() {
     if (!adopted) return;
-    invalidate("newer", "morph", "stress", "ship");
+    invalidate("design", "newer", "morph", "stress", "ship");
     setTerraform(adopted.terraform);
     setCaptureKind(adopted.captureKind);
     setCaptureMode(adopted.captureMode);
     setDraft(adopted.draft);
     setDescription(adopted.description);
     setProposal(adopted.proposal);
+    setBefore(adopted.before);
     setOriginal(adopted.original);
     setCorrections(adopted.corrections);
     setLinkCorrections(adopted.linkCorrections);
@@ -690,7 +696,7 @@ export function App() {
       variant ? "The new version was removed; make it again from Change." : "",
       stress ? "Earlier test answers were cleared." : "",
     ].filter(Boolean);
-    invalidate("morph", "stress", "ship");
+    invalidate("design", "morph", "stress", "ship");
     setAdopted(null);
     setBeforeNewer(null);
     setCorrections(next);
@@ -829,7 +835,7 @@ export function App() {
 
   function startOver(clearInput: boolean) {
     if (original && !window.confirm("Start again? Unsaved work will be lost.")) return;
-    invalidate("capture", "morph", "stress", "ship");
+    invalidate("design", "capture", "morph", "stress", "ship");
     dropNewer();
     setOriginal(null);
     setProposal(null);
