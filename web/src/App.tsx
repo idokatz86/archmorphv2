@@ -85,6 +85,7 @@ class CanvasBoundary extends Component<
 }
 
 type Capture = GraphData & { warnings: string[] };
+type Newer = { graph: GraphData; warnings: string[] };
 type Operation = "capture" | "newer" | "morph" | "stress" | "ship" | "report";
 const emptyRequest: RequestState = { loading: false, message: "" };
 const noCorrections: Corrections = {};
@@ -109,7 +110,7 @@ type Adopted = {
   testStage: TestStage;
   failureType: "node" | "zone" | "region";
   failureValue: string;
-  newer: Capture;
+  newer: Newer;
   newerTerraform: string;
 };
 const noHistory = { past: [] as Edits[], future: [] as Edits[] };
@@ -159,7 +160,7 @@ export function App() {
   // Newer Terraform files are only compared and shown; they are not saved with the design.
   const [compareWith, setCompareWith] = useState<"variant" | "newer">("variant");
   const [newerTerraform, setNewerTerraform] = useState("");
-  const [newer, setNewer] = useState<Capture | null>(null);
+  const [newer, setNewer] = useState<Newer | null>(null);
   const [newerShown, setNewerShown] = useState(false);
   const [newerRevision, setNewerRevision] = useState(0);
   const [adopted, setAdopted] = useState<Adopted | null>(null);
@@ -190,7 +191,7 @@ export function App() {
   const shown = newerShown && newer ? "newer" : version;
   const graph =
     shown === "newer" && newer
-      ? newer
+      ? newer.graph
       : version === "variant" && variant
         ? variant.graph
         : corrected;
@@ -438,7 +439,8 @@ export function App() {
     if (next !== "newer") setVersion(next);
     clearTest();
     setFailureValue("");
-    const nextGraph = next === "newer" ? newer : next === "original" ? original : variant?.graph;
+    const nextGraph =
+      next === "newer" ? newer?.graph : next === "original" ? original : variant?.graph;
     if (!nextGraph?.nodes.some((node) => node.zones?.length)) setFailureType("node");
   }
 
@@ -466,7 +468,10 @@ export function App() {
       { files: { "main.tf": newerTerraform } },
       "",
       (data) => {
-        setNewer(data);
+        setNewer({
+          graph: { nodes: data.nodes, connections: data.connections },
+          warnings: data.warnings,
+        });
         setNewerRevision((revision) => revision + 1);
         setAdopted(null);
         if (newerShown) {
@@ -507,7 +512,7 @@ export function App() {
     setCaptureKind("terraform");
     setCaptureMode("auto");
     setDraft(newerTerraform);
-    setOriginal({ nodes: newer.nodes, connections: newer.connections });
+    setOriginal(newer.graph);
     resetCorrections();
     setWarnings(newer.warnings);
     setVariant(null);
@@ -518,7 +523,7 @@ export function App() {
     setNewerTerraform("");
     clearTest();
     setFailureValue("");
-    if (!newer.nodes.some((node) => node.zones?.length)) setFailureType("node");
+    if (!newer.graph.nodes.some((node) => node.zones?.length)) setFailureType("node");
     setSelection(null);
     setGraphRevision((revision) => revision + 1);
     setAnnouncement(({ count }) => ({
@@ -993,9 +998,9 @@ export function App() {
                             <CompareDesigns
                               key={`newer-${newerRevision}`}
                               original={corrected}
-                              variant={newer}
+                              variant={newer.graph}
                               catalog={catalog}
-                              subject="The newer files"
+                              newerFiles
                               onSelect={(id, next) =>
                                 openFromComparison(id, next === "variant" ? "newer" : next)
                               }
