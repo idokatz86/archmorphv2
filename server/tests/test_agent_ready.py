@@ -479,10 +479,19 @@ def test_products_in_the_design_provide_the_runtime_and_tool_gateway(cloud: Any)
 
 
 @pytest.mark.parametrize("cloud", ["aws", "azure", "gcp"])
-def test_product_runtime_cannot_reach_a_selected_node_directly(cloud: Any) -> None:
-    graph = Graph.model_validate(product_design(cloud))
+@pytest.mark.parametrize("source", ["runtime", "files", "model"])
+def test_product_parts_cannot_bypass_controls_to_a_selected_node(cloud: Any, source: str) -> None:
+    data = product_design(cloud)
+    data["connections"].append(
+        {
+            "id": "bypass",
+            "source": source,
+            "target": "write-data",
+            "evidence": {"source": "design", "status": "stated"},
+        }
+    )
     with pytest.raises(ValueError, match="bypass"):
-        morph(graph, cloud, [Access(node_id="files", access="read")])
+        morph(Graph.model_validate(data), cloud, [Access(node_id="write-data", access="write")])
 
 
 def test_products_count_only_in_their_own_cloud() -> None:

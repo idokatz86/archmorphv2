@@ -259,7 +259,7 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     for edge in result.connections:
         adjacency[edge.source].append(edge.target)
     # Our own runtime may reach only the selected nodes. A product runtime keeps the other
-    # links of its design, but the selected nodes must still be behind the controls.
+    # links of its design, but every path to a selected node must still pass the controls.
     pending = [
         (node.id, False, False, node.kind in CONTROL_KINDS)
         for node in result.nodes
@@ -279,9 +279,9 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
             if node_id in requested:
                 if not through_gateway or (requested[node_id] == "write" and not through_approval):
                     raise ValueError("Existing dependencies bypass the required access controls.")
-            elif only_selected:
+                continue
+            if only_selected:
                 raise ValueError("Existing dependencies bypass the required access controls.")
-            continue
         pending.extend(
             (target, through_gateway, through_approval, only_selected)
             for target in adjacency[node_id]
