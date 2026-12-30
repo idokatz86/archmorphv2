@@ -115,6 +115,7 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 | `azure/foundry.svg` | Microsoft Foundry | `035746832-icon-service-AI-Foundry.svg` |
 | `azure/foundry_models.svg` | Microsoft Foundry model | `038470614-icon-service-Foundry-Models.svg` |
 | `azure/foundry_project.svg` | Microsoft Foundry project | `036509415-icon-service-Foundry-Project.svg` |
+| `azure/local_network_gateway.svg` | Azure local network gateway | `10077-icon-service-Local-Network-Gateways.svg` |
 | `azure/function.svg` | Azure Functions | `10029-icon-service-Function-Apps.svg` |
 | `azure/gateway_connection.svg` | Azure VPN or ExpressRoute connection | `10081-icon-service-Connections.svg` |
 | `azure/in_memory_cache.svg` | Azure Managed Redis | `03675-icon-service-Azure-Managed-Redis.svg` |

@@ -147,6 +147,7 @@ export function App() {
   const [captureKind, setCaptureKind] = useState<CaptureKind>("terraform");
   const [proposal, setProposal] = useState<Proposal | null>(null);
   /** The design before the last change that the person asked for. */
+  const [designReplaced, setDesignReplaced] = useState(false);
   const [before, setBefore] = useState<{ proposal: Proposal; graph: GraphData } | null>(null);
   const [captureMode, setCaptureMode] = useState<CaptureMode>("auto");
   const [draft, setDraft] = useState("");
@@ -313,6 +314,7 @@ export function App() {
       invalidate("design", "morph", "stress", "ship");
       setProposal(data.design ? { text: description, notes: data.design } : null);
       setBefore(null);
+      setDesignReplaced(false);
       dropNewer();
       setOriginal({ nodes: data.nodes, connections: data.connections });
       resetCorrections();
@@ -338,6 +340,7 @@ export function App() {
     invalidate("design", "morph", "stress", "ship");
     dropNewer();
     setProposal(next);
+    setDesignReplaced(true);
     setOriginal(graph);
     resetCorrections();
     setVariant(null);
@@ -982,6 +985,7 @@ export function App() {
                     onCancel={() => invalidate("design")}
                     onBack={before ? goBackToDesign : undefined}
                     request={requests.design}
+                    takesFocus={designReplaced}
                   />
                 </div>
               )}

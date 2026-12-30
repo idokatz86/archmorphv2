@@ -1998,6 +1998,7 @@ for (const width of [1280, 390]) {
     await page.getByRole("radio", { name: "ExpressRoute" }).check();
     await page.getByRole("button", { name: "Change the design" }).click();
     await expect(card("ExpressRoute")).toHaveCount(1);
+    if (width === 1280) await expect(about).toBeFocused();
     expect(requests[1]?.change).toBe("Which link? ExpressRoute");
     expect(requests[1]?.current?.nodes).toHaveLength(4);
     if (width === 390) await tools.getByRole("button", { name: "Design" }).click();

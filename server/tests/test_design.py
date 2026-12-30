@@ -150,18 +150,18 @@ def test_a_change_keeps_what_is_known_about_the_parts_that_stay(
         return base | fields
 
     engine = [{"name": "engine", "value": "mysql", "source": "main.tf:4"}]
-    turned = {"id": "x->db (needs)", "source": "db", "target": "x", "kind": "needs"} | {
+    turned = {"id": "orders", "source": "db", "target": "x", "kind": "needs"} | {
         "evidence": {"source": "a person", "status": "stated"}
     }
     current = {
         "nodes": [
             known("db", "aws_rds_cluster", region="eu-west-1", zones=["a", "b"], settings=engine),
-            known("x", "some_unknown_type"),
+            known("x", "some_unknown_type", name="A" * 200),
         ],
         "connections": [turned],
     }
     answer["parts"] = [
-        part("x", "some_unknown_type", name="Orders"),
+        part("x", "some_unknown_type", name="A" * 200, region="eu-west-2"),
         part("db", "aws_rds_cluster", name="Orders", region=None),
         part("new", "aws_sqs_queue", name="Orders"),
     ]
@@ -177,12 +177,15 @@ def test_a_change_keeps_what_is_known_about_the_parts_that_stay(
     result = client.post("/api/design", json=body).json()
 
     nodes = {n["id"]: n for n in result["nodes"]}
-    assert set(nodes) == {"db", "x", "orders"}
+    # A link already has the ID "orders", so the new part gets another one.
+    assert set(nodes) == {"db", "x", "orders-2"}
     assert nodes["db"]["settings"][0]["value"] == "mysql"
     assert nodes["db"]["zones"] == ["a", "b"]
+    # A new place is a proposal, not something that was read.
+    assert (nodes["x"]["name"], nodes["x"]["evidence"]["status"]) == ("A" * 200, "proposed")
     assert (nodes["db"]["region"], nodes["db"]["evidence"]["status"]) == ("eu-west-1", "stated")
     links = {k["id"]: (k["source"], k["evidence"]["status"]) for k in result["connections"]}
-    assert links == {"x->db (needs)": ("db", "stated"), "x->db (needs)+": ("x", "proposed")}
+    assert links == {"orders": ("db", "stated"), "x->db (needs)": ("x", "proposed")}
     assert "Seven days of backups" in calls[0].text and '"Which access?": "Read"' in calls[0].text
 
 

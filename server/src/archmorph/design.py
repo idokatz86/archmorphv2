@@ -34,6 +34,7 @@ from archmorph.morph import product_name, written_engine
 router = APIRouter()
 MAX_PARTS = 40
 MAX_CURRENT = 60
+MAX_NAME = 200
 MAX_REASON = 300
 MAX_NOTE = 1000
 _CLOUD_WORDS: dict[Cloud, str] = {
@@ -80,7 +81,8 @@ How to write it:
   engine of this part, else null.
 - region: only when the person names one, else null.
 - links: "needs" when the source cannot work without the target; "sends_to" when requests go from
-  source to target; "unknown" only for a link that is already unknown in the current design;
+  source to target, so from the writer to a queue or stream and from the queue or stream to its
+  reader; "unknown" only for a link that is already unknown in the current design;
   "placed_in" when the source runs inside the target, such as a subnet. Follow the
   direction of the request. Link every part. Do not link everything to monitoring or to private
   endpoints; one link from the main part is enough. A link needs a reason of a few words.
@@ -287,16 +289,18 @@ def _with_engine(node: Node, engine: str | None) -> Node:
 
 def _revised(node: Node, part: ModelPart) -> Node:
     """Keep what is known about a part that stays, such as its zones and corrected settings."""
+    name = part.name.strip()[:MAX_NAME]
     region = (part.region or "").strip()[:100] or node.region
+    same = name == node.name and region == node.region
     return node.model_copy(
         update={
-            "name": part.name.strip()[:100],
+            "name": name,
             "area": part.area.strip()[:100],
             "region": region,
             "zones": node.zones if region == node.region else [],
-            "evidence": _proposal(part.reason)
-            if node.evidence.status == "proposed"
-            else node.evidence,
+            "evidence": node.evidence
+            if same and node.evidence.status != "proposed"
+            else _proposal(part.reason),
         }
     )
 
@@ -315,7 +319,8 @@ def design_from_answer(
     earlier = {node.id: node for node in current.nodes} if current else {}
     links_before = {(k.source, k.target, k.kind): k for k in current.connections} if current else {}
     ids: dict[str, str] = {}
-    used = set(earlier)
+    # An ID is used once in a graph, for a part or for a link.
+    used = set(earlier) | {link.id for link in links_before.values()}
     suffixes: dict[str, int] = {}
     nodes = []
     for part in data.parts:
@@ -340,7 +345,7 @@ def design_from_answer(
         )
         nodes.append(_with_engine(node, part.engine))
     connections: dict[tuple[str, str, str], Connection] = {}
-    link_ids = {link.id for link in links_before.values()}
+    link_ids = {link.id for link in links_before.values()} | set(ids.values())
     for link in data.links:
         ends = (ids.get(link.source), ids.get(link.target))
         if ends[0] is None or ends[1] is None or ends[0] == ends[1]:

@@ -1,5 +1,5 @@
 import { Undo2 } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { isRecord } from "./graph";
 import { RequestMessage, type RequestState } from "./StudioSteps";
 
@@ -59,6 +59,7 @@ export function AboutDesign({
   onCancel,
   onBack,
   request,
+  takesFocus = false,
 }: {
   proposal: Proposal;
   onChange: (change: string) => void;
@@ -66,15 +67,21 @@ export function AboutDesign({
   /** Set when there is an earlier design to go back to. */
   onBack?: () => void;
   request: RequestState;
+  /** True when it replaces an earlier design, whose controls had the focus. */
+  takesFocus?: boolean;
 }) {
   const id = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (takesFocus) titleRef.current?.focus();
+  }, [takesFocus]);
   const { title, summary, assumptions, questions } = proposal.notes;
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [wish, setWish] = useState("");
   const change = changeRequest(questions, answers, wish);
   return (
     <section className="studio-step about-design" aria-labelledby="about-title">
-      <h3 id="about-title" dir="auto">
+      <h3 ref={titleRef} id="about-title" tabIndex={-1} dir="auto">
         {title}
       </h3>
       <p dir="auto">{summary}</p>
@@ -100,7 +107,7 @@ export function AboutDesign({
         }}
       >
         {questions.map(({ question, options, chosen }, index) => (
-          <fieldset key={question}>
+          <fieldset key={question} disabled={request.loading}>
             <legend dir="auto">{question}</legend>
             {options.map((option) => (
               <label key={option} className="about-option">
@@ -121,6 +128,7 @@ export function AboutDesign({
           rows={3}
           dir="auto"
           value={wish}
+          readOnly={request.loading}
           maxLength={3000}
           placeholder="For example, add a second region or use our SAP system"
           onChange={(event) => setWish(event.target.value)}
