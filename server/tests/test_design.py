@@ -263,6 +263,43 @@ def test_the_engine_of_a_database_is_kept_and_can_be_changed(
     assert [s["value"] for s in changed["nodes"][0]["settings"]] == ["postgres"]
 
 
+def test_agent_parts_belong_to_the_cloud_and_gateways_count_in_the_attack_test(
+    client: TestClient, calls: list[SimpleNamespace], answer: dict[str, Any]
+) -> None:
+    answer["parts"] = [
+        part("agent", "aws_bedrockagentcore_agent_runtime"),
+        part("identity", "archmorph_agent_identity"),
+        part("gateway", "aws_bedrockagentcore_gateway"),
+        part("sap", "archmorph_on_premises"),
+    ]
+    answer["links"] = [
+        {"source": "agent", "target": "gateway", "kind": "sends_to", "reason": "Tools"},
+        {"source": "gateway", "target": "sap", "kind": "sends_to", "reason": "Orders"},
+    ]
+    design = client.post("/api/design", json={"text": "Agents on AWS that use SAP"}).json()
+    assert [n["provider"] for n in design["nodes"]] == ["aws", "aws", "aws", "other"]
+
+    graph = {"nodes": design["nodes"], "connections": design["connections"]}
+    body = {"graph": graph, "node_id": "agent"}
+    reached = client.post("/api/stress/compromise", json=body).json()["reachable"]
+    assert {r["node_id"]: r["crosses_tool_gateway"] for r in reached} == {
+        "agent": False,
+        "gateway": True,
+        "sap": True,
+    }
+
+
+def test_a_large_design_can_be_changed(
+    client: TestClient, calls: list[SimpleNamespace], answer: dict[str, Any]
+) -> None:
+    node = client.post("/api/design", json={"text": WISH}).json()["nodes"][0]
+    ids = [f"p{i}" for i in range(MAX_PARTS + 1)]
+    graph = {"nodes": [node | {"id": key} for key in ids], "connections": []}
+    answer["parts"] = [part(key, "azurerm_api_management") for key in ids]
+    body = {"text": WISH, "change": "Rename", "current": graph}
+    assert client.post("/api/design", json=body).status_code == 200
+
+
 def test_an_agent_can_design_and_change_over_mcp(calls: list[SimpleNamespace]) -> None:
     async def exercise() -> None:
         async with Client(server) as mcp:

@@ -1,6 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { AboutDesign, isProposal, type Proposal } from "./AboutDesign";
+
+afterEach(cleanup);
 
 const proposal: Proposal = {
   text: "Create an agent factory",
@@ -31,6 +33,31 @@ test("sends only the answers that changed, with what the person wrote", () => {
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Add a second site" } });
   fireEvent.click(send);
   expect(onChange).toHaveBeenCalledWith("Which link? ExpressRoute\nAdd a second site");
+});
+
+test("a change that the server would refuse as too long is explained before it is sent", () => {
+  const long = "x".repeat(900);
+  const questions = [1, 2, 3, 4].map((n) => ({
+    question: `Question ${n}?`,
+    options: ["No", `${long}${n}`],
+    chosen: "No",
+  }));
+  render(
+    <AboutDesign
+      proposal={{ ...proposal, notes: { ...proposal.notes, questions } }}
+      onChange={() => {}}
+      onCancel={() => {}}
+      request={{ loading: false, message: "" }}
+    />,
+  );
+  for (const n of [1, 2, 3, 4]) fireEvent.click(screen.getByRole("radio", { name: `${long}${n}` }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "y".repeat(500) } });
+  expect(screen.getByRole("alert").textContent).toContain("too long");
+  expect(screen.getByRole("button", { name: "Change the design" })).toHaveProperty(
+    "disabled",
+    true,
+  );
 });
 
 test("a saved proposal must have the right shape", () => {

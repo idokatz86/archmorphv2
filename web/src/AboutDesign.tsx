@@ -13,6 +13,9 @@ export type DesignNotes = {
 /** What the person asked for, and what the app decided about it. */
 export type Proposal = { text: string; notes: DesignNotes };
 
+/** The limit of the server for one change. */
+const maxChange = 4000;
+
 const isText = (value: unknown, limit: number): value is string =>
   typeof value === "string" && value.length <= limit;
 
@@ -79,6 +82,7 @@ export function AboutDesign({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [wish, setWish] = useState("");
   const change = changeRequest(questions, answers, wish);
+  const tooLong = change.length > maxChange;
   return (
     <section className="studio-step about-design" aria-labelledby="about-title">
       <h3 ref={titleRef} id="about-title" tabIndex={-1} dir="auto">
@@ -103,7 +107,7 @@ export function AboutDesign({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (change && !request.loading) onChange(change);
+          if (change && !tooLong && !request.loading) onChange(change);
         }}
       >
         {questions.map(({ question, options, chosen }, index) => (
@@ -133,8 +137,17 @@ export function AboutDesign({
           placeholder="For example, add a second region or use our SAP system"
           onChange={(event) => setWish(event.target.value)}
         />
+        {tooLong && (
+          <p className="field-error" role="alert">
+            This is too long to send at once. Shorten your text, or change one thing at a time.
+          </p>
+        )}
         <div className="button-row">
-          <button className="primary-action" type="submit" disabled={!change || request.loading}>
+          <button
+            className="primary-action"
+            type="submit"
+            disabled={!change || tooLong || request.loading}
+          >
             {request.loading ? "Changing the design…" : "Change the design"}
           </button>
           {request.loading && (

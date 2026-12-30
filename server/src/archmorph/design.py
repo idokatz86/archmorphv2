@@ -6,6 +6,7 @@ so a design is current, can be tested and can be exported. Everything in it is a
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -32,6 +33,10 @@ from archmorph.graph import Connection, Evidence, Graph, Node, Setting, link_id
 from archmorph.morph import product_name, written_engine
 
 router = APIRouter()
+AGENT_PARTS = {own.terraform_type for own in catalog.own_types} - {
+    "archmorph_on_premises",
+    "archmorph_external",
+}
 MAX_PARTS = 40
 MAX_CURRENT = 60
 MAX_NAME = 200
@@ -314,8 +319,14 @@ def design_from_answer(
         raise models.ModelError("The design service returned an invalid answer.") from None
     if not data.parts:
         raise CaptureInputError("We could not make a design from this. Say what it should do.")
-    if len(data.parts) > MAX_PARTS or any(part.type not in allowed for part in data.parts):
+    if len(data.parts) > (MAX_CURRENT if current else MAX_PARTS) or any(
+        part.type not in allowed for part in data.parts
+    ):
         raise models.ModelError("The design service returned an invalid answer.")
+    # An agent part without a type of its own, such as an identity, belongs to the design's cloud.
+    providers = Counter(_provider(part.type) for part in data.parts)
+    del providers["other"]
+    main_cloud = providers.most_common(1)[0][0] if providers else "other"
     earlier = {node.id: node for node in current.nodes} if current else {}
     links_before = {(k.source, k.target, k.kind): k for k in current.connections} if current else {}
     ids: dict[str, str] = {}
@@ -338,7 +349,7 @@ def design_from_answer(
             id=ids[part.id],
             name=part.name.strip()[:100],
             kind=part.type,
-            provider=_provider(part.type),
+            provider=main_cloud if part.type in AGENT_PARTS else _provider(part.type),
             region=(part.region or "").strip()[:100] or None,
             area=part.area.strip()[:100],
             evidence=_proposal(part.reason),

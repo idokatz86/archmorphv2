@@ -11,7 +11,7 @@
     "changes": [
       {
         "change": "Send an email to the owner when an agent fails",
-        "needs": {"alert or messages": ["azurerm_monitor_action_group", "azurerm_monitor_metric_alert", "azurerm_monitor_scheduled_query_rules_alert_v2", "azurerm_logic_app_workflow", "azurerm_communication_service", "azurerm_email_communication_service"]}
+        "needs": {"alert or messages": ["azurerm_monitor_action_group", "azurerm_monitor_metric_alert", "azurerm_monitor_scheduled_query_rules_alert_v2", "azurerm_logic_app_workflow", "azurerm_logic_app_standard", "azurerm_communication_service", "azurerm_email_communication_service"]}
       }
     ]
   },
