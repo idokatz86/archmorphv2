@@ -1799,6 +1799,10 @@ test("a link is turned around, removed, restored and refused twice on a 320 pixe
   const link = links.getByRole("listitem").filter({ hasText: "Shop needs Orders." });
   await expect(link).toContainText("Meaning inferred, not read. Check it.");
   await link.getByRole("button", { name: "Turn around" }).click();
+  await expect(page.getByRole("form", { name: "Turn around" })).toContainText(
+    "Orders needs Shop. If Shop stops, Orders stops too.",
+  );
+  await page.getByRole("button", { name: "Save direction" }).click();
   const turned = links.getByRole("listitem").filter({ hasText: "Orders needs Shop." });
   await expect(turned).toContainText("Stated by you. Read before as: Shop needs Orders.");
   await turned.getByRole("button", { name: "Remove" }).click();

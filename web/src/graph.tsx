@@ -530,6 +530,15 @@ export function isLinkCorrections(
 ): value is LinkCorrections {
   if (!isRecord(value)) return false;
   const nodeIds = new Set(graph?.nodes.map((node) => node.id));
+  // A link from a part to itself is refused, but one that was read can still be removed.
+  const readSelfLink = (id: string, link: Record<string, unknown>) =>
+    link.removed === true &&
+    !!graph?.connections.some(
+      (connection) =>
+        connection.id === id &&
+        connection.source === link.source &&
+        connection.target === link.target,
+    );
   return Object.entries(value).every(
     ([id, link]) =>
       !!id.trim() &&
@@ -541,7 +550,7 @@ export function isLinkCorrections(
       typeof link.target === "string" &&
       nodeIds.has(link.source) &&
       nodeIds.has(link.target) &&
-      link.source !== link.target &&
+      (link.source !== link.target || readSelfLink(id, link)) &&
       connectionKinds.includes(link.kind as ConnectionKind) &&
       (link.removed === undefined || typeof link.removed === "boolean"),
   );
@@ -581,48 +590,41 @@ export function linkMeanings(link: LinkEnds, name: (id: string) => string) {
   ] as const;
 }
 
+/** The end of a link whose failure the link passes on: the sender, or what the part relies on. */
+export function linkCause(link: LinkEnds) {
+  return linkKind(link) === "sends_to" ? link.source : link.target;
+}
+
+/** The answer of the failure test, as far as the effect of a link needs it. */
+export type FailureAnswer = {
+  affected: { node_id: string; status: "failed" | "degraded" | "unreachable" }[];
+  unknown: string[];
+};
+
+export function isFailureAnswer(value: unknown): value is FailureAnswer {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.affected) &&
+    value.affected.every((effect) => isRecord(effect) && typeof effect.node_id === "string") &&
+    Array.isArray(value.unknown)
+  );
+}
+
 /**
- * What happens when one end of the link fails, in the words of the failure test. `graph` holds
- * the link, because other links between the same parts change the answer.
+ * What the failure test says happens to the other end of the link when its cause stops. The
+ * answer must come from the failure test on the graph that holds the link.
  */
-export function linkEffect(
-  graph: GraphData,
-  link: LinkEnds & { id?: string },
-  name: (id: string) => string,
-) {
-  const source = name(link.source);
-  const target = name(link.target);
-  const others = graph.connections.filter((other) => other.id !== link.id);
-  const kindOf = (id: string) => graph.nodes.find((node) => node.id === id)?.kind;
-  switch (linkKind(link)) {
-    case "needs":
-      return `If ${target} stops, ${source} stops too.`;
-    case "sends_to": {
-      const sender = others.find(
-        (other) =>
-          linkKind(other) === "sends_to" &&
-          other.target === link.target &&
-          other.source !== link.source,
-      );
-      return sender
-        ? `If ${source} stops, ${target} is weakened. ${name(sender.source)} also sends requests to it.`
-        : `If ${source} stops, ${target} cannot be reached.`;
-    }
-    case "placed_in": {
-      const same = others.find(
-        (other) =>
-          linkKind(other) === "placed_in" &&
-          other.source === link.source &&
-          other.target !== link.target &&
-          kindOf(other.target) === kindOf(link.target),
-      );
-      return same
-        ? `If ${target} stops, ${source} is weakened. It is also placed in ${name(same.target)}.`
-        : `If ${target} stops, ${source} stops too.`;
-    }
-    default:
-      return `If ${target} stops, we cannot tell what happens to ${source}.`;
-  }
+export function linkEffect(answer: FailureAnswer, link: LinkEnds, name: (id: string) => string) {
+  const cause = linkCause(link);
+  const part = cause === link.source ? link.target : link.source;
+  const status = answer.affected.find((effect) => effect.node_id === part)?.status;
+  const stops = `If ${name(cause)} stops,`;
+  if (status === "failed") return `${stops} ${name(part)} stops too.`;
+  if (status === "unreachable") return `${stops} ${name(part)} cannot be reached.`;
+  if (status === "degraded") return `${stops} ${name(part)} is weakened.`;
+  if (answer.unknown.includes(part))
+    return `${stops} we cannot tell what happens to ${name(part)}.`;
+  return `${stops} ${name(part)} keeps working.`;
 }
 
 /** Why a link cannot be saved, or nothing when it can. */

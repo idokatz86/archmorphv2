@@ -1,18 +1,22 @@
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import {
   type ConnectionKind,
   type EvidenceStatus,
   evidenceWords,
+  type FailureAnswer,
   type GraphConnection,
   type GraphData,
   type GraphNode,
+  isFailureAnswer,
   type LinkCorrection,
   type LinkCorrections,
+  linkCause,
   linkEffect,
   linkKind,
   linkMeanings,
   linkProblem,
   linkSentence,
+  newLinkId,
 } from "./graph";
 
 type Name = (id: string) => string;
@@ -32,15 +36,75 @@ const sentence = (link: { source: string; target: string; kind?: ConnectionKind 
 };
 
 /** The graph with one link changed or added, to tell what the change would do. */
-function withLink(graph: GraphData, id: string, link: LinkCorrection): GraphData {
+function withLink(graph: GraphData, id: string | null, link: LinkCorrection): GraphData {
   const others = graph.connections.filter((connection) => connection.id !== id);
   return {
     ...graph,
     connections: [
       ...others,
-      { id, ...link, evidence: { source: "Proposed", status: "stated" }, kind_status: "stated" },
+      {
+        id: id ?? newLinkId(graph, {}),
+        ...link,
+        evidence: { source: "Proposed", status: "stated" },
+        kind_status: "stated",
+      },
     ],
   };
+}
+
+type Effect = { text: string; known: boolean; pending: boolean };
+
+/** What the link would change, from the failure test on the graph that holds it. */
+function useLinkEffect(
+  graph: GraphData,
+  id: string | null,
+  link: LinkCorrection | null,
+  name: Name,
+): Effect {
+  const body = link
+    ? JSON.stringify({
+        graph: withLink(graph, id, link),
+        failure: { type: "node", value: linkCause(link) },
+      })
+    : "";
+  const [answer, setAnswer] = useState<{ body: string; result: FailureAnswer | null } | null>(null);
+  useEffect(() => {
+    if (!body) return;
+    const controller = new AbortController();
+    fetch("/api/stress/failure", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const data: unknown = response.ok ? await response.json() : null;
+        setAnswer({ body, result: isFailureAnswer(data) ? data : null });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAnswer({ body, result: null });
+      });
+    return () => controller.abort();
+  }, [body]);
+  if (!link) return { text: "", known: false, pending: false };
+  if (answer?.body !== body)
+    return { text: "Working out what this changes…", known: false, pending: true };
+  if (!answer.result)
+    return {
+      text: "We could not work out what this changes. You can still save it.",
+      known: false,
+      pending: false,
+    };
+  return { text: linkEffect(answer.result, link, name), known: true, pending: false };
+}
+
+/** Moves focus into a form when it opens, so keyboard users keep their place. */
+function useFocusFirst<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>("input, button")?.focus();
+  }, []);
+  return ref;
 }
 
 /** The links of a part as sentences, and the ways to correct them. */
@@ -69,6 +133,7 @@ export function CorrectLinks({
   const id = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [asking, setAsking] = useState<string | null>(null);
+  const [turning, setTurning] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
   const links = graph.connections.filter(
@@ -85,27 +150,28 @@ export function CorrectLinks({
     onChange?.(linkId, link, message);
   }
 
+  const turned = (connection: GraphConnection) => ({
+    source: connection.target,
+    target: connection.source,
+    kind: linkKind(connection),
+  });
+
   function turnAround(connection: GraphConnection) {
-    const turned = {
-      source: connection.target,
-      target: connection.source,
-      kind: linkKind(connection),
-    };
-    const refused = linkProblem(graph, { id: connection.id, ...turned }, name);
+    const refused = linkProblem(graph, { id: connection.id, ...turned(connection) }, name);
+    setAsking(null);
     if (refused) {
+      setTurning(null);
       setProblem({ id: connection.id, text: refused });
       return;
     }
-    change(
-      connection.id,
-      turned,
-      `Turned around: ${sentence(turned, name)} ${linkEffect(withLink(graph, connection.id, turned), { id: connection.id, ...turned }, name)}`,
-    );
+    setProblem(null);
+    setTurning(turning === connection.id ? null : connection.id);
   }
 
   function restore(linkId: string, link: LinkCorrection) {
     const back = { source: link.source, target: link.target, kind: link.kind };
-    const refused = linkProblem(graph, { id: linkId, ...back }, name);
+    const fromReading = back.source === back.target && readById.has(linkId);
+    const refused = !fromReading && linkProblem(graph, { id: linkId, ...back }, name);
     if (refused) {
       setProblem({ id: linkId, text: refused });
       return;
@@ -134,7 +200,10 @@ export function CorrectLinks({
                 type="button"
                 aria-describedby={textId}
                 aria-expanded={asking === connection.id}
-                onClick={() => setAsking(asking === connection.id ? null : connection.id)}
+                onClick={() => {
+                  setTurning(null);
+                  setAsking(asking === connection.id ? null : connection.id);
+                }}
               >
                 What does it mean?
               </button>
@@ -163,6 +232,7 @@ export function CorrectLinks({
                     <button
                       type="button"
                       aria-describedby={textId}
+                      aria-expanded={turning === connection.id}
                       onClick={() => turnAround(connection)}
                     >
                       Turn around
@@ -192,6 +262,14 @@ export function CorrectLinks({
                         type="button"
                         aria-describedby={textId}
                         onClick={() => {
+                          const refused =
+                            before &&
+                            before.source !== before.target &&
+                            linkProblem(graph, { ...before, id: connection.id }, name);
+                          if (refused) {
+                            setProblem({ id: connection.id, text: refused });
+                            return;
+                          }
                           change(
                             connection.id,
                             null,
@@ -212,12 +290,33 @@ export function CorrectLinks({
                     {problem.text}
                   </p>
                 )}
+                {onChange && turning === connection.id && (
+                  <TurnAround
+                    graph={graph}
+                    id={connection.id}
+                    link={turned(connection)}
+                    name={name}
+                    onSave={(link, effect) => {
+                      setTurning(null);
+                      change(
+                        connection.id,
+                        link,
+                        `Turned around: ${sentence(link, name)}${effect ? ` ${effect}` : ""}`,
+                      );
+                      focusHeading();
+                    }}
+                    onCancel={() => {
+                      setTurning(null);
+                      focusHeading();
+                    }}
+                  />
+                )}
                 {onChange && asking === connection.id && (
                   <Meaning
                     graph={graph}
                     connection={connection}
                     name={name}
-                    onSave={(next) => {
+                    onSave={(next, effect) => {
                       setAsking(null);
                       const link = {
                         source: connection.source,
@@ -227,10 +326,14 @@ export function CorrectLinks({
                       change(
                         connection.id,
                         link,
-                        `Changed: ${sentence(link, name)} ${linkEffect(withLink(graph, connection.id, link), { id: connection.id, ...link }, name)}`,
+                        `Changed: ${sentence(link, name)}${effect ? ` ${effect}` : ""}`,
                       );
+                      focusHeading();
                     }}
-                    onCancel={() => setAsking(null)}
+                    onCancel={() => {
+                      setAsking(null);
+                      focusHeading();
+                    }}
                   />
                 )}
               </li>
@@ -278,14 +381,10 @@ export function CorrectLinks({
             graph={graph}
             name={name}
             other={drawn ?? undefined}
-            onSave={(link) => {
+            onSave={(link, effect) => {
               setAdding(false);
               onDrawnDone?.();
-              change(
-                null,
-                link,
-                `Added: ${sentence(link, name)} ${linkEffect(withLink(graph, "", link), link, name)}`,
-              );
+              change(null, link, `Added: ${sentence(link, name)}${effect ? ` ${effect}` : ""}`);
               focusHeading();
             }}
             onCancel={() => {
@@ -313,19 +412,22 @@ function Meaning({
   graph: GraphData;
   connection: GraphConnection;
   name: Name;
-  onSave: (kind: ConnectionKind) => void;
+  onSave: (kind: ConnectionKind, effect: string) => void;
   onCancel: () => void;
 }) {
   const id = useId();
+  const formRef = useFocusFirst<HTMLFormElement>();
   const current = linkKind(connection);
   const [kind, setKind] = useState<ConnectionKind | null>(current === "unknown" ? null : current);
-  const link = kind && { source: connection.source, target: connection.target, kind };
+  const link = kind ? { source: connection.source, target: connection.target, kind } : null;
+  const effect = useLinkEffect(graph, connection.id, link, name);
   return (
     <form
+      ref={formRef}
       className="correct-part link-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (kind) onSave(kind);
+        if (kind && !effect.pending) onSave(kind, effect.known ? effect.text : "");
       }}
     >
       <fieldset>
@@ -343,12 +445,14 @@ function Meaning({
         ))}
       </fieldset>
       <p className="link-effect" aria-live="polite">
-        {link
-          ? linkEffect(withLink(graph, connection.id, link), { id: connection.id, ...link }, name)
-          : "Choose a meaning to see what it changes."}
+        {link ? effect.text : "Choose a meaning to see what it changes."}
       </p>
       <div className="button-row">
-        <button className="primary" type="submit" disabled={!kind || kind === current}>
+        <button
+          className="primary"
+          type="submit"
+          disabled={!kind || kind === current || effect.pending}
+        >
           Save meaning
         </button>
         <button type="button" onClick={onCancel}>
@@ -371,10 +475,11 @@ function AddLink({
   graph: GraphData;
   name: Name;
   other?: string;
-  onSave: (link: LinkCorrection) => void;
+  onSave: (link: LinkCorrection, effect: string) => void;
   onCancel: () => void;
 }) {
   const id = useId();
+  const formRef = useFocusFirst<HTMLFormElement>();
   const [kind, setKind] = useState<ConnectionKind | null>(null);
   const [outgoing, setOutgoing] = useState(true);
   const [other, setOther] = useState<string | null>(drawnOther ?? null);
@@ -395,17 +500,18 @@ function AddLink({
   };
   const link = ends && kind ? { ...ends, kind } : null;
   const refused = link ? linkProblem(graph, link, name) : "";
+  const effect = useLinkEffect(graph, null, refused ? null : link, name);
   const otherName = other ? name(other) : "the other part";
 
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!kind) setError("Choose what the link means.");
     else if (!link) setError("Choose the other part.");
-    else if (!refused) onSave(link);
+    else if (!refused && !effect.pending) onSave(link, effect.known ? effect.text : "");
   }
 
   return (
-    <form className="correct-part link-form" onSubmit={submit} noValidate>
+    <form ref={formRef} className="correct-part link-form" onSubmit={submit} noValidate>
       <h5>Add a link</h5>
       <fieldset>
         <legend>What does it mean?</legend>
@@ -482,9 +588,7 @@ function AddLink({
         </ul>
       </fieldset>
       <p className="link-effect" aria-live="polite">
-        {link && !refused
-          ? `${sentence(link, name)} ${linkEffect(withLink(graph, "", link), link, name)}`
-          : ""}
+        {link && !refused ? `${sentence(link, name)} ${effect.text}` : ""}
       </p>
       {(error || refused) && (
         <p className="field-error" role="alert">
@@ -492,8 +596,50 @@ function AddLink({
         </p>
       )}
       <div className="button-row">
-        <button className="primary" type="submit">
+        <button className="primary" type="submit" disabled={effect.pending}>
           Save link
+        </button>
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function TurnAround({
+  graph,
+  id,
+  link,
+  name,
+  onSave,
+  onCancel,
+}: {
+  graph: GraphData;
+  id: string;
+  link: LinkCorrection;
+  name: Name;
+  onSave: (link: LinkCorrection, effect: string) => void;
+  onCancel: () => void;
+}) {
+  const formRef = useFocusFirst<HTMLFormElement>();
+  const effect = useLinkEffect(graph, id, link, name);
+  return (
+    <form
+      ref={formRef}
+      className="correct-part link-form"
+      aria-label="Turn around"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!effect.pending) onSave(link, effect.known ? effect.text : "");
+      }}
+    >
+      <p className="link-effect" aria-live="polite">
+        {sentence(link, name)} {effect.text}
+      </p>
+      <div className="button-row">
+        <button className="primary" type="submit" disabled={effect.pending}>
+          Save direction
         </button>
         <button type="button" onClick={onCancel}>
           Cancel

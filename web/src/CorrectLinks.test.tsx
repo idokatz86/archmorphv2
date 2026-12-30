@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { CorrectLinks } from "./CorrectLinks";
 import {
   applyCorrections,
+  type FailureAnswer,
   type GraphData,
   type GraphNode,
   isLinkCorrections,
@@ -12,7 +13,27 @@ import {
   linkSentence,
 } from "./graph";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+/** The failure test answers with `answer`, and the requests it got are kept. */
+function failureTest(answer: FailureAnswer | null = { affected: [], unknown: [] }) {
+  const fetch = vi.fn(async (_path: string, init: RequestInit) => {
+    void init;
+    return answer
+      ? new Response(JSON.stringify({ ...answer, total: 5 }), { status: 200 })
+      : new Response(JSON.stringify({ detail: "down" }), { status: 503 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return () =>
+    fetch.mock.calls.map(([path, init]) => ({ path, ...JSON.parse(init.body as string) }));
+}
+const failed = (...ids: string[]): FailureAnswer => ({
+  affected: ids.map((id) => ({ node_id: id, status: "failed" })),
+  unknown: [],
+});
 
 const part = (id: string, name: string, kind = "aws_ecs_service"): GraphNode => ({
   id,
@@ -52,32 +73,23 @@ test("a link reads as a sentence that follows its meaning", () => {
   expect(linkSentence({ source: "shop", target: "orders" }, name)).toBe("Shop needs Orders");
 });
 
-test("the effect of a link follows the failure rules", () => {
+test("the effect of a link is what the failure test says about its other end", () => {
   const [needs, sends, placed, unknown] = reading.connections;
-  expect(linkEffect(reading, needs!, name)).toBe("If Orders stops, Shop stops too.");
-  expect(linkEffect(reading, sends!, name)).toBe("If Front door stops, Shop cannot be reached.");
-  expect(linkEffect(reading, placed!, name)).toBe("If Subnet A stops, Shop stops too.");
-  expect(linkEffect(reading, unknown!, name)).toBe(
+  expect(linkEffect(failed("orders", "shop"), needs!, name)).toBe(
+    "If Orders stops, Shop stops too.",
+  );
+  const cut: FailureAnswer = {
+    affected: [{ node_id: "shop", status: "unreachable" }],
+    unknown: [],
+  };
+  expect(linkEffect(cut, sends!, name)).toBe("If Front door stops, Shop cannot be reached.");
+  const weak: FailureAnswer = { affected: [{ node_id: "shop", status: "degraded" }], unknown: [] };
+  expect(linkEffect(weak, placed!, name)).toBe("If Subnet A stops, Shop is weakened.");
+  expect(linkEffect({ affected: [], unknown: ["shop"] }, unknown!, name)).toBe(
     "If Odd stops, we cannot tell what happens to Shop.",
   );
-  // Another sender keeps the part reachable, and another subnet keeps it running.
-  const more: GraphData = {
-    nodes: [
-      ...reading.nodes,
-      part("door2", "Back door", "aws_lb"),
-      part("sub2", "B", "aws_subnet"),
-    ],
-    connections: [
-      ...reading.connections,
-      { id: "c5", source: "door2", target: "shop", kind: "sends_to", evidence: read },
-      { id: "c6", source: "shop", target: "sub2", kind: "placed_in", evidence: read },
-    ],
-  };
-  expect(linkEffect(more, sends!, name)).toBe(
-    "If Front door stops, Shop is weakened. door2 also sends requests to it.",
-  );
-  expect(linkEffect(more, placed!, name)).toBe(
-    "If Subnet A stops, Shop is weakened. It is also placed in sub2.",
+  expect(linkEffect({ affected: [], unknown: [] }, sends!, name)).toBe(
+    "If Front door stops, Shop keeps working.",
   );
 });
 
@@ -122,6 +134,20 @@ test("corrected links are stated, removed links leave, added links join", () => 
   ).toBe(false);
 });
 
+test("a link from a part to itself that was read can be removed and saved", () => {
+  const loop: GraphData = {
+    ...reading,
+    connections: [
+      ...reading.connections,
+      { id: "c9", source: "shop", target: "shop", kind: "needs", evidence: read },
+    ],
+  };
+  const removed = { c9: { source: "shop", target: "shop", kind: "needs", removed: true } } as const;
+  expect(isLinkCorrections(removed, loop)).toBe(true);
+  expect(isLinkCorrections({ c9: { ...removed.c9, removed: false } }, loop)).toBe(false);
+  expect(isLinkCorrections(removed, reading)).toBe(false);
+});
+
 function show(links: LinkCorrections = {}, onChange = vi.fn()) {
   render(
     <CorrectLinks
@@ -154,15 +180,34 @@ test("the panel lists links with their actions, the unknown meaning first", () =
   expect(within(items[3]!).getAllByRole("button")[0]?.textContent).toBe("What does it mean?");
 });
 
-test("turning around, removing and choosing a meaning send corrections", () => {
+test("turning around, removing and choosing a meaning send corrections", async () => {
+  const requests = failureTest(failed("shop", "orders", "odd"));
   const onChange = show();
   const items = screen.getAllByRole("listitem");
   fireEvent.click(within(items[0]!).getByRole("button", { name: "Turn around" }));
+  expect(onChange).not.toHaveBeenCalled();
+  const turn = screen.getByRole("form", { name: "Turn around" });
+  expect(within(turn).getByRole("button", { name: "Save direction" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(
+    await within(turn).findByText("Orders needs Shop. If Shop stops, Orders stops too."),
+  ).toBeTruthy();
+  expect(requests()[0]).toMatchObject({
+    path: "/api/stress/failure",
+    failure: { type: "node", value: "shop" },
+  });
+  expect(requests()[0]?.graph.connections).toContainEqual(
+    expect.objectContaining({ id: "c1", source: "orders", target: "shop", kind: "needs" }),
+  );
+  fireEvent.click(within(turn).getByRole("button", { name: "Save direction" }));
   expect(onChange).toHaveBeenLastCalledWith(
     "c1",
     { source: "orders", target: "shop", kind: "needs" },
     "Turned around: Orders needs Shop. If Shop stops, Orders stops too.",
   );
+  expect(document.activeElement?.textContent).toBe("Links");
   fireEvent.click(within(items[1]!).getByRole("button", { name: "Remove" }));
   expect(onChange).toHaveBeenLastCalledWith(
     "c2",
@@ -171,18 +216,49 @@ test("turning around, removing and choosing a meaning send corrections", () => {
   );
   fireEvent.click(within(items[3]!).getByRole("button", { name: "What does it mean?" }));
   const meaning = screen.getByRole("group", { name: "What does it mean?" });
+  expect(document.activeElement).toBe(within(meaning).getAllByRole("radio")[0]);
   expect(
     within(meaning)
       .getAllByRole("radio")
       .map((radio) => radio.parentElement?.textContent),
   ).toEqual(["Shop cannot work without Odd", "Shop sends requests to Odd", "Shop runs inside Odd"]);
   fireEvent.click(within(meaning).getByLabelText("Shop cannot work without Odd"));
-  expect(screen.getByText("If Odd stops, Shop stops too.")).toBeTruthy();
+  expect(await screen.findByText("If Odd stops, Shop stops too.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save meaning" }));
   expect(onChange).toHaveBeenLastCalledWith(
     "c4",
     { source: "shop", target: "odd", kind: "needs" },
     "Changed: Shop needs Odd. If Odd stops, Shop stops too.",
+  );
+  expect(document.activeElement?.textContent).toBe("Links");
+});
+
+test("when the failure test cannot answer, the effect says so and saving claims nothing", async () => {
+  failureTest(null);
+  const onChange = show();
+  fireEvent.click(screen.getAllByRole("button", { name: "Turn around" })[0]!);
+  expect(
+    await screen.findByText(
+      "Orders needs Shop. We could not work out what this changes. You can still save it.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save direction" }));
+  expect(onChange).toHaveBeenLastCalledWith(
+    "c1",
+    { source: "orders", target: "shop", kind: "needs" },
+    "Turned around: Orders needs Shop.",
+  );
+});
+
+test("undoing a correction refuses to make the same link twice", () => {
+  const onChange = show({
+    c1: { source: "orders", target: "shop", kind: "needs" },
+    "link-added-1": { source: "shop", target: "orders", kind: "sends_to" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Undo correction" }));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Shop is already linked to Orders. Change what that link means instead.",
   );
 });
 
@@ -204,9 +280,13 @@ test("a corrected link shows the reading and can be undone; a removed link can b
   );
 });
 
-test("adding a link asks for meaning, direction and part, and refuses the same link twice", () => {
+test("adding a link asks for meaning, direction and part, and refuses the same link twice", async () => {
+  failureTest(failed("shop", "orders"));
   const onChange = show();
   fireEvent.click(screen.getByRole("button", { name: "Add a link" }));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("Shop cannot work without the other part"),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Save link" }));
   expect(screen.getByRole("alert").textContent).toBe("Choose what the link means.");
   fireEvent.click(screen.getByLabelText("Shop cannot work without the other part"));
@@ -217,7 +297,12 @@ test("adding a link asks for meaning, direction and part, and refuses the same l
   );
   fireEvent.click(screen.getByLabelText("From Orders to Shop"));
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByText("Orders needs Shop. If Shop stops, Orders stops too.")).toBeTruthy();
+  expect(
+    await screen.findByText("Orders needs Shop. If Shop stops, Orders stops too."),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Save link" })).toHaveProperty("disabled", false),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Save link" }));
   expect(onChange).toHaveBeenLastCalledWith(
     null,
