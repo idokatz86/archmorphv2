@@ -1148,3 +1148,60 @@ test("showing newer files keeps the design's test answer and gives it back", asy
   fireEvent.click(screen.getByRole("button", { name: /^Test$/ }));
   expect(screen.getByText(answer)).toBeTruthy();
 });
+
+test("an Undo while newer files are shown goes back to the design it changes", async () => {
+  const part = {
+    id: "gate",
+    name: "Gate",
+    kind: "custom_thing",
+    provider: "other",
+    region: null,
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  const ok = (data: unknown) => ({ ok: true, headers: new Headers(), json: async () => data });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/capture/terraform")
+        return ok({ nodes: [part], connections: [], warnings: [] });
+      return ok({
+        nodes: { added: [], removed: [], changed: [] },
+        connections: { added: [], removed: [], changed: [] },
+        evidence_changes: [],
+      });
+    }),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: 'resource "custom_thing" "gate" {}' },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  await screen.findByRole("navigation", { name: "System tools" });
+  await waitFor(() => expect(document.querySelector(".graph-canvas")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+  fireEvent.click(screen.getByRole("button", { name: "View as a list" }));
+  fireEvent.click(screen.getByRole("button", { name: "Gate" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Correct this" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Door" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  await screen.findByRole("heading", { level: 3, name: "Door" });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Compare$/ }));
+  fireEvent.change(screen.getByPlaceholderText("Paste the newer Terraform"), {
+    target: { value: 'resource "custom_thing" "gate" {}' },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Compare newer files" }));
+  await screen.findByRole("button", { name: "Use the newer files from now on" });
+  fireEvent.click(screen.getByRole("button", { name: "Newer files" }));
+  expect(screen.getByRole("button", { name: "Newer files" }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(screen.getByRole("button", { name: /^Original$/ }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  expect(screen.getByRole("button", { name: "Newer files" }).getAttribute("aria-pressed")).toBe(
+    "false",
+  );
+});

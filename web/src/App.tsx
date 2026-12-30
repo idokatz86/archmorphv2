@@ -639,8 +639,9 @@ export function App() {
     setLinkCorrections(links);
     setVariant(null);
     setVariantDescription("");
-    if (version === "variant") setSelection(null);
+    if (shown !== "original") setSelection(null);
     setVersion("original");
+    showNewer(false);
     clearTest();
     setAnnouncement(({ count }) => ({ text: [message, ...removed].join(" "), count: count + 1 }));
   }
