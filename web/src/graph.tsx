@@ -511,8 +511,177 @@ function correctedEngine(node: GraphNode, { kind, engine }: Correction): Partial
   };
 }
 
+/**
+ * A person's correction of a link, by the ID of the link. A link that is not in the reading was
+ * added by the person. A removed link stays here, so it can be found and restored.
+ */
+export type LinkCorrection = {
+  source: string;
+  target: string;
+  kind: ConnectionKind;
+  removed?: boolean;
+};
+export type LinkCorrections = Record<string, LinkCorrection>;
+
+/** Link corrections as a saved design may hold them, each between two parts of the reading. */
+export function isLinkCorrections(
+  value: unknown,
+  graph: GraphData | null,
+): value is LinkCorrections {
+  if (!isRecord(value)) return false;
+  const nodeIds = new Set(graph?.nodes.map((node) => node.id));
+  return Object.entries(value).every(
+    ([id, link]) =>
+      !!id.trim() &&
+      id.length <= 200 &&
+      !nodeIds.has(id) &&
+      isRecord(link) &&
+      hasOnlyKeys(link, ["source", "target", "kind", "removed"]) &&
+      typeof link.source === "string" &&
+      typeof link.target === "string" &&
+      nodeIds.has(link.source) &&
+      nodeIds.has(link.target) &&
+      link.source !== link.target &&
+      connectionKinds.includes(link.kind as ConnectionKind) &&
+      (link.removed === undefined || typeof link.removed === "boolean"),
+  );
+}
+
+/** The kind of a link. A design without kinds means `needs`. */
+export function linkKind(link: { kind?: ConnectionKind }): ConnectionKind {
+  return link.kind ?? "needs";
+}
+
+type LinkEnds = { source: string; target: string; kind?: ConnectionKind };
+
+/** The link as a sentence that follows its meaning. */
+export function linkSentence(link: LinkEnds, name: (id: string) => string) {
+  const source = name(link.source);
+  const target = name(link.target);
+  switch (linkKind(link)) {
+    case "needs":
+      return `${source} needs ${target}`;
+    case "sends_to":
+      return `${source} sends requests to ${target}`;
+    case "placed_in":
+      return `${source} is placed in ${target}`;
+    default:
+      return `${source} is linked to ${target}. We do not know why.`;
+  }
+}
+
+/** The three meanings in plain words, for the two parts of a link. */
+export function linkMeanings(link: LinkEnds, name: (id: string) => string) {
+  const source = name(link.source);
+  const target = name(link.target);
+  return [
+    { kind: "needs", words: `${source} cannot work without ${target}` },
+    { kind: "sends_to", words: `${source} sends requests to ${target}` },
+    { kind: "placed_in", words: `${source} runs inside ${target}` },
+  ] as const;
+}
+
+/**
+ * What happens when one end of the link fails, in the words of the failure test. `graph` holds
+ * the link, because other links between the same parts change the answer.
+ */
+export function linkEffect(
+  graph: GraphData,
+  link: LinkEnds & { id?: string },
+  name: (id: string) => string,
+) {
+  const source = name(link.source);
+  const target = name(link.target);
+  const others = graph.connections.filter((other) => other.id !== link.id);
+  const kindOf = (id: string) => graph.nodes.find((node) => node.id === id)?.kind;
+  switch (linkKind(link)) {
+    case "needs":
+      return `If ${target} stops, ${source} stops too.`;
+    case "sends_to": {
+      const sender = others.find(
+        (other) =>
+          linkKind(other) === "sends_to" &&
+          other.target === link.target &&
+          other.source !== link.source,
+      );
+      return sender
+        ? `If ${source} stops, ${target} is weakened. ${name(sender.source)} also sends requests to it.`
+        : `If ${source} stops, ${target} cannot be reached.`;
+    }
+    case "placed_in": {
+      const same = others.find(
+        (other) =>
+          linkKind(other) === "placed_in" &&
+          other.source === link.source &&
+          other.target !== link.target &&
+          kindOf(other.target) === kindOf(link.target),
+      );
+      return same
+        ? `If ${target} stops, ${source} is weakened. It is also placed in ${name(same.target)}.`
+        : `If ${target} stops, ${source} stops too.`;
+    }
+    default:
+      return `If ${target} stops, we cannot tell what happens to ${source}.`;
+  }
+}
+
+/** Why a link cannot be saved, or nothing when it can. */
+export function linkProblem(
+  graph: GraphData,
+  link: LinkEnds & { id?: string },
+  name: (id: string) => string,
+) {
+  if (link.source === link.target) return "A part cannot be linked to itself.";
+  const same = graph.connections.find(
+    (other) => other.id !== link.id && other.source === link.source && other.target === link.target,
+  );
+  if (same)
+    return `${name(link.source)} is already linked to ${name(link.target)}. Change what that link means instead.`;
+  return "";
+}
+
+/** A new ID for a link that the person adds, unique among the parts and links. */
+export function newLinkId(graph: GraphData, links: LinkCorrections) {
+  const used = new Set([
+    ...graph.nodes.map((node) => node.id),
+    ...graph.connections.map((connection) => connection.id),
+    ...Object.keys(links),
+  ]);
+  let count = Object.keys(links).length + 1;
+  while (used.has(`link-added-${count}`)) count += 1;
+  return `link-added-${count}`;
+}
+
+/** The links with the person's corrections on top. Corrected links are stated by the person. */
+function correctLinks(connections: GraphConnection[], links: LinkCorrections) {
+  const read = new Set(connections.map((connection) => connection.id));
+  const stated = {
+    kind_status: "stated",
+    evidence: { source: correctionSource, status: "stated" },
+  } as const;
+  return [
+    ...connections.flatMap((connection) => {
+      const link = Object.hasOwn(links, connection.id) ? links[connection.id] : undefined;
+      if (!link) return [connection];
+      if (link.removed) return [];
+      return [
+        { ...connection, source: link.source, target: link.target, kind: link.kind, ...stated },
+      ];
+    }),
+    ...Object.entries(links)
+      .filter(([id, link]) => !read.has(id) && !link.removed)
+      .map(([id, { source, target, kind }]) => ({ id, source, target, kind, ...stated })),
+  ];
+}
+
 /** The reading with the person's corrections on top. Corrected parts are stated by the person. */
-export function applyCorrections(graph: GraphData, corrections: Corrections): GraphData {
+export function applyCorrections(
+  graph: GraphData,
+  corrections: Corrections,
+  links: LinkCorrections = {},
+): GraphData {
+  if (Object.keys(links).length)
+    graph = { ...graph, connections: correctLinks(graph.connections, links) };
   if (!Object.keys(corrections).length) return graph;
   return {
     ...graph,
