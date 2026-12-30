@@ -187,11 +187,11 @@ function describe(field: string, { before, after }: FieldChange) {
   return `Its ${field} changes`;
 }
 
-function sentence(added: number, removed: number, changed: number) {
+function sentence(newerFiles: boolean, added: number, removed: number, changed: number) {
   const counts = [
-    ["adds", added],
-    ["removes", removed],
-    ["changes", changed],
+    [newerFiles ? "add" : "adds", added],
+    [newerFiles ? "remove" : "removes", removed],
+    [newerFiles ? "change" : "changes", changed],
   ] as const;
   const clauses = counts
     .filter(([, count]) => count)
@@ -200,18 +200,22 @@ function sentence(added: number, removed: number, changed: number) {
     );
   if (!clauses.length) return "The two versions have the same parts.";
   const last = clauses.pop();
-  return `The new version ${clauses.length ? `${clauses.join(", ")} and ${last}` : last}.`;
+  const subject = newerFiles ? "The newer files" : "The new version";
+  return `${subject} ${clauses.length ? `${clauses.join(", ")} and ${last}` : last}.`;
 }
 
 export function CompareDesigns({
   original,
   variant,
   catalog,
+  newerFiles = false,
   onSelect,
 }: {
   original: GraphData;
   variant: GraphData;
   catalog?: Catalog;
+  /** The other version is newer Terraform files rather than a version made here. */
+  newerFiles?: boolean;
   onSelect: (id: string, version: "original" | "variant") => void;
 }) {
   const [result, setResult] = useState<Result | null>(null);
@@ -219,13 +223,13 @@ export function CompareDesigns({
   const [error, setError] = useState(false);
   const [requestId, setRequestId] = useState("");
   const sequence = useRef(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: compare once each time the panel opens
+  // biome-ignore lint/correctness/useExhaustiveDependencies: compare again only when a design changes
   useEffect(() => {
     void compare();
     return () => {
       sequence.current += 1;
     };
-  }, []);
+  }, [original, variant]);
 
   const afterName = namer(variant);
   const beforeName = namer(original);
@@ -367,7 +371,7 @@ export function CompareDesigns({
       {result && (
         <div className="comparison-results">
           <h4 className="answer-sentence">
-            {sentence(added.length, result.nodes.removed.length, changed.length)}
+            {sentence(newerFiles, added.length, result.nodes.removed.length, changed.length)}
           </h4>
           {changedFirst && changedSection}
           {added.length > 0 && (

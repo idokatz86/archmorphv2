@@ -1854,3 +1854,64 @@ test("on a computer a link is drawn from one part to another and then described"
   ).toHaveCount(1);
   await expect(form.getByRole("radio").first()).toBeFocused();
 });
+
+test("compares a design with newer Terraform files that open it to the internet", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const group = (cidr: string) => `resource "aws_security_group" "web" {
+  ingress {
+    from_port = 22
+    to_port = 22
+    protocol = "tcp"
+    cidr_blocks = ["${cidr}"]
+  }
+}
+resource "aws_instance" "app" {
+  vpc_security_group_ids = [aws_security_group.web.id]
+}
+`;
+  await page.goto("/");
+  await page.getByLabel("Terraform").fill(group("10.0.0.0/8"));
+  await page.getByRole("button", { name: "Show my system" }).click();
+  await expect(tools(page)).toBeVisible();
+  await tools(page).getByRole("button", { name: "Compare" }).click();
+  await expect(page.getByRole("radio", { name: "Newer files" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "The new version made here" })).toHaveCount(0);
+  await expect(page.getByText(/not read from Terraform/)).toHaveCount(0);
+
+  const newer = page.getByPlaceholder("Paste the newer Terraform");
+  await newer.fill(group("0.0.0.0/0"));
+  await page.getByRole("button", { name: "Compare newer files" }).click();
+  await expect(page.getByRole("heading", { name: "The newer files change 1 part." })).toBeVisible();
+  const warning = page.getByText("Firewall: now open to the internet on port 22");
+  await expect(warning).toBeVisible();
+  await expect(page.locator(".answer-reason").first()).toContainText("Warning:");
+
+  await newer.fill('resource "aws_instance" "app" {');
+  await page.getByRole("button", { name: "Compare newer files" }).click();
+  await expect(page.locator(".capture-request-error")).toBeVisible();
+  await expect(warning).toBeVisible();
+
+  await page
+    .getByRole("region", { name: "Changed", exact: true })
+    .getByRole("button", { name: /^Web\b/ })
+    .click();
+  await expect(versions(page).getByRole("button", { name: "Newer files" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(320);
+
+  await tools(page).getByRole("button", { name: "Compare" }).click();
+  await page.getByRole("button", { name: "Use the newer files from now on" }).click();
+  await expect(versions(page)).toHaveCount(0);
+  await expect(page.getByText("The newer files are now your design.").first()).toBeAttached();
+  await page.getByRole("button", { name: "Undo using the newer files" }).click();
+  await expect(warning).toBeVisible();
+  await expect(versions(page).getByRole("button", { name: "Original" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});

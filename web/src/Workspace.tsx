@@ -23,6 +23,7 @@ export function Workspace({
   onPanel,
   panelContent,
   hasVariant,
+  hasNewer = false,
   version,
   onVersion,
   warningCount,
@@ -40,8 +41,10 @@ export function Workspace({
   onPanel: (panel: Panel) => void;
   panelContent: ReactNode;
   hasVariant: boolean;
-  version: "original" | "variant";
-  onVersion: (version: "original" | "variant") => void;
+  /** Newer Terraform files were read and can be shown instead of the design. */
+  hasNewer?: boolean;
+  version: "original" | "variant" | "newer";
+  onVersion: (version: "original" | "variant" | "newer") => void;
   warningCount: number;
   onNew: () => void;
   onOtherText: () => void;
@@ -176,7 +179,7 @@ export function Workspace({
   return (
     <main
       ref={shellRef}
-      className={`workspace-shell${panel ? " has-panel" : ""}${hasVariant ? " has-versions" : ""}${sheetLowered ? " sheet-lowered" : ""}`}
+      className={`workspace-shell${panel ? " has-panel" : ""}${hasVariant || hasNewer ? " has-versions" : ""}${sheetLowered ? " sheet-lowered" : ""}`}
       style={
         sheetHeight === null
           ? undefined
@@ -246,7 +249,7 @@ export function Workspace({
           </div>
         )}
       </div>
-      {hasVariant && (
+      {(hasVariant || hasNewer) && (
         <fieldset className="workspace-versions" aria-label="System version">
           <button
             type="button"
@@ -255,13 +258,24 @@ export function Workspace({
           >
             Original
           </button>
-          <button
-            type="button"
-            aria-pressed={version === "variant"}
-            onClick={() => onVersion("variant")}
-          >
-            New version
-          </button>
+          {hasVariant && (
+            <button
+              type="button"
+              aria-pressed={version === "variant"}
+              onClick={() => onVersion("variant")}
+            >
+              New version
+            </button>
+          )}
+          {hasNewer && (
+            <button
+              type="button"
+              aria-pressed={version === "newer"}
+              onClick={() => onVersion("newer")}
+            >
+              Newer files
+            </button>
+          )}
         </fieldset>
       )}
       <div className="workspace-actions">

@@ -844,6 +844,10 @@ p {
   }
   .workspace-versions {
     top: 142px;
+    max-width: calc(100% - 24px);
+  }
+  .workspace-versions button {
+    padding-inline: 8px;
   }
   .workspace-dock {
     top: 76px;
@@ -1072,4 +1076,18 @@ p {
 }
 .workspace-actions .history-action[aria-disabled="true"] {
   color: var(--color-muted);
+}
+
+.compare-choice {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+.compare-choice label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
 }
