@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from archmorph.agent_ready import Access, assess, morph
 from archmorph.app import create_app
+from archmorph.compromise import analyze_compromise
 from archmorph.graph import Connection, Graph
 
 
@@ -382,3 +383,123 @@ def test_existing_cross_cloud_control_path(
     }
     response = TestClient(create_app()).post("/api/morph/agent-ready", json=request)
     assert response.status_code == (200 if valid else 422)
+
+
+PRODUCTS = {
+    "aws": (
+        "aws_bedrockagentcore_agent_runtime",
+        "aws_bedrockagentcore_gateway",
+        "aws_s3_bucket",
+        "aws_bedrock_guardrail",
+    ),
+    "azure": (
+        "azurerm_cognitive_account_project",
+        "azurerm_api_management",
+        "azurerm_storage_account",
+        "azurerm_cognitive_deployment",
+    ),
+    "gcp": (
+        "google_vertex_ai_reasoning_engine",
+        "google_network_services_agent_gateway",
+        "google_storage_bucket",
+        "google_model_armor_template",
+    ),
+}
+
+
+def product_design(cloud: str, runtime_link: str = "sends_to") -> dict[str, Any]:
+    runtime, gateway, files, model = PRODUCTS[cloud]
+    kinds = {
+        "runtime": runtime,
+        "gateway": gateway,
+        "files": files,
+        "model": model,
+        "read-data": files,
+        "write-data": files,
+    }
+    links = [("runtime", "gateway", runtime_link), ("runtime", "files", "sends_to")]
+    links.append(("gateway", "model", "sends_to"))
+    return {
+        "nodes": [
+            {
+                "id": node_id,
+                "name": node_id,
+                "kind": kind,
+                "provider": cloud,
+                "evidence": {"source": "design", "status": "stated"},
+            }
+            for node_id, kind in kinds.items()
+        ],
+        "connections": [
+            {
+                "id": f"{source}-to-{target}",
+                "source": source,
+                "target": target,
+                "kind": kind,
+                "evidence": {"source": "design", "status": "stated"},
+            }
+            for source, target, kind in links
+        ],
+    }
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure", "gcp"])
+def test_products_in_the_design_provide_the_runtime_and_tool_gateway(cloud: Any) -> None:
+    graph = Graph.model_validate(product_design(cloud))
+    access = [
+        Access(node_id="read-data", access="read"),
+        Access(node_id="write-data", access="write"),
+    ]
+
+    before = assess(graph, cloud)
+    assert {"archmorph_agent_runtime", "archmorph_tool_gateway"} <= set(before.present)
+    assert "archmorph_agent_runtime" not in before.missing
+    assert "archmorph_tool_gateway" not in before.missing
+
+    result = morph(graph, cloud, access)
+    added = {item.part for item in result.added}
+    assert added == set(before.missing)
+    assert "archmorph_agent_runtime" not in added
+    assert "archmorph_tool_gateway" not in added
+    assert all(edge in result.graph.connections for edge in graph.connections)
+    assert not reachable(result.graph, "runtime", "read-data", blocked="gateway")
+    assert not reachable(result.graph, "runtime", "write-data", blocked="gateway")
+    approval = next(item.node_id for item in result.added if item.part == "archmorph_approval_step")
+    assert not reachable(result.graph, "runtime", "write-data", blocked=approval)
+    assert any(
+        edge.source == "gateway" and edge.target == "read-data" for edge in result.graph.connections
+    )
+    assert assess(result.graph, cloud).missing == []
+    assert morph(result.graph, cloud, access).graph == result.graph
+
+    attack = {item.node_id: item for item in analyze_compromise(result.graph, "runtime").reachable}
+    assert attack["read-data"].crosses_tool_gateway
+    assert attack["write-data"].crosses_tool_gateway
+    assert attack["write-data"].crosses_approval_step
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure", "gcp"])
+def test_product_runtime_cannot_reach_a_selected_node_directly(cloud: Any) -> None:
+    graph = Graph.model_validate(product_design(cloud))
+    with pytest.raises(ValueError, match="bypass"):
+        morph(graph, cloud, [Access(node_id="files", access="read")])
+
+
+def test_products_count_only_in_their_own_cloud() -> None:
+    data = product_design("aws")
+    for node in data["nodes"]:
+        node["provider"] = "azure"
+    graph = Graph.model_validate(data)
+    assert assess(graph, "azure").present == []
+    assert len(morph(graph, "azure", []).added) == 8
+
+
+def test_api_management_is_a_tool_gateway_only_when_an_agent_sends_requests_to_it() -> None:
+    graph = Graph.model_validate(product_design("azure", runtime_link="needs"))
+    assessment = assess(graph, "azure")
+    assert "archmorph_agent_runtime" in assessment.present
+    assert "archmorph_tool_gateway" in assessment.missing
+    result = morph(graph, "azure", [])
+    assert [item.part for item in result.added].count("archmorph_tool_gateway") == 1
+    attack = {item.node_id: item for item in analyze_compromise(graph, "runtime").reachable}
+    assert not attack["model"].crosses_tool_gateway

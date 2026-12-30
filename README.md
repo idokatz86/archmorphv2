@@ -74,7 +74,15 @@ node through a gateway, and through an approval step for writes, or are rejected
 with 422. Dependencies beyond that first application node are preserved.
 
 The assessment recognizes design elements by kind and cloud; it does not
-verify that controls are implemented. The added elements describe a design,
+verify that controls are implemented. A product in the design counts as the part
+it provides in its own cloud, such as Amazon Bedrock AgentCore Runtime, a
+Microsoft Foundry project or Gemini platform Agent Runtime as the agent runtime,
+AgentCore Gateway or Google Agent Gateway as the tool gateway, and AgentCore
+Memory as agent memory. Azure API Management counts as the tool gateway only when an agent
+runtime sends requests to it. The attack test uses the same gateways. Morphing reuses these products
+instead of adding another part. A product keeps the links of its design; only
+links to the selected nodes are rebuilt, and a product runtime must still reach
+the selected nodes through the gateway. The added elements describe a design,
 not deployed resources or Terraform.
 
 ## Licence
