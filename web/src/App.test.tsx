@@ -1149,6 +1149,52 @@ test("showing newer files keeps the design's test answer and gives it back", asy
   expect(screen.getByText(answer)).toBeTruthy();
 });
 
+test("newer files stay comparable after files without parts became the design", async () => {
+  const part = {
+    id: "web",
+    name: "web",
+    kind: "aws_instance",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  const ok = (data: unknown) => ({ ok: true, headers: new Headers(), json: async () => data });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/capture/terraform") {
+        const files = JSON.parse(String(init?.body)).files;
+        const nodes = files["main.tf"].includes("aws_instance") ? [part] : [];
+        return ok({ nodes, connections: [], warnings: [] });
+      }
+      return ok({
+        nodes: { added: [], removed: [], changed: [] },
+        connections: { added: [], removed: [], changed: [] },
+        evidence_changes: [],
+      });
+    }),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: 'resource "aws_instance" "web" {}' },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Compare$/ }));
+  const newer = screen.getByPlaceholderText("Paste the newer Terraform");
+  fireEvent.change(newer, { target: { value: 'variable "region" {}' } });
+  fireEvent.click(screen.getByRole("button", { name: "Compare newer files" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Use the newer files from now on" }));
+
+  fireEvent.change(screen.getByPlaceholderText("Paste the newer Terraform"), {
+    target: { value: 'resource "aws_instance" "web" {}' },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Compare newer files" }));
+  expect(
+    await screen.findByRole("button", { name: "Use the newer files from now on" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("navigation", { name: "System tools" })).toBeTruthy();
+});
+
 test("an Undo while newer files are shown goes back to the design it changes", async () => {
   const part = {
     id: "gate",

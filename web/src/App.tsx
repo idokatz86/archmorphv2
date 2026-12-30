@@ -822,7 +822,7 @@ export function App() {
           onOpen={openDesign}
         />
       </div>
-      {!graph?.nodes.length && !(shown === "newer" && original?.nodes.length) && !adopted ? (
+      {!graph?.nodes.length && !newer && !adopted ? (
         <main className="start-screen">
           <header className="start-header">
             <div className="brand">
