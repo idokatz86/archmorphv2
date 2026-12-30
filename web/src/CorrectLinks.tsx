@@ -1,6 +1,7 @@
 import { type FormEvent, useId, useRef, useState } from "react";
 import {
   type ConnectionKind,
+  type EvidenceStatus,
   evidenceWords,
   type GraphConnection,
   type GraphData,
@@ -15,6 +16,13 @@ import {
 } from "./graph";
 
 type Name = (id: string) => string;
+
+// Worded apart from the evidence of the part, so the two are not mixed up.
+const linkEvidence: Record<EvidenceStatus, string> = {
+  observed: "This link is in your input.",
+  inferred: "This link was inferred, not read. Check it.",
+  stated: "You stated this link.",
+};
 /** `id: null` adds a link. `link: null` undoes the correction of the link. */
 export type LinkChange = (id: string | null, link: LinkCorrection | null, message: string) => void;
 
@@ -146,7 +154,7 @@ export function CorrectLinks({
                   ) : connection.kind_status === "inferred" && kind !== "unknown" ? (
                     "Meaning inferred, not read. Check it."
                   ) : (
-                    evidenceWords[connection.evidence.status]
+                    linkEvidence[connection.evidence.status]
                   )}
                 </p>
                 {onChange && (
