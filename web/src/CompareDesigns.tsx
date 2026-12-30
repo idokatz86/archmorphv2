@@ -187,7 +187,7 @@ function describe(field: string, { before, after }: FieldChange) {
   return `Its ${field} changes`;
 }
 
-function sentence(added: number, removed: number, changed: number) {
+function sentence(subject: string, added: number, removed: number, changed: number) {
   const counts = [
     ["adds", added],
     ["removes", removed],
@@ -200,18 +200,21 @@ function sentence(added: number, removed: number, changed: number) {
     );
   if (!clauses.length) return "The two versions have the same parts.";
   const last = clauses.pop();
-  return `The new version ${clauses.length ? `${clauses.join(", ")} and ${last}` : last}.`;
+  return `${subject} ${clauses.length ? `${clauses.join(", ")} and ${last}` : last}.`;
 }
 
 export function CompareDesigns({
   original,
   variant,
   catalog,
+  subject = "The new version",
   onSelect,
 }: {
   original: GraphData;
   variant: GraphData;
   catalog?: Catalog;
+  /** Who makes the change, as the answer starts, such as "The newer files". */
+  subject?: string;
   onSelect: (id: string, version: "original" | "variant") => void;
 }) {
   const [result, setResult] = useState<Result | null>(null);
@@ -367,7 +370,7 @@ export function CompareDesigns({
       {result && (
         <div className="comparison-results">
           <h4 className="answer-sentence">
-            {sentence(added.length, result.nodes.removed.length, changed.length)}
+            {sentence(subject, added.length, result.nodes.removed.length, changed.length)}
           </h4>
           {changedFirst && changedSection}
           {added.length > 0 && (

@@ -94,6 +94,7 @@ export function CaptureStep({
   warnings,
   graph,
   request,
+  terraformOnly = false,
 }: {
   kind: CaptureKind;
   onKind: (value: CaptureKind) => void;
@@ -110,6 +111,8 @@ export function CaptureStep({
   warnings: string[];
   graph: GraphData | null;
   request: RequestState;
+  /** Newer files of a design: Terraform only, with the same reading and limits. */
+  terraformOnly?: boolean;
 }) {
   const [preview, setPreview] = useState("");
   const [fileError, setFileError] = useState("");
@@ -127,7 +130,7 @@ export function CaptureStep({
 
   const inputValue = draft;
   const detectedKind = detectKind(inputValue, kind);
-  const resolvedKind = mode === "auto" ? detectedKind : mode;
+  const resolvedKind = terraformOnly ? "terraform" : mode === "auto" ? detectedKind : mode;
 
   function setKind(next: CaptureKind) {
     if (kind !== next) {
@@ -137,6 +140,10 @@ export function CaptureStep({
 
   function updateText(value: string) {
     onDraft(value);
+    if (terraformOnly) {
+      onChange(value);
+      return;
+    }
     const next = mode === "auto" ? detectKind(value, kind) : mode;
     if (next === "terraform") onChange(value);
     if (next === "description") onDescription(value);
@@ -172,6 +179,7 @@ export function CaptureStep({
   }
 
   function onPaste(event: ClipboardEvent<HTMLElement>) {
+    if (terraformOnly) return;
     const images = Array.from(event.clipboardData.items)
       .filter((item) => item.type.startsWith("image/"))
       .map((item) => item.getAsFile())
@@ -208,14 +216,14 @@ export function CaptureStep({
       onPaste={onPaste}
     >
       <h3 className="capture-heading" id="capture-title">
-        Start your architecture
+        {terraformOnly ? "Newer Terraform" : "Start your architecture"}
       </h3>
       <fieldset
         className="capture-box"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault();
-          choose(event.dataTransfer.files);
+          if (!terraformOnly) choose(event.dataTransfer.files);
         }}
       >
         <legend className="capture-visually-hidden">Architecture input</legend>
@@ -233,7 +241,11 @@ export function CaptureStep({
           value={inputValue}
           onChange={(event) => updateText(event.target.value)}
           aria-describedby={inputValue.trim() || file ? "capture-detection" : undefined}
-          placeholder="Paste Terraform, describe it in your own words, or drop a picture here"
+          placeholder={
+            terraformOnly
+              ? "Paste the newer Terraform"
+              : "Paste Terraform, describe it in your own words, or drop a picture here"
+          }
         />
         {(inputValue.trim() || file) && (
           <div className="capture-meta">
@@ -245,15 +257,17 @@ export function CaptureStep({
                   ? "a picture"
                   : "a description"}
               . Remove secrets first.{" "}
-              <button
-                type="button"
-                className="capture-change"
-                onClick={() => setShowChoices(!showChoices)}
-              >
-                Change
-              </button>
+              {!terraformOnly && (
+                <button
+                  type="button"
+                  className="capture-change"
+                  onClick={() => setShowChoices(!showChoices)}
+                >
+                  Change
+                </button>
+              )}
             </p>
-            {showChoices && (
+            {showChoices && !terraformOnly && (
               <div className="capture-override">
                 <label htmlFor="capture-kind">Start from</label>
                 <select
@@ -272,21 +286,25 @@ export function CaptureStep({
         )}
 
         <div className="capture-toolbar">
-          <input
-            className="capture-visually-hidden"
-            id="diagram"
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={(event) => {
-              choose(event.target.files);
-              event.target.value = "";
-            }}
-          />
-          <label className="capture-picture" htmlFor="diagram">
-            <ImagePlus size={18} aria-hidden="true" />
-            {file ? "Change picture" : "Add a picture"}
-          </label>
-          {file && (
+          {!terraformOnly && (
+            <>
+              <input
+                className="capture-visually-hidden"
+                id="diagram"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => {
+                  choose(event.target.files);
+                  event.target.value = "";
+                }}
+              />
+              <label className="capture-picture" htmlFor="diagram">
+                <ImagePlus size={18} aria-hidden="true" />
+                {file ? "Change picture" : "Add a picture"}
+              </label>
+            </>
+          )}
+          {file && !terraformOnly && (
             <>
               <span className="capture-file-name">{file.name}</span>
               <button
@@ -312,7 +330,11 @@ export function CaptureStep({
             onClick={() => onCapture()}
             disabled={!canCapture}
           >
-            {request.loading ? "Reading…" : "Show my system"}
+            {request.loading
+              ? "Reading…"
+              : terraformOnly
+                ? "Compare newer files"
+                : "Show my system"}
             <ArrowRight size={18} aria-hidden="true" />
           </button>
           {request.loading && (
@@ -321,7 +343,7 @@ export function CaptureStep({
             </button>
           )}
         </div>
-        {file && preview && (
+        {file && preview && !terraformOnly && (
           <figure className="diagram-preview capture-preview">
             <img src={preview} alt="Selected architecture diagram" />
             <figcaption>{file.name}</figcaption>
@@ -356,21 +378,23 @@ export function CaptureStep({
         <RequestMessage request={request} />
       )}
 
-      <div className="capture-examples">
-        <div className="button-row">
-          <button type="button" onClick={() => captureExample(webShopTerraform)}>
-            Web shop on AWS
-          </button>
-          <button type="button" onClick={() => captureExample(eventPipelineTerraform)}>
-            Event pipeline on Google Cloud
-          </button>
-          <button type="button" onClick={() => captureExample(claimsTerraform)}>
-            Claims system on Azure
-          </button>
+      {!terraformOnly && (
+        <div className="capture-examples">
+          <div className="button-row">
+            <button type="button" onClick={() => captureExample(webShopTerraform)}>
+              Web shop on AWS
+            </button>
+            <button type="button" onClick={() => captureExample(eventPipelineTerraform)}>
+              Event pipeline on Google Cloud
+            </button>
+            <button type="button" onClick={() => captureExample(claimsTerraform)}>
+              Claims system on Azure
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {uncertain.length > 0 && (
+      {!terraformOnly && uncertain.length > 0 && (
         <div className="warnings">
           <h4>Check inferred or unknown components</h4>
           <ul>
@@ -383,7 +407,7 @@ export function CaptureStep({
           </ul>
         </div>
       )}
-      {warnings.length > 0 && (
+      {!terraformOnly && warnings.length > 0 && (
         <div className="warnings">
           <h4>Capture warnings</h4>
           <ul>
