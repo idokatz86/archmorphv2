@@ -402,3 +402,23 @@ test("a changed part newly open to the internet comes before added and removed p
   );
   expect(sections).toEqual(["Changed", "Added", "Removed"]);
 });
+
+test("newer files are named as the ones that make the change", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: {
+          added: [graph.nodes[0], { ...graph.nodes[0], id: "b" }],
+          removed: [],
+          changed: [],
+        },
+      }),
+    ),
+  );
+  const select = vi.fn();
+  render(<CompareDesigns original={graph} variant={graph} newerFiles onSelect={select} />);
+  expect(await screen.findByText("The newer files add 2 parts.")).toBeTruthy();
+  expect(screen.queryByText(/The new version/)).toBeNull();
+});

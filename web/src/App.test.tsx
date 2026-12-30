@@ -1009,3 +1009,78 @@ test("corrections keep any part ID, are saved, and each Undo is announced again"
   expect(status()).toMatch(/^Correction redone\./);
   vi.restoreAllMocks();
 });
+
+test("compares a description with newer Terraform files without saving them", async () => {
+  const part = {
+    id: "web",
+    name: "web",
+    kind: "aws_instance",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  const ok = (data: unknown) => ({ ok: true, headers: new Headers(), json: async () => data });
+  const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/capture/description")
+      return ok({ nodes: [{ ...part, id: "app" }], connections: [], warnings: [] });
+    if (path === "/api/capture/terraform") {
+      const files = JSON.parse(String(init?.body)).files;
+      if (files["main.tf"].includes("broken"))
+        return {
+          ok: false,
+          status: 422,
+          headers: new Headers(),
+          json: async () => ({ detail: "main.tf:1: Could not read this Terraform." }),
+        };
+      return ok({ nodes: [part], connections: [], warnings: ["Newer warning"] });
+    }
+    return ok({
+      nodes: { added: [part], removed: [{ ...part, id: "app" }], changed: [] },
+      connections: { added: [], removed: [], changed: [] },
+      evidence_changes: [],
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "A web application" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  const tools = await screen.findByRole("navigation", { name: "System tools" });
+  fireEvent.click(within(tools).getByRole("button", { name: "Compare" }));
+  expect(screen.getByRole("radio", { name: "Newer files" })).toHaveProperty("checked", true);
+  expect(screen.queryByRole("radio", { name: "The new version made here" })).toBeNull();
+  expect(screen.getByText(/not read from Terraform, so names may not match/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add a picture" })).toBeNull();
+
+  const newer = screen.getByPlaceholderText("Paste the newer Terraform");
+  fireEvent.change(newer, { target: { value: 'resource "aws_instance" "web" {}' } });
+  fireEvent.click(screen.getByRole("button", { name: "Compare newer files" }));
+  expect(await screen.findByText("The newer files add 1 part and remove 1.")).toBeTruthy();
+  const compare = fetchMock.mock.calls.find(([path]) => path === "/api/compare");
+  expect(Object.keys(JSON.parse(String(compare?.[1]?.body)).after)).toEqual([
+    "nodes",
+    "connections",
+  ]);
+
+  fireEvent.change(newer, { target: { value: "broken" } });
+  fireEvent.click(screen.getByRole("button", { name: "Compare newer files" }));
+  expect(await screen.findByText("Line 1: Could not read this Terraform.")).toBeTruthy();
+  expect(screen.getByText("The newer files add 1 part and remove 1.")).toBeTruthy();
+
+  let saved = "";
+  vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    void (blob as Blob).text().then((text) => {
+      saved = text;
+    });
+    return "blob:design";
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(saved).not.toBe(""));
+  expect(saved).not.toContain('"id":"web"');
+  expect(saved).not.toContain("resource");
+  expect(saved).not.toContain("Newer warning");
+  vi.restoreAllMocks();
+});
