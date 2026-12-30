@@ -986,7 +986,7 @@ test("the web shop graph supports mouse selection, search, and its list", async 
   await node(page, "aws_ecs_service.shop").click();
   await expect(page.getByRole("heading", { level: 3, name: "shop" })).toBeVisible();
   await expect(page.getByText("Read from your input.")).toBeVisible();
-  await expect(page.getByRole("heading", { level: 4, name: "Needs", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 4, name: "Links", exact: true })).toBeVisible();
   await expect(page.locator(".node-details details")).not.toHaveAttribute("open");
 
   await tools(page).getByRole("button", { name: "Search" }).click();
@@ -1786,4 +1786,71 @@ test("the decision report is one file that opens without a connection", async ({
   expect(problems).toEqual([]);
   await report.getByRole("link", { name: "[1]" }).first().click();
   await expect(report.locator("#s1")).toBeInViewport();
+});
+
+test("a link is turned around, removed, restored and refused twice on a 320 pixel phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await showWebShop(page);
+  await openMenuItem(page, "View as a list");
+  await page.getByRole("button", { name: "Shop", exact: true }).click();
+  const links = page.getByRole("list", { name: "Links" });
+  const link = links.getByRole("listitem").filter({ hasText: "Shop needs Orders." });
+  await expect(link).toContainText("Meaning inferred, not read. Check it.");
+  await link.getByRole("button", { name: "Turn around" }).click();
+  await expect(page.getByRole("form", { name: "Turn around" })).toContainText(
+    "Orders needs Shop. If Shop stops, Orders stops too.",
+  );
+  await page.getByRole("button", { name: "Save direction" }).click();
+  const turned = links.getByRole("listitem").filter({ hasText: "Orders needs Shop." });
+  await expect(turned).toContainText("Stated by you. Read before as: Shop needs Orders.");
+  await turned.getByRole("button", { name: "Remove" }).click();
+  const removed = page.getByRole("list", { name: "Removed links" });
+  await expect(removed).toContainText("Orders needs Shop.");
+  await removed.getByRole("button", { name: "Restore" }).click();
+  await expect(turned).toBeVisible();
+
+  await page.getByRole("button", { name: "Add a link" }).click();
+  await page.getByRole("radio", { name: "Shop cannot work without the other part" }).check();
+  await page.getByRole("searchbox", { name: "Search parts" }).fill("orders");
+  await page.getByRole("radio", { name: "Orders", exact: true }).check();
+  await page.getByRole("radio", { name: "From Orders to Shop" }).check();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Orders is already linked to Shop. Change what that link means instead.",
+  );
+  await page.getByRole("radio", { name: "From Shop to Orders" }).check();
+  await expect(page.getByText("Shop needs Orders. If Orders stops, Shop stops too.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.getByRole("button", { name: "Save link" }).click();
+  await expect(links.getByRole("listitem").filter({ hasText: "Added by you." })).toContainText(
+    "Shop needs Orders.",
+  );
+  await expect(page.getByRole("heading", { level: 4, name: "Links" })).toBeFocused();
+});
+
+test("on a computer a link is drawn from one part to another and then described", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await showWebShop(page);
+  const from = node(page, "aws_ecs_service.shop").locator(
+    '.react-flow__handle[data-handleid="right-source"]',
+  );
+  const to = node(page, "aws_lb.front_door");
+  await expect(from).toBeVisible();
+  const start = await from.boundingBox();
+  const end = await to.boundingBox();
+  if (!start || !end) throw new Error("The parts have no bounds");
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 4, end.y + end.height / 2, { steps: 10 });
+  await page.mouse.up();
+  const form = page.locator("form").filter({ hasText: "Add a link" });
+  await expect(
+    form.getByRole("group", { name: "The other part" }).getByRole("radio", { checked: true }),
+  ).toHaveCount(1);
+  await expect(form.getByRole("radio").first()).toBeFocused();
 });

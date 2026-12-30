@@ -51,6 +51,8 @@ Two parts can be linked for different reasons, and the reason decides what happe
 
 The Terraform rules are one table in `server/src/archmorph/link_rules.py`. A reference that only repeats a link with a kind between the same two parts adds no second link.
 
+A person can turn a link around, remove it, add one and say what it means, in the panel of a part or by drawing on the canvas. The correction is kept beside the reading in the saved design (`linkCorrections`), marked as stated, and can be undone. Removed links stay there so they can be restored. The same link twice, a link from a part to itself, or a link past the limit of 5,000 is refused, also when a saved design is opened; a link from a part to itself that was read can still be removed. Before a change is saved, one sentence says what it changes. That sentence is the answer of the failure test on the changed graph, so the two always agree.
+
 Identity and permissions have no kind yet. They need an analysis of their own. Until then a link to them is `needs`, marked as inferred, as in a design without kinds.
 
 ## Layout

@@ -24,6 +24,7 @@ import dagre from "dagre";
 import { Maximize, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { readableName, type TagKind, type Tone, tagIcons, tagInfo } from "./answers";
+import { CorrectLinks, type LinkChange } from "./CorrectLinks";
 import { CorrectPart } from "./CorrectPart";
 import "./GraphView.css";
 import "@xyflow/react/dist/style.css";
@@ -43,6 +44,8 @@ import {
   type GraphPanelMode,
   type HighlightPath,
   isGraph,
+  type LinkCorrections,
+  linkSentence,
   type NodeAnnotation,
   PartIcon,
   PartProduct,
@@ -65,6 +68,8 @@ export type {
   NodeAnnotation,
 } from "./graph";
 export { isGraph, PartIcon, PartProduct };
+
+const noLinkCorrections: LinkCorrections = {};
 
 type GraphNodeData = {
   label: string;
@@ -389,12 +394,15 @@ function GraphCanvas({
   onSelect,
   vertical,
   focusPath,
+  onDraw,
 }: {
   nodes: FlowNode[];
   edges: (BuiltInEdge | RoutedEdge)[];
   onSelect: (id: string | null) => void;
   vertical: boolean;
   focusPath?: string[] | null;
+  /** When set, a link can be drawn from one part to another. */
+  onDraw?: (source: string, target: string) => void;
 }) {
   const { fitView, getViewport, setViewport } = useReactFlow();
   const [zoomLevel, setZoomLevel] = useState("");
@@ -549,7 +557,8 @@ function GraphCanvas({
           nodesFocusable
           ariaLabelConfig={ariaLabels}
           nodesDraggable={false}
-          nodesConnectable={false}
+          nodesConnectable={!!onDraw}
+          onConnect={({ source, target }) => onDraw?.(source, target)}
           edgesFocusable={false}
           minZoom={0.00001}
           maxZoom={1}
@@ -648,6 +657,8 @@ export function GraphView({
   onPick,
   onCatalog,
   onCorrect,
+  links,
+  onCorrectLink,
 }: {
   graph: unknown;
   annotations?: Record<string, NodeAnnotation>;
@@ -665,8 +676,13 @@ export function GraphView({
   onCatalog?: (catalog: Catalog) => void;
   /** When set, a part can be corrected. `null` removes the correction of the part. */
   onCorrect?: (id: string, correction: Correction | null) => void;
+  /** The links as they were read and the person's corrections of them. */
+  links?: { reading: GraphConnection[]; corrections: LinkCorrections };
+  /** When set, the links can be corrected. */
+  onCorrectLink?: LinkChange;
 }) {
   const [correcting, setCorrecting] = useState<string | null>(null);
+  const [drawn, setDrawn] = useState<{ source: string; target: string } | null>(null);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const listHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -784,12 +800,6 @@ export function GraphView({
   const selectedNode = graphData.nodes.find(
     (node) => node.id === selectedId && visibleIds.has(node.id),
   );
-  const dependents = selectedNode
-    ? graphData.connections.filter((connection) => connection.target === selectedNode.id)
-    : [];
-  const dependencies = selectedNode
-    ? graphData.connections.filter((connection) => connection.source === selectedNode.id)
-    : [];
   const nodeById = useMemo(
     () => new Map(graphData.nodes.map((node) => [node.id, node])),
     [graphData],
@@ -926,8 +936,6 @@ export function GraphView({
       match?.serviceName ?? (match?.capabilityName ? readable(match.capabilityName) : undefined);
     const newService =
       productOf(capabilities, node, annotation?.newKind ?? "")?.serviceName ?? "a matching service";
-    const needs = dependencies.map((connection) => connection.target);
-    const neededBy = dependents.map((connection) => connection.source);
     const matched =
       node.evidence.status === "inferred" &&
       !!annotation?.originalKind &&
@@ -1007,32 +1015,17 @@ export function GraphView({
             {annotation.locationRequired && <p>Choose a location before you build.</p>}
           </div>
         )}
-        <div className="dependency-lists">
-          <div>
-            <h4>Needs</h4>
-            {needs.length ? (
-              <ul>
-                {needs.map((id) => (
-                  <li key={id}>{name(id)}</li>
-                ))}
-              </ul>
-            ) : (
-              <p>Nothing</p>
-            )}
-          </div>
-          <div>
-            <h4>Needed by</h4>
-            {neededBy.length ? (
-              <ul>
-                {neededBy.map((id) => (
-                  <li key={id}>{name(id)}</li>
-                ))}
-              </ul>
-            ) : (
-              <p>Nothing</p>
-            )}
-          </div>
-        </div>
+        <CorrectLinks
+          key={node.id}
+          node={node}
+          graph={graphData}
+          reading={links?.reading ?? []}
+          corrections={links?.corrections ?? noLinkCorrections}
+          name={name}
+          onChange={onCorrectLink}
+          drawn={drawn?.source === node.id ? drawn.target : null}
+          onDrawnDone={() => setDrawn(null)}
+        />
         <h4>Where this comes from</h4>
         <p>
           <strong>{evidenceWords[node.evidence.status]}</strong>
@@ -1132,8 +1125,7 @@ export function GraphView({
         {visibleConnections.map((connection) => (
           <li key={connection.id}>
             <span className="graph-list-line">
-              {readableName(nodeById.get(connection.source)?.name ?? connection.source)} needs{" "}
-              {readableName(nodeById.get(connection.target)?.name ?? connection.target)}
+              {linkSentence(connection, (id) => readableName(nodeById.get(id)?.name ?? id))}
             </span>
             <small>
               {readable(connection.evidence.status)} — {connection.evidence.source}
@@ -1233,6 +1225,16 @@ export function GraphView({
             onSelect={selectNode}
             vertical={vertical}
             focusPath={focusPath?.path}
+            onDraw={
+              onCorrectLink && !vertical && !onPick
+                ? (source, target) => {
+                    selectNode(source);
+                    // The form for the drawn link takes the focus, not the heading of the panel.
+                    focusPanel.current = false;
+                    setDrawn({ source, target });
+                  }
+                : undefined
+            }
           />
         </ReactFlowProvider>
       ) : (

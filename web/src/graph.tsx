@@ -511,8 +511,210 @@ function correctedEngine(node: GraphNode, { kind, engine }: Correction): Partial
   };
 }
 
+/**
+ * A person's correction of a link, by the ID of the link. A link that is not in the reading was
+ * added by the person. A removed link stays here, so it can be found and restored.
+ */
+export type LinkCorrection = {
+  source: string;
+  target: string;
+  kind: ConnectionKind;
+  removed?: boolean;
+};
+export type LinkCorrections = Record<string, LinkCorrection>;
+
+/** Link corrections as a saved design may hold them, each between two parts of the reading. */
+export function isLinkCorrections(
+  value: unknown,
+  graph: GraphData | null,
+): value is LinkCorrections {
+  if (!isRecord(value)) return false;
+  const nodeIds = new Set(graph?.nodes.map((node) => node.id));
+  const readIds = new Set(graph?.connections.map((connection) => connection.id));
+  // A link from a part to itself is refused, but one that was read can still be removed.
+  const readSelfLink = (id: string, link: Record<string, unknown>) =>
+    link.removed === true &&
+    !!graph?.connections.some(
+      (connection) =>
+        connection.id === id &&
+        connection.source === link.source &&
+        connection.target === link.target,
+    );
+  const valid = Object.entries(value).every(
+    ([id, link]) =>
+      // The ID of a link that was read is kept as it was read; only added IDs are limited.
+      (readIds.has(id) || (!!id.trim() && id.length <= 200)) &&
+      !nodeIds.has(id) &&
+      isRecord(link) &&
+      hasOnlyKeys(link, ["source", "target", "kind", "removed"]) &&
+      typeof link.source === "string" &&
+      typeof link.target === "string" &&
+      nodeIds.has(link.source) &&
+      nodeIds.has(link.target) &&
+      (link.source !== link.target || readSelfLink(id, link)) &&
+      connectionKinds.includes(link.kind as ConnectionKind) &&
+      (link.removed === undefined || typeof link.removed === "boolean"),
+  );
+  if (!valid || !graph) return valid;
+  const links = value as LinkCorrections;
+  const connections = correctLinks(graph.connections, links);
+  // The corrections may not bring a design over the limit, nor link the same two parts twice.
+  if (connections.length > Math.max(MAX_LINKS, graph.connections.length)) return false;
+  const pairs = new Map<string, number>();
+  const pair = (link: LinkEnds) => JSON.stringify([link.source, link.target]);
+  for (const connection of connections)
+    pairs.set(pair(connection), (pairs.get(pair(connection)) ?? 0) + 1);
+  return connections.every(
+    (connection) => !Object.hasOwn(links, connection.id) || pairs.get(pair(connection)) === 1,
+  );
+}
+
+/** The most links a design may have, as the server allows. */
+export const MAX_LINKS = 5_000;
+
+/** The kind of a link. A design without kinds means `needs`. */
+export function linkKind(link: { kind?: ConnectionKind }): ConnectionKind {
+  return link.kind ?? "needs";
+}
+
+type LinkEnds = { source: string; target: string; kind?: ConnectionKind };
+
+/** The link as a sentence that follows its meaning. */
+export function linkSentence(link: LinkEnds, name: (id: string) => string) {
+  const source = name(link.source);
+  const target = name(link.target);
+  switch (linkKind(link)) {
+    case "needs":
+      return `${source} needs ${target}`;
+    case "sends_to":
+      return `${source} sends requests to ${target}`;
+    case "placed_in":
+      return `${source} is placed in ${target}`;
+    default:
+      return `${source} is linked to ${target}. We do not know why.`;
+  }
+}
+
+/** The three meanings in plain words, for the two parts of a link. */
+export function linkMeanings(link: LinkEnds, name: (id: string) => string) {
+  const source = name(link.source);
+  const target = name(link.target);
+  return [
+    { kind: "needs", words: `${source} cannot work without ${target}` },
+    { kind: "sends_to", words: `${source} sends requests to ${target}` },
+    { kind: "placed_in", words: `${source} runs inside ${target}` },
+  ] as const;
+}
+
+/** The end of a link whose failure the link passes on: the sender, or what the part relies on. */
+export function linkCause(link: LinkEnds) {
+  return linkKind(link) === "sends_to" ? link.source : link.target;
+}
+
+/** The answer of the failure test, as far as the effect of a link needs it. */
+export type FailureAnswer = {
+  affected: { node_id: string; status: "failed" | "degraded" | "unreachable" }[];
+  unknown: string[];
+};
+
+export function isFailureAnswer(value: unknown): value is FailureAnswer {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.affected) &&
+    value.affected.every((effect) => isRecord(effect) && typeof effect.node_id === "string") &&
+    Array.isArray(value.unknown)
+  );
+}
+
+/**
+ * What the failure test says happens to the other end of the link when its cause stops. The
+ * answer must come from the failure test on the graph that holds the link.
+ */
+export function linkEffect(answer: FailureAnswer, link: LinkEnds, name: (id: string) => string) {
+  const cause = linkCause(link);
+  const part = cause === link.source ? link.target : link.source;
+  const status = answer.affected.find((effect) => effect.node_id === part)?.status;
+  const stops = `If ${name(cause)} stops,`;
+  if (status === "failed") return `${stops} ${name(part)} stops too.`;
+  if (status === "unreachable") return `${stops} ${name(part)} cannot be reached.`;
+  if (status === "degraded") return `${stops} ${name(part)} is weakened.`;
+  if (answer.unknown.includes(part))
+    return `${stops} we cannot tell what happens to ${name(part)}.`;
+  return `${stops} ${name(part)} keeps working.`;
+}
+
+/** Why a link cannot be saved, or nothing when it can. */
+export function linkProblem(
+  graph: GraphData,
+  link: LinkEnds & { id?: string },
+  name: (id: string) => string,
+) {
+  if (link.source === link.target) return "A part cannot be linked to itself.";
+  const full = linkLimitProblem(graph, link.id);
+  if (full) return full;
+  const same = graph.connections.find(
+    (other) => other.id !== link.id && other.source === link.source && other.target === link.target,
+  );
+  // Links read twice between the same two parts must become one before either can be corrected.
+  const parallel = graph.connections.some(
+    (own) => own.id === link.id && own.source === link.source && own.target === link.target,
+  );
+  if (same && parallel)
+    return `${name(link.source)} is linked to ${name(link.target)} twice. Remove one of the two links first.`;
+  if (same)
+    return `${name(link.source)} is already linked to ${name(link.target)}. Change what that link means instead.`;
+  return "";
+}
+
+/** Why a link that is not in the graph yet cannot be added or restored, or nothing. */
+export function linkLimitProblem(graph: GraphData, id?: string) {
+  if (id && graph.connections.some((connection) => connection.id === id)) return "";
+  if (graph.connections.length < MAX_LINKS) return "";
+  return `A design can have at most ${MAX_LINKS.toLocaleString("en-US")} links. Remove one first.`;
+}
+
+/** A new ID for a link that the person adds, unique among the parts and links. */
+export function newLinkId(graph: GraphData, links: LinkCorrections) {
+  const used = new Set([
+    ...graph.nodes.map((node) => node.id),
+    ...graph.connections.map((connection) => connection.id),
+    ...Object.keys(links),
+  ]);
+  let count = Object.keys(links).length + 1;
+  while (used.has(`link-added-${count}`)) count += 1;
+  return `link-added-${count}`;
+}
+
+/** The links with the person's corrections on top. Corrected links are stated by the person. */
+function correctLinks(connections: GraphConnection[], links: LinkCorrections) {
+  const read = new Set(connections.map((connection) => connection.id));
+  const stated = {
+    kind_status: "stated",
+    evidence: { source: correctionSource, status: "stated" },
+  } as const;
+  return [
+    ...connections.flatMap((connection) => {
+      const link = Object.hasOwn(links, connection.id) ? links[connection.id] : undefined;
+      if (!link) return [connection];
+      if (link.removed) return [];
+      return [
+        { ...connection, source: link.source, target: link.target, kind: link.kind, ...stated },
+      ];
+    }),
+    ...Object.entries(links)
+      .filter(([id, link]) => !read.has(id) && !link.removed)
+      .map(([id, { source, target, kind }]) => ({ id, source, target, kind, ...stated })),
+  ];
+}
+
 /** The reading with the person's corrections on top. Corrected parts are stated by the person. */
-export function applyCorrections(graph: GraphData, corrections: Corrections): GraphData {
+export function applyCorrections(
+  graph: GraphData,
+  corrections: Corrections,
+  links: LinkCorrections = {},
+): GraphData {
+  if (Object.keys(links).length)
+    graph = { ...graph, connections: correctLinks(graph.connections, links) };
   if (!Object.keys(corrections).length) return graph;
   return {
     ...graph,

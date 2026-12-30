@@ -29,7 +29,11 @@ import {
   type Corrections,
   type GraphData,
   type HighlightPath,
+  type LinkCorrection,
+  type LinkCorrections,
+  linkKind,
   type NodeAnnotation,
+  newLinkId,
 } from "./graph";
 import { type Question, StressStep, type TestStage, validMultiplier } from "./StressStep";
 import {
@@ -84,7 +88,9 @@ type Capture = GraphData & { warnings: string[] };
 type Operation = "capture" | "morph" | "stress" | "ship" | "report";
 const emptyRequest: RequestState = { loading: false, message: "" };
 const noCorrections: Corrections = {};
-const noHistory = { past: [] as Corrections[], future: [] as Corrections[] };
+const noLinks: LinkCorrections = {};
+type Edits = { parts: Corrections; links: LinkCorrections };
+const noHistory = { past: [] as Edits[], future: [] as Edits[] };
 
 // Every error says what happened and what to do next.
 function failureMessage(status: number, detail: string) {
@@ -106,6 +112,7 @@ export function App() {
   const [diagram, setDiagram] = useState<File | null>(null);
   const [original, setOriginal] = useState<GraphData | null>(null);
   const [corrections, setCorrections] = useState<Corrections>(noCorrections);
+  const [linkCorrections, setLinkCorrections] = useState<LinkCorrections>(noLinks);
   const [history, setHistory] = useState(noHistory);
   const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -146,8 +153,8 @@ export function App() {
   const controllers = useRef<Partial<Record<Operation, AbortController>>>({});
   // The reading stays as it was; the person's corrections are applied on top of it.
   const corrected = useMemo(
-    () => original && applyCorrections(original, corrections),
-    [original, corrections],
+    () => original && applyCorrections(original, corrections, linkCorrections),
+    [original, corrections, linkCorrections],
   );
   const graph = version === "variant" && variant ? variant.graph : corrected;
   const uncertain =
@@ -366,7 +373,7 @@ export function App() {
     setDescription(design.description ?? "");
     setDiagram(null);
     setOriginal(design.original);
-    resetCorrections(design.corrections);
+    resetCorrections(design.corrections, design.linkCorrections);
     setWarnings(design.warnings);
     setVariant(design.variant);
     setVariantDescription(design.variantDescription);
@@ -397,20 +404,22 @@ export function App() {
       setFailureType("node");
   }
 
-  function resetCorrections(next: Corrections = noCorrections) {
+  function resetCorrections(next: Corrections = noCorrections, links: LinkCorrections = noLinks) {
     setCorrections(next);
+    setLinkCorrections(links);
     setHistory(noHistory);
     setAnnouncement(({ count }) => ({ text: "", count }));
   }
 
   /** A correction makes the new version and earlier answers out of date, so they are removed. */
-  function changeCorrections(next: Corrections, message: string) {
+  function changeCorrections({ parts: next, links }: Edits, message: string) {
     const removed = [
       variant ? "The new version was removed; make it again from Change." : "",
       stress ? "Earlier test answers were cleared." : "",
     ].filter(Boolean);
     invalidate("morph", "stress", "ship");
     setCorrections(next);
+    setLinkCorrections(links);
     setVariant(null);
     setVariantDescription("");
     if (version === "variant") setSelection(null);
@@ -419,6 +428,8 @@ export function App() {
     setAnnouncement(({ count }) => ({ text: [message, ...removed].join(" "), count: count + 1 }));
   }
 
+  const edits: Edits = { parts: corrections, links: linkCorrections };
+
   function correct(id: string, correction: Correction | null) {
     // Built from entries, so an ID such as "__proto__" stays a correction of its own.
     const next: Corrections = Object.fromEntries([
@@ -426,26 +437,46 @@ export function App() {
       ...(correction ? [[id, correction] as const] : []),
     ]);
     const before = original?.nodes.find((node) => node.id === id);
-    setHistory({ past: [...history.past, corrections], future: [] });
+    setHistory({ past: [...history.past, edits], future: [] });
     changeCorrections(
-      next,
+      { parts: next, links: linkCorrections },
       correction
         ? `Corrected ${correction.name}.`
         : `Correction undone. ${before?.name ?? "The part"} is as it was read.`,
     );
   }
 
+  /** `id: null` adds a link. A correction that brings a link back as it was read is removed. */
+  function correctLink(id: string | null, link: LinkCorrection | null, message: string) {
+    if (!original) return;
+    const key = id ?? newLinkId(original, linkCorrections);
+    const before = original.connections.find((connection) => connection.id === key);
+    const same =
+      !!link &&
+      !!before &&
+      !link.removed &&
+      before.source === link.source &&
+      before.target === link.target &&
+      linkKind(before) === link.kind;
+    const next: LinkCorrections = Object.fromEntries([
+      ...Object.entries(linkCorrections).filter(([other]) => other !== key),
+      ...(link && !same ? [[key, link] as const] : []),
+    ]);
+    setHistory({ past: [...history.past, edits], future: [] });
+    changeCorrections({ parts: corrections, links: next }, message);
+  }
+
   function undo() {
     const previous = history.past.at(-1);
     if (!previous) return;
-    setHistory({ past: history.past.slice(0, -1), future: [corrections, ...history.future] });
+    setHistory({ past: history.past.slice(0, -1), future: [edits, ...history.future] });
     changeCorrections(previous, "Correction undone.");
   }
 
   function redo() {
     const next = history.future[0];
     if (!next) return;
-    setHistory({ past: [...history.past, corrections], future: history.future.slice(1) });
+    setHistory({ past: [...history.past, edits], future: history.future.slice(1) });
     changeCorrections(next, "Correction redone.");
   }
 
@@ -557,6 +588,7 @@ export function App() {
             description,
             original,
             corrections,
+            linkCorrections,
             warnings,
             variant,
             variantDescription,
@@ -776,6 +808,12 @@ export function App() {
                 onPanelClose={() => setPanel(null)}
                 onCatalog={setCatalog}
                 onCorrect={version === "original" ? correct : undefined}
+                links={
+                  version === "original" && original
+                    ? { reading: original.connections, corrections: linkCorrections }
+                    : undefined
+                }
+                onCorrectLink={version === "original" ? correctLink : undefined}
               />
             </Suspense>
           </CanvasBoundary>
