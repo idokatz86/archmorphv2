@@ -41,3 +41,20 @@ test("reads many blank lines quickly", () => {
   expect(detectKind(`${"\n".repeat(200_000)}A web shop`, "terraform")).toBe("description");
   expect(performance.now() - start).toBeLessThan(500);
 });
+
+test.each([
+  "Create for me an agent factory on Azure with connectivity to the on-prem",
+  "I want an agent platform on AWS",
+  "Can you design a web shop?",
+  "תבנה לי מערכת להזמנת תורים",
+])("reads a wish as something to design: %s", (value) => {
+  expect(detectKind(value, "description")).toBe("design");
+});
+
+test.each([
+  "A web shop with a database",
+  "Users create orders in the web app",
+  "The design team uses a file share",
+])("keeps a description of a system: %s", (value) => {
+  expect(detectKind(value, "description")).toBe("description");
+});

@@ -4,7 +4,7 @@ import type { GraphData } from "./graph";
 import { RequestMessage, type RequestState } from "./StudioSteps";
 import "./CaptureStep.css";
 
-export type CaptureKind = "terraform" | "diagram" | "description";
+export type CaptureKind = "terraform" | "diagram" | "description" | "design";
 export type CaptureMode = "auto" | CaptureKind;
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -69,13 +69,26 @@ resource "azurerm_servicebus_queue" "pending_claims" {
 }
 `;
 
+const agentPlatformWish =
+  "Design an agent platform on Azure that several teams share, with a private connection to our data centre.";
+
 // A top-level Terraform block: its type, then quoted or bare labels, then "{" on the same line.
 const TERRAFORM_BLOCK =
   /^[ \t\uFEFF]*(?:terraform|provider|resource|data|ephemeral|module|variable|locals|output|moved|import|removed|check)(?:[ \t]*"[^"\r\n]*"|[ \t]+[A-Za-z_][\w-]*)*[ \t]*\{/m;
 
+// A text that begins as a wish, such as "Create an agent platform on Azure". English and Hebrew.
+const WISH =
+  /^[\s\W]*(?:(?:hi|hello|please|now|ok|can you|could you|would you|help me(?: to)?|let'?s)[\s,]+)*(?:create|design|build|make|generate|propose|suggest|recommend|plan|draw|sketch|set up|give me|show me how to|architect|i(?:'d| would)? (?:want|need|like)|we(?:'d| would)? (?:want|need|like))(?![\w-])|^\s*(?:בבקשה\s+)?(?:צור|תיצור|תצור|בנה|תבנה|תכנן|עצב|הצע|תציע|אני (?:רוצה|צריך|צריכה)|אנחנו (?:רוצים|צריכים))(?![\u0590-\u05ff])/i;
+
 export function detectKind(value: string, fallback: CaptureKind): CaptureKind {
   if (!value.trim()) return fallback;
-  return TERRAFORM_BLOCK.test(value) ? "terraform" : "description";
+  if (TERRAFORM_BLOCK.test(value)) return "terraform";
+  return WISH.test(value) ? "design" : "description";
+}
+
+/** Text that a person wrote in their own words, as a wish or as a description. */
+export function isProse(kind: CaptureKind) {
+  return kind === "description" || kind === "design";
 }
 
 export function CaptureStep({
@@ -146,7 +159,7 @@ export function CaptureStep({
     }
     const next = mode === "auto" ? detectKind(value, kind) : mode;
     if (next === "terraform") onChange(value);
-    if (next === "description") onDescription(value);
+    if (isProse(next)) onDescription(value);
     if (mode === "auto") setKind(next);
   }
 
@@ -194,7 +207,7 @@ export function CaptureStep({
     onMode(value);
     const next = value === "auto" ? detectKind(inputValue, kind) : value;
     if (next === "terraform") onChange(inputValue);
-    if (next === "description") onDescription(inputValue);
+    if (isProse(next)) onDescription(inputValue);
     setKind(next);
   }
 
@@ -204,7 +217,7 @@ export function CaptureStep({
   const canCapture =
     resolvedKind === "diagram"
       ? Boolean(file)
-      : resolvedKind === "description"
+      : isProse(resolvedKind)
         ? Boolean(inputValue.trim()) && inputValue.length <= 20_000
         : Boolean(inputValue.trim());
 
@@ -228,7 +241,7 @@ export function CaptureStep({
       >
         <legend className="capture-visually-hidden">Architecture input</legend>
         <label className="capture-visually-hidden" htmlFor="capture-input">
-          {resolvedKind === "description"
+          {isProse(resolvedKind)
             ? "Description"
             : resolvedKind === "diagram"
               ? "Terraform or describe your system"
@@ -244,19 +257,31 @@ export function CaptureStep({
           placeholder={
             terraformOnly
               ? "Paste the newer Terraform"
-              : "Paste Terraform, describe it in your own words, or drop a picture here"
+              : "Say what you want to build, describe what you have, paste Terraform, or drop a picture here"
           }
         />
         {(inputValue.trim() || file) && (
           <div className="capture-meta">
             <p className="capture-detection" id="capture-detection" aria-live="polite">
-              Reading this as{" "}
-              {resolvedKind === "terraform"
-                ? "Terraform"
-                : resolvedKind === "diagram"
-                  ? "a picture"
-                  : "a description"}
-              . Remove secrets first.{" "}
+              {resolvedKind === "design"
+                ? "Designing something new from this."
+                : `Reading this as ${
+                    resolvedKind === "terraform"
+                      ? "Terraform"
+                      : resolvedKind === "diagram"
+                        ? "a picture"
+                        : "a description of what you have"
+                  }.`}{" "}
+              Remove secrets first.{" "}
+              {!terraformOnly && isProse(resolvedKind) && (
+                <button
+                  type="button"
+                  className="capture-change"
+                  onClick={() => selectMode(resolvedKind === "design" ? "description" : "design")}
+                >
+                  {resolvedKind === "design" ? "I already have this system" : "Design it for me"}
+                </button>
+              )}{" "}
               {!terraformOnly && (
                 <button
                   type="button"
@@ -277,7 +302,8 @@ export function CaptureStep({
                 >
                   <option value="auto">Automatic</option>
                   <option value="terraform">Terraform</option>
-                  <option value="description">Description</option>
+                  <option value="description">Description of what you have</option>
+                  <option value="design">Wish for something new</option>
                   <option value="diagram">Picture</option>
                 </select>
               </div>
@@ -315,7 +341,7 @@ export function CaptureStep({
                   setFileError("");
                   const next = detectKind(inputValue, "terraform");
                   onMode("auto");
-                  if (next === "description") onDescription(inputValue);
+                  if (isProse(next)) onDescription(inputValue);
                   else onChange(inputValue);
                   setKind(next);
                 }}
@@ -331,10 +357,14 @@ export function CaptureStep({
             disabled={!canCapture}
           >
             {request.loading
-              ? "Reading…"
+              ? resolvedKind === "design"
+                ? "Designing…"
+                : "Reading…"
               : terraformOnly
                 ? "Compare newer files"
-                : "Show my system"}
+                : resolvedKind === "design"
+                  ? "Design it"
+                  : "Show my system"}
             <ArrowRight size={18} aria-hidden="true" />
           </button>
           {request.loading && (
@@ -354,13 +384,18 @@ export function CaptureStep({
             {fileError}
           </p>
         )}
-        {resolvedKind === "description" && inputValue.length > 20_000 && (
+        {isProse(resolvedKind) && inputValue.length > 20_000 && (
           <p className="capture-error" role="alert">
             Descriptions must be 20,000 characters or fewer.
           </p>
         )}
       </fieldset>
 
+      {request.loading && resolvedKind === "design" && (
+        <p className="capture-wait" role="status">
+          Choosing the parts, the links and the safety measures. This takes up to a minute.
+        </p>
+      )}
       {request.error ? (
         <div className="capture-error capture-request-error" role="alert">
           <CircleAlert size={18} aria-hidden="true" />
@@ -381,6 +416,17 @@ export function CaptureStep({
       {!terraformOnly && (
         <div className="capture-examples">
           <div className="button-row">
+            <button
+              type="button"
+              onClick={() => {
+                onMode("auto");
+                onDraft(agentPlatformWish);
+                onDescription(agentPlatformWish);
+                setKind("design");
+              }}
+            >
+              Design an agent platform
+            </button>
             <button type="button" onClick={() => captureExample(webShopTerraform)}>
               Web shop on AWS
             </button>

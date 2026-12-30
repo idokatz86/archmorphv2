@@ -112,7 +112,7 @@ def test_agent_feature_parity_and_annotations() -> None:
         ) as http_client:
             card = await A2ACardResolver(http_client, "http://localhost:8000").get_agent_card()
         assert set(tools) == {skill.id for skill in card.skills}
-        for name in ("capture_diagram", "capture_description"):
+        for name in ("capture_diagram", "capture_description", "design_system"):
             tool = tools[name]
             assert tool.annotations is not None
             assert tool.description is not None

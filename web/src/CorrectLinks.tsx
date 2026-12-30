@@ -25,6 +25,7 @@ type Name = (id: string) => string;
 // Worded apart from the evidence of the part, so the two are not mixed up.
 const linkEvidence: Record<EvidenceStatus, string> = {
   observed: "This link is in your input.",
+  proposed: "Archmorph proposed this link.",
   inferred: "This link was inferred, not read. Check it.",
   stated: "You stated this link.",
 };

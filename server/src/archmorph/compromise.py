@@ -44,6 +44,14 @@ class CompromiseResult(BaseModel):
     limits: list[str]
 
 
+# Products that are only used between agents and tools. A general API gateway may be anything.
+TOOL_GATEWAYS = {
+    "archmorph_tool_gateway",
+    "aws_bedrockagentcore_gateway",
+    "google_network_services_agent_gateway",
+}
+
+
 def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
     """Return shortest source-to-target paths along requests and needs from a compromised node."""
     nodes = {node.id: node for node in graph.nodes}
@@ -59,7 +67,7 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
         depths[target] = 0 if parent is None else depths[parent] + 1
         crosses_tool_gateway[target] = (
             parent is not None and crosses_tool_gateway[parent]
-        ) or kind == "archmorph_tool_gateway"
+        ) or kind in TOOL_GATEWAYS
         crosses_approval_step[target] = (
             parent is not None and crosses_approval_step[parent]
         ) or kind == "archmorph_approval_step"

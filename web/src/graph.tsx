@@ -2,6 +2,7 @@ import {
   Archive,
   Ban,
   Box,
+  Building2,
   CircleHelp,
   Database,
   GitFork,
@@ -14,12 +15,13 @@ import {
   Server,
   Shield,
   TriangleAlert,
+  Users,
   Zap,
 } from "lucide-react";
 import { useState } from "react";
 import type { TagKind, Tone } from "./answers";
 
-export type EvidenceStatus = "observed" | "inferred" | "stated";
+export type EvidenceStatus = "observed" | "inferred" | "stated" | "proposed";
 export type Provider = "aws" | "azure" | "gcp" | "other";
 
 export type Evidence = {
@@ -56,6 +58,8 @@ export type GraphNode = {
   provider: Provider;
   region: string | null;
   zones?: string[];
+  /** The group in which people look for the part. */
+  area?: string | null;
   settings?: Setting[];
   evidence: Evidence;
 };
@@ -94,6 +98,7 @@ export const evidenceWords: Record<EvidenceStatus, string> = {
   observed: "Read from your input.",
   inferred: "Inferred, not read. Check it.",
   stated: "Stated by you.",
+  proposed: "Proposed by Archmorph. It does not exist yet.",
 };
 
 export type HighlightPath = { path: string[]; tone: Tone };
@@ -102,7 +107,7 @@ export type CapabilityKind = "runs" | "data" | "messages" | "connects" | "protec
 export type GraphPanelMode = "details" | "list" | "search" | "none";
 
 export const providers: Provider[] = ["aws", "azure", "gcp", "other"];
-export const statuses: EvidenceStatus[] = ["observed", "inferred", "stated"];
+export const statuses: EvidenceStatus[] = ["observed", "inferred", "stated", "proposed"];
 
 export const capabilityLabels: Record<CapabilityKind, string> = {
   runs: "Runs things",
@@ -167,6 +172,8 @@ type DatabaseEngine = {
 };
 export type Catalog = Map<string, CatalogMatch>;
 
+const outsideTheCloud = new Set(["archmorph_on_premises", "archmorph_external"]);
+
 function providerOf(cloud: unknown): Provider | undefined {
   return providers.find((provider) => provider === cloud);
 }
@@ -200,6 +207,16 @@ export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
         }
       }
     }
+  }
+  for (const own of Array.isArray(value.own_types) ? value.own_types : []) {
+    if (!isRecord(own) || typeof own.terraform_type !== "string") continue;
+    map.set(own.terraform_type, {
+      capability: own.kind as CapabilityKind,
+      capabilityName: own.terraform_type,
+      serviceName: own.name as string,
+      // An agent part belongs to the cloud of its design, so a correction keeps that cloud.
+      provider: outsideTheCloud.has(own.terraform_type) ? "other" : undefined,
+    });
   }
   const databases = isRecord(value.databases) ? value.databases : {};
   if (Array.isArray(databases.engines)) {
@@ -288,6 +305,8 @@ export const specificIcons: Record<string, LucideIcon> = {
   function: Zap,
   serverless_container: Box,
   load_balancer: GitFork,
+  archmorph_on_premises: Building2,
+  archmorph_external: Users,
 };
 
 /** A product's own icon at 24 pixels, or the neutral icon of a part without a product. */
@@ -404,6 +423,7 @@ export function isGraph(value: unknown): value is GraphData {
         "provider",
         "region",
         "zones",
+        "area",
         "settings",
         "evidence",
       ]) ||
@@ -419,6 +439,11 @@ export function isGraph(value: unknown): value is GraphData {
         item.zones === undefined ||
         (Array.isArray(item.zones) &&
           item.zones.every((zone: unknown) => typeof zone === "string" && zone.trim().length > 0))
+      ) ||
+      !(
+        item.area === undefined ||
+        item.area === null ||
+        (typeof item.area === "string" && item.area.length <= 100)
       ) ||
       !isSettings(item.settings) ||
       !isEvidence(item.evidence) ||

@@ -17,6 +17,8 @@
   --color-connection: #857c6b;
   --color-on-accent: #fff;
   --color-dots: #e2dccf;
+  --color-area: #f3efe7;
+  --color-area-line: #e3dccf;
 }
 
 /* Light for everyone, also on a dark device. Dark is a choice in the menu. */
@@ -37,6 +39,8 @@
   --color-connection: #a39a88;
   --color-on-accent: #1b1a17;
   --color-dots: #3b372f;
+  --color-area: #22201c;
+  --color-area-line: #3b372f;
 }
 
 /* React Flow follows the same roles, so it follows data-theme too. */
@@ -1090,4 +1094,52 @@ p {
   align-items: center;
   gap: 8px;
   min-height: 24px;
+}
+
+.about-design fieldset {
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+}
+.about-design legend {
+  padding: 0;
+  font-weight: 700;
+}
+.about-design .about-option {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-weight: 400;
+}
+.about-design .about-option input {
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--color-accent);
+}
+.about-design form > label {
+  display: block;
+  margin-top: 24px;
+}
+.about-status {
+  color: var(--color-muted);
+  font-size: 0.9375rem;
+}
+.about-design li {
+  margin: 6px 0;
+}
+
+@media (max-width: 700px) {
+  /* With "Design" there are four buttons, which only fit without their icons. */
+  .workspace-dock.has-about button {
+    padding-inline: 8px;
+  }
+  .workspace-dock.has-about svg {
+    display: none;
+  }
 }

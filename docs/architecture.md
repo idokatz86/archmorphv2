@@ -2,7 +2,7 @@
 
 Simple on purpose. Adding a service, database or framework needs an issue that explains why the current design cannot do the job.
 
-This is the target design. The operations, the catalog, all four channels and one model role (`capture`) exist. The database, Terraform validation and policy checks do not exist yet. Designs are saved as files on the person's computer.
+This is the target design. The operations, the catalog, all four channels and two model roles (`capture` and `design`) exist. The database, Terraform validation and policy checks do not exist yet. Designs are saved as files on the person's computer.
 
 ```mermaid
 flowchart LR
@@ -26,6 +26,15 @@ flowchart LR
 | One container, one PostgreSQL database | V1 grew to about 88,000 lines of backend code; v2 must stay understandable |
 | Python, FastAPI, Pydantic; React, TypeScript, React Flow | Lets us port v1's mapping catalog and pricing code |
 | Terraform first | One IaC language covers all three clouds |
+
+## How a design is made from a wish
+
+`POST /api/design` takes a wish and returns a graph with status `proposed`, plus a title, a summary, assumptions and questions. With `change` and `current` it changes a design. Decided on 30 December 2026, after the owner asked for "an agent factory on Azure with connectivity to on-premises" and got two grey boxes.
+
+- **The model chooses, the catalog limits.** The model may only use types that the catalog knows for the named clouds, or our own types for what no cloud provides (`archmorph_on_premises`, `archmorph_external`, agent parts). So a design can be tested, moved and exported. An answer with anything else is refused.
+- **Building blocks are newer than the model.** `server/src/archmorph/patterns.json` has current reference designs for each cloud: parts, links, rules and sources. The model gets the blocks of the named clouds and must follow them. Their claims are proven by quotes in `evals/catalog/evidence.json` and checked online each month, like the comparisons.
+- **A block changes when a vendor changes.** Edit the block and its evidence, not the prompt.
+- Azure is used when the wish names no cloud, and the design says so.
 
 ## What a link means
 

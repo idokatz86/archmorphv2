@@ -3,6 +3,7 @@ import {
   Download,
   FlaskConical,
   GitCompare,
+  Lightbulb,
   Redo2,
   Save,
   Search,
@@ -15,7 +16,16 @@ import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 
 import { applyTheme, shownTheme, type Theme } from "./theme";
 
 export type Panel =
-  "change" | "test" | "compare" | "export" | "warnings" | "details" | "list" | "search" | null;
+  | "about"
+  | "change"
+  | "test"
+  | "compare"
+  | "export"
+  | "warnings"
+  | "details"
+  | "list"
+  | "search"
+  | null;
 
 export function Workspace({
   children,
@@ -27,6 +37,7 @@ export function Workspace({
   version,
   onVersion,
   warningCount,
+  hasDesign = false,
   onNew,
   onOtherText,
   onOpen,
@@ -46,6 +57,8 @@ export function Workspace({
   version: "original" | "variant" | "newer";
   onVersion: (version: "original" | "variant" | "newer") => void;
   warningCount: number;
+  /** The app designed this system, so it can say why and change it. */
+  hasDesign?: boolean;
   onNew: () => void;
   onOtherText: () => void;
   onOpen: () => void;
@@ -324,7 +337,12 @@ export function Workspace({
           <Download size={18} aria-hidden="true" /> <span className="export-label">Export</span>
         </button>
       </div>
-      <nav className="workspace-dock" aria-label="System tools">
+      <nav className={`workspace-dock${hasDesign ? " has-about" : ""}`} aria-label="System tools">
+        {hasDesign && (
+          <button type="button" aria-pressed={panel === "about"} onClick={() => show("about")}>
+            <Lightbulb size={19} aria-hidden="true" /> Design
+          </button>
+        )}
         <button type="button" aria-pressed={panel === "change"} onClick={() => show("change")}>
           <WandSparkles size={19} aria-hidden="true" /> Change
         </button>

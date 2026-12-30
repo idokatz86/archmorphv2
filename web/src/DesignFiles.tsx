@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { isProposal, type Proposal } from "./AboutDesign";
 import type { CaptureKind } from "./CaptureStep";
 import {
   type Corrections,
@@ -36,6 +37,8 @@ export type Design = {
   terraform: string;
   captureKind?: CaptureKind;
   description?: string;
+  /** What was asked for and assumed, when the app designed this. */
+  proposal?: Proposal | null;
   original: GraphData | null;
   /** The person's corrections on top of the original reading. Older designs have none. */
   corrections?: Corrections;
@@ -112,7 +115,9 @@ function isDesign(value: unknown): value is Design {
     (value.captureKind === undefined ||
       value.captureKind === "terraform" ||
       value.captureKind === "diagram" ||
-      value.captureKind === "description") &&
+      value.captureKind === "description" ||
+      value.captureKind === "design") &&
+    (value.proposal === undefined || value.proposal === null || isProposal(value.proposal)) &&
     (value.description === undefined || typeof value.description === "string") &&
     (value.original === null || isGraph(value.original)) &&
     (value.corrections === undefined ||
@@ -212,6 +217,7 @@ export function DesignFiles({
           terraform: data.terraform,
           captureKind: data.captureKind ?? "terraform",
           description: data.description ?? "",
+          proposal: data.proposal ?? null,
           original: data.original,
           corrections: data.corrections ?? {},
           linkCorrections: data.linkCorrections ?? {},

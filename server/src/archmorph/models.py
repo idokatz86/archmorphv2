@@ -19,19 +19,25 @@ logging.getLogger("openai").setLevel(logging.WARNING)
 @dataclass(frozen=True)
 class ModelSettings:
     deployment: str
-    reasoning_effort: Literal["low"]
+    reasoning_effort: Literal["low", "medium", "high"]
     max_output_tokens: int
+    timeout: int = 60
 
 
-ROLES = {"capture": ModelSettings("capture", "low", 16000)}
+ROLES = {
+    "capture": ModelSettings("capture", "low", 16000),
+    # The same deployment. A design needs more thought than reading what is there.
+    "design": ModelSettings("capture", "medium", 32000, timeout=180),
+}
 _slots = threading.BoundedSemaphore(4)
 _credential_lock = threading.Lock()
 _token_provider: Callable[[], str] | None = None
 
 
 class ModelError(Exception):
-    def __init__(self, detail: str, *, retry_after: int | None = None) -> None:
+    def __init__(self, detail: str, *, retry_after: int | None = None, status: int = 503) -> None:
         self.detail = detail
+        self.status = status
         self.retry_after = retry_after
         super().__init__(detail)
 
@@ -63,10 +69,10 @@ def read(
     start = time.monotonic()
     result = "error"
     input_tokens = output_tokens = 0
+    settings = ROLES[role]
     try:
-        settings = ROLES[role]
         with OpenAI(
-            base_url=endpoint, api_key=token_provider(), timeout=60, max_retries=1
+            base_url=endpoint, api_key=token_provider(), timeout=settings.timeout, max_retries=1
         ) as client:
             response = client.responses.create(
                 model=settings.deployment,
@@ -109,6 +115,13 @@ def read(
         raise ModelError(
             "The reading service is throttled. Please try again.", retry_after=5
         ) from None
+    except openai.BadRequestError as exc:
+        if exc.code == "content_filter":
+            result = "filtered"
+            raise ModelError(
+                "The AI safety filter blocked this text. Say it in another way.", status=422
+            ) from None
+        raise ModelError("The reading service is unavailable. Please try again.") from None
     except ModelError:
         raise
     except Exception:

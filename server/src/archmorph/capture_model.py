@@ -236,7 +236,7 @@ def capture_response(
         return read()
     except models.ModelError as exc:
         headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
-        return problem(request, 503, exc.detail, headers)
+        return problem(request, exc.status, exc.detail, headers)
     except CaptureInputError as exc:
         return problem(request, 422, str(exc))
 

@@ -220,7 +220,7 @@ test("cancelling a description ignores an answer even if the request completes l
 
 test("starts with one input before showing workspace tools", () => {
   render(<App />);
-  expect(screen.getByRole("heading", { name: "What does your system look like?" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "What do you want to build?" })).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "Terraform" })).toBeTruthy();
   expect(screen.queryByRole("navigation", { name: "System tools" })).toBeNull();
   expect(screen.queryByText(/Reading this as/)).toBeNull();

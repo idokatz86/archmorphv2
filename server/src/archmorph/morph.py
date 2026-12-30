@@ -83,7 +83,7 @@ _ENGINE_OF_TYPE = {
 }
 
 
-def _written_engine(node: Node) -> str | None:
+def written_engine(node: Node) -> str | None:
     """Return the database engine as the file names it, or None when it is not known."""
     if node.kind in _ENGINE_OF_TYPE:
         return _ENGINE_OF_TYPE[node.kind]
@@ -98,7 +98,7 @@ def engine_is_missing(node: Node) -> bool:
     """True for a database whose engine nobody recorded, so that the app assumes PostgreSQL."""
     match = resolve_terraform_type(node.kind)
     is_database = match is not None and match[0].name == "postgresql_database"
-    return is_database and _written_engine(node) is None
+    return is_database and written_engine(node) is None
 
 
 def product_name(node: Node) -> str | None:
@@ -108,9 +108,10 @@ def product_name(node: Node) -> str | None:
             return product.name
     match = resolve_terraform_type(node.kind)
     if match is None:
-        return None
+        own = (own.name for own in catalog.own_types if own.terraform_type == node.kind)
+        return next(own, None)
     capability, cloud = match
-    written = _written_engine(node)
+    written = written_engine(node)
     if capability.name != "postgresql_database" or not written or cloud == "azure":
         return capability.services[cloud].name
     engine = find_engine(written)
@@ -138,7 +139,7 @@ def morph_cloud(graph: Graph, target_cloud: Cloud) -> MorphResult:
         location_required = False
         settings_to_set: list[SettingName] = []
         is_database = match is not None and match[0].name == "postgresql_database"
-        written = _written_engine(node) if is_database else None
+        written = written_engine(node) if is_database else None
         engine = find_engine(written) if written else None
 
         if node.provider == target_cloud:

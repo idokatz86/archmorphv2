@@ -152,7 +152,10 @@ class _GraphModel(BaseModel):
 
 class Evidence(_GraphModel):
     source: Source
-    status: Literal["observed", "inferred", "stated"]
+    status: Literal["observed", "inferred", "stated", "proposed"] = Field(
+        description="Observed was read, inferred was worked out, stated comes from a person, and "
+        "proposed was designed by the app and does not exist yet."
+    )
 
     @field_validator("source")
     @classmethod
@@ -215,6 +218,12 @@ class Node(_GraphModel):
     provider: Provider
     region: Label | None = None
     zones: list[Zone] = Field(default_factory=list)
+    area: Label | None = Field(
+        default=None,
+        exclude_if=lambda area: area is None,
+        description="The group in which people look for the part, such as Agent platform. It has "
+        "no effect on any test.",
+    )
     settings: list[Setting] | None = Field(
         default=None,
         exclude_if=lambda settings: settings is None,
@@ -266,7 +275,7 @@ class Connection(_GraphModel):
     target: Id
     evidence: Evidence
     kind: LinkKind = "needs"
-    kind_status: Literal["observed", "inferred", "stated"] = "inferred"
+    kind_status: Literal["observed", "inferred", "stated", "proposed"] = "inferred"
 
 
 class Graph(_GraphModel):
