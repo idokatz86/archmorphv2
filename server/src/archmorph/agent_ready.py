@@ -80,6 +80,8 @@ PARTS = (
 
 
 CONTROL_KINDS = {part.kind for part in PARTS}
+ACCESS_REASONS = {mode: f"Allow {mode} access to the selected node." for mode in ("read", "write")}
+ACCESS_EVIDENCE = {(reason, "inferred") for reason in ACCESS_REASONS.values()}
 # The products that provide a part in their own cloud. Each row is one match.
 PRODUCTS = {
     **dict.fromkeys(AGENT_RUNTIMES - CONTROL_KINDS, "archmorph_agent_runtime"),
@@ -174,15 +176,20 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         raise ValueError("Agent control components cannot be selected as tool targets.")
     result = graph.model_copy(deep=True)
     node_kinds = {node.id: node.kind for node in result.nodes}
+    products = {node_id for node_id in roles if node_kinds[node_id] not in CONTROL_KINDS}
     # Links from our own parts are rebuilt from the request. A product keeps the links of its
-    # design, except those to the selected nodes.
+    # design, except those to the selected nodes and the access links that morph added before.
     result.connections = [
         edge
         for edge in result.connections
         if not (
             roles.get(edge.source) in {"archmorph_tool_gateway", "archmorph_approval_step"}
             and edge.target not in roles
-            and (node_kinds[edge.source] in CONTROL_KINDS or edge.target in selected)
+            and (
+                edge.source not in products
+                or edge.target in selected
+                or (edge.evidence.source, edge.evidence.status) in ACCESS_EVIDENCE
+            )
         )
     ]
     used_ids = {node.id for node in result.nodes} | {edge.id for edge in result.connections}
@@ -253,13 +260,14 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         connect(gateway, approval, "Route write actions through human approval.")
     for item in sorted(access, key=lambda item: item.node_id):
         source = gateway if item.access == "read" else approval
-        connect(source, item.node_id, f"Allow {item.access} access to the selected node.")
+        connect(source, item.node_id, ACCESS_REASONS[item.access])
 
     adjacency: dict[str, list[str]] = {node.id: [] for node in result.nodes}
     for edge in result.connections:
         adjacency[edge.source].append(edge.target)
-    # Our own runtime may reach only the selected nodes. A product runtime keeps the other
-    # links of its design, but every path to a selected node must still pass the controls.
+    # Our own runtime may reach only the selected nodes and products. A product keeps the other
+    # links of its design, but every path to a selected node must still pass the controls. The
+    # dependencies of a selected node belong to the application, so the walk stops there.
     pending = [
         (node.id, False, False, node.kind in CONTROL_KINDS)
         for node in result.nodes
@@ -275,13 +283,14 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         if state in seen:
             continue
         seen.add(state)
-        if role is None:
-            if node_id in requested:
-                if not through_gateway or (requested[node_id] == "write" and not through_approval):
-                    raise ValueError("Existing dependencies bypass the required access controls.")
-                continue
-            if only_selected:
+        if node_id in requested:
+            if not through_gateway or (requested[node_id] == "write" and not through_approval):
                 raise ValueError("Existing dependencies bypass the required access controls.")
+            continue
+        if role is None and only_selected:
+            raise ValueError("Existing dependencies bypass the required access controls.")
+        elif node_id in products:
+            only_selected = False
         pending.extend(
             (target, through_gateway, through_approval, only_selected)
             for target in adjacency[node_id]

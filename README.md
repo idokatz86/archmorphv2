@@ -81,8 +81,9 @@ AgentCore Gateway or Google Agent Gateway as the tool gateway, and AgentCore
 Memory as agent memory. Azure API Management counts as the tool gateway only when an agent
 runtime sends requests to it. The attack test uses the same gateways. Morphing reuses these products
 instead of adding another part. A product keeps the links of its design; only
-links to the selected nodes are rebuilt, and a product runtime must still reach
-the selected nodes through the gateway. The added elements describe a design,
+links to the selected nodes and access links that morphing added before are
+rebuilt, and every path from a runtime to a selected node must still pass the
+gateway. The added elements describe a design,
 not deployed resources or Terraform.
 
 ## Licence

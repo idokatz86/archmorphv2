@@ -512,3 +512,53 @@ def test_api_management_is_a_tool_gateway_only_when_an_agent_sends_requests_to_i
     assert [item.part for item in result.added].count("archmorph_tool_gateway") == 1
     attack = {item.node_id: item for item in analyze_compromise(graph, "runtime").reachable}
     assert not attack["model"].crosses_tool_gateway
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure", "gcp"])
+def test_revoked_access_through_a_product_gateway_is_removed(cloud: Any) -> None:
+    graph = Graph.model_validate(product_design(cloud))
+    granted = morph(graph, cloud, [Access(node_id="read-data", access="read")]).graph
+    assert reachable(granted, "gateway", "read-data")
+
+    revoked = morph(granted, cloud, []).graph
+    assert not reachable(revoked, "gateway", "read-data")
+    assert all(edge in revoked.connections for edge in graph.connections)
+
+
+def test_added_runtime_keeps_the_links_of_a_product_gateway() -> None:
+    data = product_design("aws")
+    data["nodes"] = [node for node in data["nodes"] if node["id"] != "runtime"]
+    data["nodes"].append(
+        {
+            "id": "role",
+            "name": "role",
+            "kind": "aws_iam_role",
+            "provider": "aws",
+            "evidence": {"source": "design", "status": "stated"},
+        }
+    )
+    data["connections"] = [
+        {
+            "id": "gateway-to-role",
+            "source": "gateway",
+            "target": "role",
+            "evidence": {"source": "design", "status": "stated"},
+        }
+    ]
+    graph = Graph.model_validate(data)
+    access = [Access(node_id="write-data", access="write")]
+    result = morph(graph, "aws", access)
+    runtime = next(item.node_id for item in result.added if item.part == "archmorph_agent_runtime")
+    assert graph.connections[0] in result.graph.connections
+    assert reachable(result.graph, runtime, "role")
+
+    data["connections"].append(
+        {
+            "id": "role-to-write-data",
+            "source": "role",
+            "target": "write-data",
+            "evidence": {"source": "design", "status": "stated"},
+        }
+    )
+    with pytest.raises(ValueError, match="bypass"):
+        morph(Graph.model_validate(data), "aws", access)
