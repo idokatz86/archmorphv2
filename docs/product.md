@@ -12,7 +12,9 @@ Cloud and platform architects who must decide how a system should change and def
 
 ### Capture
 
-Inputs: diagram image, Terraform, repository, plain text. Output: one typed graph. Every node and connection records where it came from and whether it was **observed**, **inferred** or **stated by the user**.
+Inputs: diagram image, Terraform, repository, plain text. Output: one typed graph. Every node and connection records where it came from and whether it was **observed**, **inferred**, **stated by the user** or **proposed by Archmorph**.
+
+Someone without a system can say what they want, such as "an agent platform on Azure that reaches our data centre". Archmorph then proposes a design, with the reason for each part, what it assumed, and up to four questions that would really change it. An answer or a sentence changes the design and keeps the rest. The proposal is a normal graph, so every other action works on it.
 
 ### Morph
 

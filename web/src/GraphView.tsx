@@ -19,6 +19,7 @@ import {
   type SmoothStepPathOptions,
   useReactFlow,
   useViewport,
+  ViewportPortal,
 } from "@xyflow/react";
 import dagre from "dagre";
 import { Maximize, X } from "lucide-react";
@@ -28,6 +29,7 @@ import { CorrectLinks, type LinkChange } from "./CorrectLinks";
 import { CorrectPart } from "./CorrectPart";
 import "./GraphView.css";
 import "@xyflow/react/dist/style.css";
+import { type AreaBox, hasAreas, layoutAreas } from "./areas";
 import {
   type CapabilityKind,
   type Catalog,
@@ -95,6 +97,8 @@ const phoneColumnGap = 40;
 const phoneBlockGap = 56;
 // Room kept free on a desktop fit for the menu, the Save bar, the dock and the zoom controls.
 const fitPadding = { top: 88, right: 24, bottom: 96, left: 24 };
+// Areas are larger than the parts in them.
+const areaFitPadding = { top: 128, right: 44, bottom: 112, left: 44 };
 
 function ServiceNode({ data }: NodeProps<FlowNode>) {
   const Icon = specificIcons[data.capabilityName ?? ""] ?? capabilityIcons[data.capability];
@@ -202,7 +206,8 @@ function route(
     sourceHandle: `${side}-source`,
     targetHandle: `${side}-target`,
     type: "smoothstep",
-    pathOptions: { offset: 16 + lane * 10, borderRadius: 12 },
+    // At most six lanes, so that a line never reaches the next column.
+    pathOptions: { offset: 16 + (lane % 6) * 8, borderRadius: 12 },
   };
 }
 
@@ -238,11 +243,13 @@ function fixedHandles(width: number): NodeHandle[] {
   );
 }
 
+const panelWidth = 400;
+
 function layoutNodes(
   nodes: GraphNode[],
   connections: GraphConnection[],
   vertical: boolean,
-): { nodes: FlowNode[]; routes: Map<string, Point[]> } {
+): { nodes: FlowNode[]; routes: Map<string, Point[]>; areas: AreaBox[] } {
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
@@ -279,16 +286,30 @@ function layoutNodes(
     nextTop += (blockBottoms[block] ?? 0) - (blockTops[block] ?? 0) + phoneBlockGap;
   }
 
-  // Very tall columns are spread over several columns, so the picture fits the window.
-  const wrapped = vertical
-    ? null
-    : wrapLayout(
-        new Map(nodes.map((node, index) => [node.id, centers[index] ?? { x: 0, y: 0 }])),
+  const roomDown = Math.max(1, window.innerHeight - fitPadding.top - fitPadding.bottom);
+  const roomAcross = Math.max(1, window.innerWidth - fitPadding.left - fitPadding.right);
+  const aspect = roomAcross / roomDown;
+  const areas = hasAreas(nodes)
+    ? layoutAreas(
+        nodes,
         connections,
-        Math.max(1, window.innerWidth - fitPadding.left - fitPadding.right) /
-          Math.max(1, window.innerHeight - fitPadding.top - fitPadding.bottom),
-        { width: nodeWidth, height: nodeHeight },
-      );
+        { width: vertical ? phoneNodeWidth : nodeWidth, height: nodeHeight },
+        // A design is mostly read beside its open panel.
+        Math.max(roomAcross / 2, roomAcross - panelWidth) / roomDown,
+        vertical,
+      )
+    : null;
+
+  // Very tall columns are spread over several columns, so the picture fits the window.
+  const wrapped =
+    vertical || areas
+      ? null
+      : wrapLayout(
+          new Map(nodes.map((node, index) => [node.id, centers[index] ?? { x: 0, y: 0 }])),
+          connections,
+          aspect,
+          { width: nodeWidth, height: nodeHeight },
+        );
 
   const width = vertical ? phoneNodeWidth : nodeWidth;
   const flowNodes: FlowNode[] = nodes.map((node, index) => {
@@ -297,15 +318,17 @@ function layoutNodes(
     return {
       id: node.id,
       type: "service",
-      position: vertical
-        ? {
-            x: (rank % 2) * (phoneNodeWidth + phoneColumnGap),
-            y: position.y - nodeHeight / 2 + (blockOffsets[Math.floor(rank / 2)] ?? 0),
-          }
-        : (wrapped?.positions.get(node.id) ?? {
-            x: position.x - nodeWidth / 2,
-            y: position.y - nodeHeight / 2,
-          }),
+      position:
+        areas?.positions.get(node.id) ??
+        (vertical
+          ? {
+              x: (rank % 2) * (phoneNodeWidth + phoneColumnGap),
+              y: position.y - nodeHeight / 2 + (blockOffsets[Math.floor(rank / 2)] ?? 0),
+            }
+          : (wrapped?.positions.get(node.id) ?? {
+              x: position.x - nodeWidth / 2,
+              y: position.y - nodeHeight / 2,
+            })),
       width,
       height: nodeHeight,
       // React Flow also waits for this before it fits the view.
@@ -325,7 +348,7 @@ function layoutNodes(
       className: `evidence-${node.evidence.status}`,
     };
   });
-  return { nodes: flowNodes, routes: wrapped?.routes ?? new Map() };
+  return { nodes: flowNodes, routes: wrapped?.routes ?? new Map(), areas: areas?.boxes ?? [] };
 }
 
 const ariaLabels = {
@@ -391,6 +414,7 @@ function ZoomLevel({ onChange }: { onChange: (level: string) => void }) {
 function GraphCanvas({
   nodes,
   edges,
+  areas,
   onSelect,
   vertical,
   focusPath,
@@ -398,6 +422,7 @@ function GraphCanvas({
 }: {
   nodes: FlowNode[];
   edges: (BuiltInEdge | RoutedEdge)[];
+  areas: AreaBox[];
   onSelect: (id: string | null) => void;
   vertical: boolean;
   focusPath?: string[] | null;
@@ -405,7 +430,9 @@ function GraphCanvas({
   onDraw?: (source: string, target: string) => void;
 }) {
   const { fitView, getViewport, setViewport } = useReactFlow();
+  const padding = areas.length ? areaFitPadding : fitPadding;
   const [zoomLevel, setZoomLevel] = useState("");
+  const [canvasWidth, setCanvasWidth] = useState(0);
   const canvasRef = useRef<HTMLElement>(null);
   const previousSize = useRef<{ width: number; height: number } | null>(null);
 
@@ -418,6 +445,7 @@ function GraphCanvas({
       const size = { width: entry.contentRect.width, height: entry.contentRect.height };
       const previous = previousSize.current;
       previousSize.current = size;
+      setCanvasWidth(Math.round(size.width));
       if (
         !previous ||
         (Math.abs(previous.width - size.width) < 1 && Math.abs(previous.height - size.height) < 1)
@@ -467,6 +495,18 @@ function GraphCanvas({
       cancelAnimationFrame(frame);
     };
   }, [getViewport, nodes, setViewport]);
+
+  // A design in areas is one picture, so it is shown whole beside any panel.
+  const wholePicture =
+    !vertical && areas.length > 0 && !nodes.some((node) => node.selected)
+      ? JSON.stringify([canvasWidth, areas])
+      : "";
+  const shownPicture = useRef("");
+  useEffect(() => {
+    if (!wholePicture || shownPicture.current === wholePicture) return;
+    shownPicture.current = wholePicture;
+    void fitView({ padding, minZoom: 0.3, maxZoom: 1 });
+  }, [fitView, padding, wholePicture]);
 
   const focusKey = focusPath?.join("\n") ?? "";
   useEffect(() => {
@@ -542,7 +582,7 @@ function GraphCanvas({
   }
 
   return (
-    <div className={`graph-canvas-wrap${zoomLevel}`}>
+    <div className={`graph-canvas-wrap${zoomLevel}${areas.length ? " has-areas" : ""}`}>
       <section
         ref={canvasRef}
         className="graph-canvas"
@@ -560,10 +600,16 @@ function GraphCanvas({
           nodesConnectable={!!onDraw}
           onConnect={({ source, target }) => onDraw?.(source, target)}
           edgesFocusable={false}
+          // Lines stay behind the cards of a design, so that its names can be read.
+          elevateNodesOnSelect={!areas.length}
           minZoom={0.00001}
           maxZoom={1}
           fitView={!vertical}
-          fitViewOptions={{ padding: fitPadding, minZoom: 0.7, maxZoom: 1 }}
+          fitViewOptions={{
+            padding,
+            minZoom: areas.length ? 0.3 : 0.7,
+            maxZoom: 1,
+          }}
           onInit={(instance) => {
             const canvas = canvasRef.current;
             const first = nodes.find((node) => node.selected) ?? nodes[0];
@@ -576,11 +622,13 @@ function GraphCanvas({
                 ).length;
                 return count ? 24 + count * 10 : 0;
               };
-              const bounds = {
-                x: nodeBounds.x - lane("left"),
-                y: nodeBounds.y,
-                width: nodeBounds.width + lane("left") + lane("right"),
-              };
+              const bounds = areas.length
+                ? { x: 0, y: 0, width: Math.max(...areas.map((area) => area.width)) }
+                : {
+                    x: nodeBounds.x - lane("left"),
+                    y: nodeBounds.y,
+                    width: nodeBounds.width + lane("left") + lane("right"),
+                  };
               const zoom = Math.min(1, Math.max(0.7, (canvas.clientWidth - 32) / bounds.width));
               const top = first.selected ? first.position.y : bounds.y;
               void instance.setViewport({
@@ -590,7 +638,7 @@ function GraphCanvas({
               });
               return;
             }
-            void instance.fitView({ padding: fitPadding, minZoom: 0.7, maxZoom: 1 }).then(() => {
+            void instance.fitView({ padding, minZoom: 0.7, maxZoom: 1 }).then(() => {
               if (!canvas || !first) return;
               const viewport = instance.getViewport();
               if (viewport.zoom > 0.701) return;
@@ -609,11 +657,26 @@ function GraphCanvas({
         >
           <Background />
           <ZoomLevel onChange={setZoomLevel} />
+          <ViewportPortal>
+            {areas.map((area) => (
+              <div
+                key={area.name}
+                className="graph-area"
+                style={{
+                  transform: `translate(${area.x}px, ${area.y}px)`,
+                  width: area.width,
+                  height: area.height,
+                }}
+              >
+                <span dir="auto">{area.name}</span>
+              </div>
+            ))}
+          </ViewportPortal>
           <Controls
             showInteractive={false}
             showFitView={false}
             orientation="horizontal"
-            fitViewOptions={{ padding: fitPadding, minZoom: 0.00001, maxZoom: 1 }}
+            fitViewOptions={{ padding, minZoom: 0.00001, maxZoom: 1 }}
           >
             <ControlButton
               aria-label="Zoom to fit"
@@ -628,7 +691,7 @@ function GraphCanvas({
                           bottom: "80px",
                           left: "16px",
                         }
-                      : fitPadding,
+                      : padding,
                   minZoom: 0.00001,
                   maxZoom: 1,
                 })
@@ -892,7 +955,16 @@ export function GraphView({
     info: "var(--color-accent)",
   };
   const quiet = !!paths || !!focusPath;
-  const flowEdges: (BuiltInEdge | RoutedEdge)[] = visibleConnections.map((connection) => {
+  // In areas, "runs in" is mostly clear from the picture. Its lines appear with the open part.
+  const drawnConnections = layout.areas.length
+    ? visibleConnections.filter(
+        ({ id, kind, source, target }) =>
+          kind !== "placed_in" || hot.has(id) || source === openId || target === openId,
+      )
+    : visibleConnections;
+  const flowEdges: (BuiltInEdge | RoutedEdge)[] = drawnConnections.map((connection) => {
+    const open = layout.areas.length > 0 && !!openId;
+    const ofOpen = connection.source === openId || connection.target === openId;
     const points = layout.routes.get(connection.id);
     const shape = points
       ? {
@@ -902,11 +974,14 @@ export function GraphView({
           targetHandle: "left-target",
         }
       : route(
-          vertical,
+          vertical || layout.areas.length > 0,
           columnOf.get(connection.source) ?? 0,
           columnOf.get(connection.target) ?? 0,
           sideLanes,
         );
+    const color =
+      toneColors[hot.get(connection.id) as Tone] ??
+      (open && ofOpen ? "var(--color-accent)" : "var(--color-connection)");
     return {
       id: connection.id,
       source: connection.source,
@@ -914,15 +989,20 @@ export function GraphView({
       ...shape,
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        color: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
+        color,
         width: 20,
         height: 20,
       },
       className: hot.has(connection.id) ? `edge-hot edge-${hot.get(connection.id)}` : undefined,
       style: {
-        stroke: toneColors[hot.get(connection.id) as Tone] ?? "var(--color-connection)",
+        stroke: color,
         strokeWidth: hot.has(connection.id) ? 2.5 : undefined,
-        opacity: quiet && !hot.has(connection.id) ? 0.35 : undefined,
+        opacity:
+          (quiet && !hot.has(connection.id)) || (open && !ofOpen)
+            ? 0.25
+            : !quiet && !open && layout.areas.length
+              ? 0.5
+              : undefined,
         strokeDasharray: connection.evidence.status === "inferred" ? "5 4" : undefined,
       },
       ariaLabel: `${readable(connection.evidence.status)} connection from ${readableName(nodeById.get(connection.source)?.name ?? connection.source)} to ${readableName(nodeById.get(connection.target)?.name ?? connection.target)}`,
@@ -957,9 +1037,18 @@ export function GraphView({
             {match ? ` · ${capabilityLabels[match.capability]}` : ""}
             {" · "}
             {readableProvider(node.provider)}
-            {node.region ? `, ${node.region}` : ", location not recorded"}
+            {node.region
+              ? `, ${node.region}`
+              : node.evidence.status === "proposed"
+                ? ""
+                : ", location not recorded"}
           </span>
         </p>
+        {node.evidence.status === "proposed" && (
+          <p className="part-why" dir="auto">
+            {node.evidence.source}
+          </p>
+        )}
         {onCorrect &&
           (correcting === node.id ? (
             <CorrectPart
@@ -1016,7 +1105,7 @@ export function GraphView({
           </div>
         )}
         <CorrectLinks
-          key={node.id}
+          key={`links ${node.id}`}
           node={node}
           graph={graphData}
           reading={links?.reading ?? []}
@@ -1033,7 +1122,9 @@ export function GraphView({
             ? ""
             : matched
               ? " It was matched from the original part."
-              : ` ${node.evidence.source}`}
+              : node.evidence.status === "proposed"
+                ? ""
+                : ` ${node.evidence.source}`}
         </p>
         {reading && (
           <div className="part-reading">
@@ -1222,6 +1313,7 @@ export function GraphView({
           <GraphCanvas
             nodes={flowNodes}
             edges={flowEdges}
+            areas={layout.areas}
             onSelect={selectNode}
             vertical={vertical}
             focusPath={focusPath?.path}

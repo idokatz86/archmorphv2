@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { AboutDesign, type DesignNotes, type Proposal } from "./AboutDesign";
 import {
   type Answer,
   type CompromiseData,
@@ -19,7 +20,13 @@ import {
   type TrafficData,
   tagInfo,
 } from "./answers";
-import { type CaptureKind, type CaptureMode, CaptureStep, detectKind } from "./CaptureStep";
+import {
+  type CaptureKind,
+  type CaptureMode,
+  CaptureStep,
+  detectKind,
+  isProse,
+} from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
 import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
 import {
@@ -96,7 +103,7 @@ type TestState = {
   failureType: "node" | "zone" | "region";
   failureValue: string;
 };
-type Operation = "capture" | "newer" | "morph" | "stress" | "ship" | "report";
+type Operation = "design" | "capture" | "newer" | "morph" | "stress" | "ship" | "report";
 const emptyRequest: RequestState = { loading: false, message: "" };
 const noCorrections: Corrections = {};
 const noLinks: LinkCorrections = {};
@@ -108,6 +115,7 @@ type Adopted = {
   captureMode: CaptureMode;
   draft: string;
   description: string;
+  proposal: Proposal | null;
   original: GraphData | null;
   corrections: Corrections;
   linkCorrections: LinkCorrections;
@@ -136,6 +144,9 @@ function failureMessage(status: number, detail: string) {
 export function App() {
   const [terraform, setTerraform] = useState("");
   const [captureKind, setCaptureKind] = useState<CaptureKind>("terraform");
+  const [proposal, setProposal] = useState<Proposal | null>(null);
+  /** The design before the last change that the person asked for. */
+  const [before, setBefore] = useState<{ proposal: Proposal; graph: GraphData } | null>(null);
   const [captureMode, setCaptureMode] = useState<CaptureMode>("auto");
   const [draft, setDraft] = useState("");
   const [description, setDescription] = useState("");
@@ -177,6 +188,7 @@ export function App() {
   const newerShownNow = useRef(false);
   const designFiles = useRef<{ save: () => void; open: () => void }>(null);
   const [requests, setRequests] = useState<Record<Operation, RequestState>>({
+    design: emptyRequest,
     capture: emptyRequest,
     newer: emptyRequest,
     morph: emptyRequest,
@@ -186,6 +198,7 @@ export function App() {
   });
   const [systemName, setSystemName] = useState("");
   const sequence = useRef<Record<Operation, number>>({
+    design: 0,
     capture: 0,
     newer: 0,
     morph: 0,
@@ -283,7 +296,7 @@ export function App() {
   function capture(example?: string) {
     const kind = example === undefined ? captureKind : "terraform";
     let body: unknown | Promise<unknown> = { files: { "main.tf": example ?? terraform } };
-    if (kind === "description") body = { text: description };
+    if (isProse(kind)) body = { text: description };
     if (kind === "diagram") {
       if (!diagram) return;
       body = new Promise((resolve, reject) => {
@@ -294,12 +307,16 @@ export function App() {
         reader.readAsDataURL(diagram);
       });
     }
-    void post<Capture>("capture", `/api/capture/${kind}`, body, "Capture complete.", (data) => {
-      invalidate("morph", "stress", "ship");
+    const path = kind === "design" ? "/api/design" : `/api/capture/${kind}`;
+    void post<Capture & { design?: DesignNotes }>("capture", path, body, "", (data) => {
+      invalidate("design", "morph", "stress", "ship");
+      setProposal(data.design ? { text: description, notes: data.design } : null);
+      setBefore(null);
       dropNewer();
       setOriginal({ nodes: data.nodes, connections: data.connections });
       resetCorrections();
-      setPanel(null);
+      // On a phone the panel would cover the picture that the person waits for.
+      setPanel(data.design && !window.matchMedia?.("(max-width: 700px)").matches ? "about" : null);
       setGraphRevision((revision) => revision + 1);
       setSelection(null);
       setWarnings(
@@ -313,6 +330,42 @@ export function App() {
       setFailureValue("");
       if (!data.nodes.some((node) => node.zones?.length)) setFailureType("node");
     });
+  }
+
+  /** Shows another design in place of this one. Everything that was made from it goes. */
+  function replaceDesign(next: Proposal, graph: GraphData, message: string) {
+    invalidate("design", "morph", "stress", "ship");
+    dropNewer();
+    setProposal(next);
+    setOriginal(graph);
+    resetCorrections();
+    setVariant(null);
+    setVersion("original");
+    clearTest();
+    setFailureValue("");
+    setSelection(null);
+    setGraphRevision((revision) => revision + 1);
+    setAnnouncement(({ count }) => ({ text: message, count: count + 1 }));
+  }
+
+  function changeDesign(change: string) {
+    if (!proposal || !corrected) return;
+    const earlier = { proposal, graph: corrected };
+    const body = { text: proposal.text, change, current: corrected };
+    void post<Capture & { design: DesignNotes }>("design", "/api/design", body, "", (data) => {
+      replaceDesign(
+        { text: proposal.text, notes: data.design },
+        { nodes: data.nodes, connections: data.connections },
+        "The design was changed.",
+      );
+      setBefore(earlier);
+    });
+  }
+
+  function goBackToDesign() {
+    if (!before) return;
+    replaceDesign(before.proposal, before.graph, "The earlier design is back.");
+    setBefore(null);
   }
 
   function morph() {
@@ -411,12 +464,11 @@ export function App() {
     setTerraform(design.terraform);
     setCaptureKind(design.captureKind ?? "terraform");
     const savedKind = design.captureKind ?? "terraform";
-    const savedDraft =
-      savedKind === "description"
-        ? (design.description ?? "")
-        : savedKind === "diagram"
-          ? ""
-          : design.terraform;
+    const savedDraft = isProse(savedKind)
+      ? (design.description ?? "")
+      : savedKind === "diagram"
+        ? ""
+        : design.terraform;
     setDraft(savedDraft);
     setCaptureMode(
       savedKind !== "diagram" && detectKind(savedDraft, savedKind) !== savedKind
@@ -424,6 +476,8 @@ export function App() {
         : "auto",
     );
     setDescription(design.description ?? "");
+    setProposal(design.proposal ?? null);
+    setBefore(null);
     setDiagram(null);
     setOriginal(design.original);
     resetCorrections(design.corrections, design.linkCorrections);
@@ -539,6 +593,7 @@ export function App() {
       captureMode,
       draft,
       description,
+      proposal,
       original,
       corrections,
       linkCorrections,
@@ -567,6 +622,8 @@ export function App() {
     setCaptureKind("terraform");
     setCaptureMode("auto");
     setDraft(newer.terraform);
+    setProposal(null);
+    setBefore(null);
     setOriginal(newer.graph);
     resetCorrections();
     setWarnings(newer.warnings);
@@ -596,6 +653,7 @@ export function App() {
     setCaptureMode(adopted.captureMode);
     setDraft(adopted.draft);
     setDescription(adopted.description);
+    setProposal(adopted.proposal);
     setOriginal(adopted.original);
     setCorrections(adopted.corrections);
     setLinkCorrections(adopted.linkCorrections);
@@ -774,6 +832,8 @@ export function App() {
     invalidate("capture", "morph", "stress", "ship");
     dropNewer();
     setOriginal(null);
+    setProposal(null);
+    setBefore(null);
     resetCorrections();
     setVariant(null);
     clearTest();
@@ -805,6 +865,7 @@ export function App() {
             terraform,
             captureKind,
             description,
+            proposal,
             original,
             corrections,
             linkCorrections,
@@ -833,8 +894,10 @@ export function App() {
             </button>
           </header>
           <div className="start-content">
-            <h1>What does your system look like?</h1>
-            <p>Show it. Then move it, break it and improve it before you build.</p>
+            <h1>What do you want to build?</h1>
+            <p>
+              Say it and get a design, or show the system you have. Then test it before you build.
+            </p>
             <CaptureStep
               key={graphRevision}
               kind={captureKind}
@@ -876,8 +939,8 @@ export function App() {
             />
           </div>
           <p className="start-note">
-            Pictures and descriptions are read by an AI model in Azure. Terraform is read without
-            AI. Archmorph stores nothing.
+            An AI model in Azure makes designs and reads pictures and descriptions. Terraform is
+            read without AI. Archmorph stores nothing.
           </p>
         </main>
       ) : (
@@ -892,6 +955,7 @@ export function App() {
             selectVersion(next);
           }}
           warningCount={warnings.length + uncertain.length}
+          hasDesign={!!proposal}
           onNew={() => startOver(true)}
           onOtherText={() => startOver(false)}
           onOpen={() => designFiles.current?.open()}
@@ -902,6 +966,18 @@ export function App() {
           onRedo={redo}
           panelContent={
             <>
+              {proposal && (
+                <div hidden={panel !== "about"}>
+                  <AboutDesign
+                    key={graphRevision}
+                    proposal={proposal}
+                    onChange={changeDesign}
+                    onCancel={() => invalidate("design")}
+                    onBack={before ? goBackToDesign : undefined}
+                    request={requests.design}
+                  />
+                </div>
+              )}
               <div hidden={panel !== "change"}>
                 <MorphStep
                   original={corrected}

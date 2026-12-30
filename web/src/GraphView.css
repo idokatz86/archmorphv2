@@ -795,6 +795,13 @@ p.part-product {
   visibility: visible;
   width: 12px;
   height: 12px;
+  opacity: 0;
+}
+.react-flow__node:hover .react-flow__handle.connectable,
+.react-flow__node.selected .react-flow__handle.connectable,
+.react-flow__node:focus-visible .react-flow__handle.connectable,
+.react-flow__handle.connectingfrom {
+  opacity: 1;
 }
 
 .correct-options label:has(input:checked) {
@@ -810,4 +817,52 @@ p.part-product {
 .part-reading p {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.react-flow__viewport-portal {
+  z-index: -1;
+}
+.graph-area {
+  position: absolute;
+  border: 1px solid var(--color-area-line);
+  border-radius: 20px;
+  background: var(--color-area);
+  pointer-events: none;
+}
+.graph-area span {
+  display: block;
+  overflow: hidden;
+  padding: 14px 22px 0;
+  color: var(--color-muted);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zoom-far .graph-area span {
+  font-size: 1.35rem;
+}
+
+/* A designed part has a name that says what it does, so it gets two lines. */
+.has-areas .graph-node-name {
+  display: -webkit-box;
+  line-height: 1.15;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.has-areas .graph-node-kind {
+  -webkit-line-clamp: 1;
+}
+.part-why {
+  margin: 12px 0 16px;
+  font-size: 1.0625rem;
+  line-height: 1.45;
+}
+.link-actions button {
+  min-height: 32px;
+  padding: 2px 10px;
+  font-size: 0.875rem;
+  font-weight: 600;
 }

@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "server/src/archmorph/catalog.json"
+PATTERNS = ROOT / "server/src/archmorph/patterns.json"
 EVIDENCE = ROOT / "evals/catalog/evidence.json"
 VENDORS = (
     "aws.amazon.com",
@@ -27,8 +28,14 @@ VENDORS = (
     "azure.microsoft.com",
     "cloud.google.com",
     "docs.cloud.google.com",
+    "docs.github.com",
     "mariadb.com",
 )
+
+
+def blocks(patterns: list[dict]) -> dict[str, tuple[list[str], list[str]]]:
+    """Return the rules and the sources of each building block that new designs use."""
+    return {f"block {block['id']}": (block["rules"], block["sources"]) for block in patterns}
 
 
 def comparisons(catalog: dict) -> dict[str, tuple[list[str], list[str]]]:
@@ -56,12 +63,12 @@ def stated_numbers(text: str) -> set[str]:
     return numbers(" ".join(re.findall(r"(?<![\w.])\d[\d.,]*(?!\w)", text)))
 
 
-def mismatches(catalog: dict, evidence: dict) -> list[str]:
+def mismatches(catalog: dict, evidence: dict, patterns: list[dict] | None = None) -> list[str]:
     """List comparisons that do not belong together with their evidence.
 
     The evidence repeats the text it proves, so a fact cannot change without its proof.
     """
-    found = comparisons(catalog)
+    found = comparisons(catalog) | blocks(patterns or [])
     problems = [
         f"{name}: evidence for something that is not in the catalog"
         for name in evidence.keys() - found.keys()
@@ -138,7 +145,9 @@ def main() -> int:
     parser.add_argument("--online", action="store_true", help="also look for each sentence")
     online = parser.parse_args().online
     evidence = json.loads(EVIDENCE.read_text())
-    problems = mismatches(json.loads(CATALOG.read_text()), evidence)
+    problems = mismatches(
+        json.loads(CATALOG.read_text()), evidence, json.loads(PATTERNS.read_text())
+    )
     if online:
         problems += outdated(evidence)
     print("\n".join(problems), end="\n" if problems else "")

@@ -30,7 +30,9 @@ def catalog(sources: list[str], text: list[str] = TEXT) -> dict:
 
 def test_real_catalog_and_evidence_belong_together() -> None:
     real = json.loads(check_sources.CATALOG.read_text())
-    assert check_sources.mismatches(real, json.loads(check_sources.EVIDENCE.read_text())) == []
+    evidence = json.loads(check_sources.EVIDENCE.read_text())
+    patterns = json.loads(check_sources.PATTERNS.read_text())
+    assert check_sources.mismatches(real, evidence, patterns) == []
 
 
 def test_complete_evidence_has_no_problem() -> None:

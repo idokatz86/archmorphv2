@@ -2,11 +2,11 @@
 
 **Drop in any architecture. Get a live model you can reshape, stress and ship.**
 
-> Early development. It runs on your computer, and a private preview runs in Azure. An AI model reads pictures and descriptions. Everything else is calculated from fixed rules.
+> Early development. It runs on your computer, and a private preview runs in Azure. An AI model reads pictures and descriptions, and proposes designs. Everything else is calculated from fixed rules.
 
 | Action | Works today | Planned |
 |---|---|---|
-| **Capture** | Terraform, a picture or a description to a typed graph, with the source of every fact | Repositories, PDF, regions from pictures |
+| **Capture** | Terraform, a picture or a description to a typed graph, with the source of every fact. Or say what you want and get a proposed design | Repositories, PDF, regions from pictures |
 | **Morph** | Move to AWS, Azure or GCP, make it ready to run AI agents, compare two versions | More services, serverless and cheaper variants |
 | **Stress** | What fails when a resource, zone or region is lost, what an attacker can reach, what does not grow with traffic | Cost targets |
 | **Ship** | Terraform starting point and a decision record. Save and open a design as a file | Checked Terraform, reports, pull requests |
@@ -30,11 +30,11 @@ cd server && uv run uvicorn archmorph.app:app --reload
 
 Open <http://localhost:8000>.
 
-Diagram and description capture use the `capture` model deployment through Entra
+Designing from a wish, and diagram and description capture, use the `capture` model deployment through Entra
 authentication. Set `ARCHMORPH_MODEL_ENDPOINT` to the Azure AI endpoint and
 provide an Azure identity with access to that deployment. [infra/README.md](infra/README.md) creates one, and
 [evals/live](evals/live/README.md) measures how well it reads. Without the endpoint,
-the rest of the server works but these capture routes return 503. They do not
+the rest of the server works but these routes return 503. They do not
 store inputs. Model output is checked against the catalog and graph limits.
 
 MCP clients can connect over Streamable HTTP at `http://localhost:8000/mcp`.

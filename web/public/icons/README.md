@@ -19,16 +19,19 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 
 | File | Product | Original |
 |---|---|---|
+| `aws/agentcore.svg` | Amazon Bedrock AgentCore Runtime | `Arch_Amazon-Bedrock-AgentCore_48.svg` |
 | `aws/api_gateway.svg` | Amazon API Gateway REST API | `Arch_Amazon-API-Gateway_48.svg` |
 | `aws/app_runner.svg` | AWS App Runner | `Arch_AWS-App-Runner_48.svg` |
 | `aws/appsync.svg` | AWS AppSync | `Arch_AWS-AppSync_48.svg` |
 | `aws/athena.svg` | Amazon Athena | `Arch_Amazon-Athena_48.svg` |
+| `aws/aws_network_firewall.svg` | AWS Network Firewall | `Arch_AWS-Network-Firewall_48.svg` |
 | `aws/backup.svg` | AWS Backup | `Arch_AWS-Backup_48.svg` |
 | `aws/batch.svg` | AWS Batch | `Arch_AWS-Batch_48.svg` |
 | `aws/bedrock.svg` | Amazon Bedrock | `Arch_Amazon-Bedrock_48.svg` |
 | `aws/block_storage.svg` | Amazon EBS | `Arch_Amazon-Elastic-Block-Store_48.svg` |
 | `aws/cdn.svg` | Amazon CloudFront | `Arch_Amazon-CloudFront_48.svg` |
 | `aws/certificate_manager.svg` | AWS Certificate Manager | `Arch_AWS-Certificate-Manager_48.svg` |
+| `aws/cloudformation.svg` | AWS CloudFormation | `Arch_AWS-CloudFormation_48.svg` |
 | `aws/cloudtrail.svg` | AWS CloudTrail | `Arch_AWS-CloudTrail_48.svg` |
 | `aws/codebuild.svg` | AWS CodeBuild | `Arch_AWS-CodeBuild_48.svg` |
 | `aws/codepipeline.svg` | AWS CodePipeline | `Arch_AWS-CodePipeline_48.svg` |
@@ -83,7 +86,6 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 | `aws/waf.svg` | AWS WAF | `Arch_AWS-WAF_48.svg` |
 | `aws/workload_identity.svg` | AWS IAM role | `Res_AWS-Identity-Access-Management_Role_48.svg` |
 | `azure/ai_search.svg` | Azure AI Search | `10044-icon-service-Cognitive-Search.svg` |
-| `azure/ai_services.svg` | Azure AI services | `10162-icon-service-Cognitive-Services.svg` |
 | `azure/api_gateway.svg` | Azure API Management | `10042-icon-service-API-Management-Services.svg` |
 | `azure/app_configuration.svg` | Azure App Configuration | `10219-icon-service-App-Configuration.svg` |
 | `azure/app_service.svg` | Azure App Service | `10035-icon-service-App-Services.svg` |
@@ -100,6 +102,7 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 | `azure/data_factory.svg` | Azure Data Factory | `10126-icon-service-Data-Factories.svg` |
 | `azure/data_warehouse.svg` | Azure Synapse dedicated SQL pool | `00036-icon-service-SQL-Data-Warehouses.svg` |
 | `azure/databricks.svg` | Azure Databricks | `10787-icon-service-Azure-Databricks.svg` |
+| `azure/dns_private_resolver.svg` | Azure DNS Private Resolver | `02882-icon-service-DNS-Private-Resolver.svg` |
 | `azure/dns_zone.svg` | Azure DNS zone | `10064-icon-service-DNS-Zones.svg` |
 | `azure/encryption_key.svg` | Azure Key Vault key | `10245-icon-service-Key-Vaults.svg` |
 | `azure/event_grid.svg` | Azure Event Grid | `10206-icon-service-Event-Grid-Topics.svg` |
@@ -107,7 +110,11 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 | `azure/expressroute.svg` | Azure ExpressRoute | `10079-icon-service-ExpressRoute-Circuits.svg` |
 | `azure/file_storage.svg` | Azure Files | `10838-icon-service-Storage-Azure-Files.svg` |
 | `azure/firewall.svg` | Azure Firewall | `10084-icon-service-Firewalls.svg` |
+| `azure/foundry.svg` | Microsoft Foundry | `035746832-icon-service-AI-Foundry.svg` |
+| `azure/foundry_models.svg` | Microsoft Foundry model | `038470614-icon-service-Foundry-Models.svg` |
+| `azure/foundry_project.svg` | Microsoft Foundry project | `036509415-icon-service-Foundry-Project.svg` |
 | `azure/function.svg` | Azure Functions | `10029-icon-service-Function-Apps.svg` |
+| `azure/gateway_connection.svg` | Azure VPN or ExpressRoute connection | `10081-icon-service-Connections.svg` |
 | `azure/in_memory_cache.svg` | Azure Managed Redis | `03675-icon-service-Azure-Managed-Redis.svg` |
 | `azure/key_value_database.svg` | Azure Cosmos DB for NoSQL | `10121-icon-service-Azure-Cosmos-DB.svg` |
 | `azure/load_balancer.svg` | Azure Load Balancer | `10062-icon-service-Load-Balancers.svg` |
@@ -122,12 +129,14 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 | `azure/object_storage.svg` | Azure Blob Storage | `10780-icon-service-Blob-Block.svg` |
 | `azure/postgresql_database.svg` | Azure Database for PostgreSQL Flexible Server | `10131-icon-service-Azure-Database-PostgreSQL-Server.svg` |
 | `azure/private_endpoint.svg` | Azure Private Endpoint | `02579-icon-service-Private-Endpoints.svg` |
+| `azure/private_link.svg` | Azure Monitor Private Link Scope | `00427-icon-service-Private-Link.svg` |
 | `azure/public_ip.svg` | Azure public IP address | `10069-icon-service-Public-IP-Addresses.svg` |
 | `azure/publish_subscribe_topic.svg` | Azure Service Bus topics | `10836-icon-service-Azure-Service-Bus.svg` |
 | `azure/queue.svg` | Azure Service Bus queues | `10836-icon-service-Azure-Service-Bus.svg` |
 | `azure/queue_storage.svg` | Azure Queue Storage | `10840-icon-service-Storage-Queue.svg` |
 | `azure/recovery_services.svg` | Azure Recovery Services vault | `00017-icon-service-Recovery-Services-Vaults.svg` |
 | `azure/resource_group.svg` | Azure resource group | `10007-icon-service-Resource-Groups.svg` |
+| `azure/route_table.svg` | Azure route table | `10082-icon-service-Route-Tables.svg` |
 | `azure/secret_store.svg` | Azure Key Vault | `10245-icon-service-Key-Vaults.svg` |
 | `azure/serverless_container.svg` | Azure Container Apps | `02884-icon-service-Worker-Container-App.svg` |
 | `azure/signalr.svg` | Azure SignalR Service | `10052-icon-service-SignalR.svg` |
@@ -145,6 +154,7 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 | `azure/vm_scale_set.svg` | Azure Virtual Machine Scale Sets | `10034-icon-service-VM-Scale-Sets.svg` |
 | `azure/waf.svg` | Azure Web Application Firewall policy | `10362-icon-service-Web-Application-Firewall-Policies(WAF).svg` |
 | `azure/workload_identity.svg` | Azure user-assigned managed identity | `10227-icon-service-Managed-Identities.svg` |
+| `gcp/agents.svg` | Agent Gateway | `Agents-512-color.svg` |
 | `gcp/alloydb.svg` | AlloyDB for PostgreSQL | `AlloyDB-512-color.svg` |
 | `gcp/api_gateway.svg` | API Gateway | `cloud_api_gateway.svg` |
 | `gcp/apigee.svg` | Apigee | `Apigee-512-color-rgb.svg` |
@@ -154,6 +164,7 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 | `gcp/cdn.svg` | Cloud CDN | `cloud_cdn.svg` |
 | `gcp/cloud_armor.svg` | Google Cloud Armor | `cloud_armor.svg` |
 | `gcp/cloud_build.svg` | Cloud Build | `cloud_build.svg` |
+| `gcp/cloud_interconnect.svg` | Cloud Interconnect | `cloud_interconnect.svg` |
 | `gcp/cloud_monitoring.svg` | Cloud Monitoring | `cloud_monitoring.svg` |
 | `gcp/cloud_router.svg` | Cloud Router | `cloud_router.svg` |
 | `gcp/cloud_scheduler.svg` | Cloud Scheduler | `cloud_scheduler.svg` |
@@ -174,12 +185,16 @@ Where a product has no icon of its own, the icon of the service it belongs to is
 | `gcp/log_store.svg` | Cloud Logging bucket | `cloud_logging.svg` |
 | `gcp/managed_kubernetes.svg` | Google Kubernetes Engine | `GKE-512-color.svg` |
 | `gcp/nat_gateway.svg` | Cloud NAT | `cloud_nat.svg` |
+| `gcp/network_connectivity_center.svg` | Network Connectivity Center | `network_connectivity_center.svg` |
 | `gcp/network_firewall.svg` | VPC firewall | `cloud_firewall_rules.svg` |
+| `gcp/network_security.svg` | Secure Web Proxy | `network_security.svg` |
 | `gcp/object_storage.svg` | Cloud Storage | `Cloud_Storage-512-color.svg` |
 | `gcp/postgresql_database.svg` | Cloud SQL for PostgreSQL | `CloudSQL-512-color.svg` |
+| `gcp/private_service_connect.svg` | Private Service Connect | `private_service_connect.svg` |
 | `gcp/publish_subscribe_topic.svg` | Pub/Sub | `pubsub.svg` |
 | `gcp/queue.svg` | Cloud Tasks | `cloud_tasks.svg` |
 | `gcp/secret_store.svg` | Secret Manager | `secret_manager.svg` |
+| `gcp/security.svg` | VPC Service Controls | `security.svg` |
 | `gcp/serverless_container.svg` | Cloud Run | `CloudRun-512-color-rgb.svg` |
 | `gcp/spanner.svg` | Spanner | `CloudSpanner-512-color.svg` |
 | `gcp/subnet.svg` | VPC subnetwork | `virtual_private_cloud.svg` |

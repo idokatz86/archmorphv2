@@ -108,7 +108,8 @@ def product_name(node: Node) -> str | None:
             return product.name
     match = resolve_terraform_type(node.kind)
     if match is None:
-        return None
+        own = (own.name for own in catalog.own_types if own.terraform_type == node.kind)
+        return next(own, None)
     capability, cloud = match
     written = _written_engine(node)
     if capability.name != "postgresql_database" or not written or cloud == "azure":

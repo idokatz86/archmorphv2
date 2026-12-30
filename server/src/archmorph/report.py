@@ -288,6 +288,9 @@ class _Writer:
         """Return the points to show and how many there are, also those that are not shown."""
         nodes, cite = self.graph.nodes, self.sources.cite
         items = []
+        if ids := [n.id for n in nodes if n.evidence.status == "proposed"]:
+            parts = _count(len(ids), "part is a proposal", "parts are a proposal")
+            items.append(f"{parts} and may not exist yet. A person should decide on each of them.")
         if ids := [n.id for n in nodes if not product_name(n) and not helper_note(n.kind)]:
             items.append(f"The app does not know the type of {self.names(ids)}.")
         if ids := [n.id for n in nodes if engine_is_missing(n)]:
@@ -348,7 +351,12 @@ class _Writer:
         return items, total
 
 
-_READ = {"observed": "Read", "inferred": "Worked out", "stated": "Stated by a person"}
+_READ = {
+    "observed": "Read",
+    "inferred": "Worked out",
+    "stated": "Stated by a person",
+    "proposed": "Proposed",
+}
 _SETTINGS = {
     "inbound_rule": "firewall rules",
     "public_access": "public access",

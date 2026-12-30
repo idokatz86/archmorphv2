@@ -120,6 +120,20 @@ def test_unsupported_nodes_and_only_used_providers() -> None:
     assert "TODO" in result.files["decision.md"]
 
 
+def test_products_without_a_comparison_and_parts_outside_the_cloud() -> None:
+    proposed = node("a", "Tunnel", "azurerm_virtual_network_gateway", "azure") | {
+        "evidence": {"source": "Reach the site.\nresource", "status": "proposed"}
+    }
+    graph = Graph.model_validate(
+        {"nodes": [proposed, node("b", "Office", "archmorph_on_premises", "other")]}
+        | {"connections": []}
+    )
+    files = ship_graph(graph).files
+    assert list(loads(files["main.tf"])["resource"][0]) == ["azurerm_virtual_network_gateway"]
+    assert "# Why: Reach the site.\\nresource" in files["main.tf"]
+    assert "- b: In your data centre" in files["decision.md"]
+
+
 def test_names_are_valid_unique_and_order_independent() -> None:
     nodes = [
         node("1", "123", "aws_instance", "aws"),

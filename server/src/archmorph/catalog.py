@@ -188,10 +188,21 @@ class Helper(CatalogModel):
     terraform_types: list[str] = Field(min_length=1)
 
 
+class OwnType(CatalogModel):
+    """A part that no cloud provider has a type for, such as a system in a company's building."""
+
+    terraform_type: str = Field(pattern=r"^archmorph_[a-z_]+$")
+    name: str = Field(min_length=1)
+    kind: Literal["runs", "data", "messages", "connects", "protects", "other"]
+    for_design: bool = Field(description="True when a new design may use it.")
+    when_moved: str = Field(min_length=1)
+
+
 class Catalog(CatalogModel):
     last_verified: date
     capabilities: list[Capability]
     helpers: list[Helper]
+    own_types: list[OwnType]
     databases: Databases
     products: list[Product]
 
@@ -224,7 +235,9 @@ class Catalog(CatalogModel):
 catalog = Catalog.model_validate_json(Path(__file__).with_name("catalog.json").read_text())
 
 
-_HELPERS = {item: helper.note for helper in catalog.helpers for item in helper.terraform_types}
+_HELPERS = {item: helper.note for helper in catalog.helpers for item in helper.terraform_types} | {
+    own.terraform_type: own.when_moved for own in catalog.own_types
+}
 
 
 def helper_note(terraform_type: str) -> str | None:

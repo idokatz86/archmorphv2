@@ -268,7 +268,7 @@ test("reads descriptions and diagrams, handles 503 and cancellation, and saves w
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/");
   await page.getByRole("textbox", { name: "Terraform" }).fill("A small system");
-  await expect(page.getByText("Reading this as a description.")).toBeVisible();
+  await expect(page.getByText("Reading this as a description of what you have.")).toBeVisible();
   await page.getByRole("button", { name: "Show my system" }).click();
   await expect(page.getByRole("alert")).toContainText("Model is not set up.");
   await expect(page.getByLabel("Description")).toHaveValue("A small system");
@@ -342,7 +342,7 @@ test("the homepage starts with an architecture input", async ({ page }) => {
   await page.goto("/");
 
   await expect(
-    page.getByRole("heading", { level: 1, name: "What does your system look like?" }),
+    page.getByRole("heading", { level: 1, name: "What do you want to build?" }),
   ).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Terraform" })).toBeVisible();
   await expect(page.getByText(/Reading this as/)).toHaveCount(0);
@@ -1915,3 +1915,86 @@ resource "aws_instance" "app" {
     "true",
   );
 });
+
+for (const width of [1280, 390]) {
+  test(`a wish becomes a design that can be changed at ${width} pixels`, async ({ page }) => {
+    const part = (id: string, kind: string, area: string) => ({
+      id,
+      name: id,
+      kind,
+      provider: kind.startsWith("azurerm_") ? "azure" : "other",
+      region: null,
+      zones: [],
+      area,
+      evidence: { source: `Why ${id} is here`, status: "proposed" },
+    });
+    const link = (source: string, target: string) => ({
+      id: `${source}-${target}`,
+      source,
+      target,
+      kind: "sends_to",
+      kind_status: "proposed",
+      evidence: { source: "Calls", status: "proposed" },
+    });
+    const answer = (chosen: string) => ({
+      nodes: [
+        part("Agents", "azurerm_cognitive_account_project", "Agent platform"),
+        part("Gateway", "azurerm_api_management", "Agent platform"),
+        part(chosen, "azurerm_virtual_network_gateway", "Network"),
+        part("Company tools", "archmorph_on_premises", "Company data centre"),
+      ],
+      connections: [
+        link("Agents", "Gateway"),
+        link("Gateway", chosen),
+        link(chosen, "Company tools"),
+      ],
+      warnings: [],
+      design: {
+        title: "Agent factory",
+        summary: "Agents reach company tools through a gateway.",
+        assumptions: ["One region."],
+        questions: [{ question: "Which link?", options: ["VPN", "ExpressRoute"], chosen }],
+      },
+    });
+    const requests: { change?: string; current?: { nodes: unknown[] } }[] = [];
+    await page.route("**/api/design", async (route) => {
+      requests.push(route.request().postDataJSON());
+      await route.fulfill({ json: answer(requests.length === 1 ? "VPN" : "ExpressRoute") });
+    });
+    page.on("dialog", (dialog) => dialog.accept());
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/");
+    await page.getByRole("textbox", { name: "Terraform" }).fill("Create an agent factory on Azure");
+    await page.getByRole("button", { name: "Design it", exact: true }).click();
+    const card = (name: string) => page.locator(".react-flow__node").filter({ hasText: name });
+    await expect(card("Company tools")).toBeVisible();
+    const tools = page.getByRole("navigation", { name: "System tools" });
+    const about = page.getByRole("heading", { name: "Agent factory" });
+    if (width === 390) {
+      await expect(about).toBeHidden();
+      await tools.getByRole("button", { name: "Design" }).click();
+    }
+    await expect(about).toBeVisible();
+    // The whole picture is shown beside the panel, below the menu.
+    if (width === 1280) {
+      const panel = await page.locator(".workspace-panel").boundingBox();
+      for (const area of await page.locator(".graph-area").all()) {
+        await expect(async () => {
+          const box = await area.boundingBox();
+          expect(box?.x).toBeGreaterThanOrEqual(0);
+          expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(panel?.x ?? 0);
+        }).toPass();
+      }
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    await page.getByRole("radio", { name: "ExpressRoute" }).check();
+    await page.getByRole("button", { name: "Change the design" }).click();
+    await expect(card("ExpressRoute")).toHaveCount(1);
+    expect(requests[1]?.change).toBe("Which link? ExpressRoute");
+    expect(requests[1]?.current?.nodes).toHaveLength(4);
+    if (width === 390) await tools.getByRole("button", { name: "Design" }).click();
+    await page.getByRole("button", { name: "Go back to the design before" }).click();
+    await expect(card("VPN")).toHaveCount(1);
+  });
+}

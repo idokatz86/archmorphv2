@@ -1,0 +1,197 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import openai
+import pytest
+from fastapi.testclient import TestClient
+
+from archmorph import models
+from archmorph.app import create_app
+from archmorph.design import MAX_CURRENT, MAX_PARTS, PATTERNS, clouds_in, types_for
+
+WISH = "Create an agent factory on Azure with a connection to our data centre"
+
+
+def part(key: str, kind: str, **fields: Any) -> dict[str, Any]:
+    name = key.replace("-", " ").capitalize()
+    return (
+        {"id": key, "name": name, "type": kind, "area": "Network", "region": None}
+        | {"reason": f"The system needs {key}."}
+        | fields
+    )
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> TestClient:
+    return TestClient(create_app(tmp_path / "missing"))
+
+
+@pytest.fixture
+def answer() -> dict[str, Any]:
+    return {
+        "title": "Agent platform",
+        "summary": "Agents reach company tools through a gateway.",
+        "parts": [
+            part("a", "azurerm_api_management", name="Agent gateway"),
+            part("b", "archmorph_on_premises", name="Company tools", area="Company data centre"),
+        ],
+        "links": [
+            {"source": "a", "target": "b", "kind": "sends_to", "reason": "Calls to tools"},
+            {"source": "a", "target": "b", "kind": "sends_to", "reason": "The same again"},
+            {"source": "a", "target": "a", "kind": "needs", "reason": "Itself"},
+            {"source": "a", "target": "missing", "kind": "needs", "reason": "Not there"},
+        ],
+        "assumptions": ["One region."],
+        "questions": [
+            {"question": "Which link?", "options": ["VPN", "ExpressRoute"], "chosen": "VPN"},
+            {"question": "No choice?", "options": ["Yes"], "chosen": "Yes"},
+            {"question": "Which size?", "options": ["Small", "Large"], "chosen": "Other"},
+        ],
+    }
+
+
+@pytest.fixture
+def calls(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]) -> list[SimpleNamespace]:
+    made: list[SimpleNamespace] = []
+
+    def read(role: str, instructions: str, content: Any, schema: Any) -> str:
+        text = content[0]["text"]
+        made.append(SimpleNamespace(role=role, instructions=instructions, text=text, schema=schema))
+        return json.dumps(answer)
+
+    monkeypatch.setattr(models, "read", read)
+    return made
+
+
+def test_a_wish_becomes_a_design_that_is_marked_as_a_proposal(
+    client: TestClient, calls: list[SimpleNamespace]
+) -> None:
+    response = client.post("/api/design", json={"text": WISH})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [(n["id"], n["kind"], n["provider"], n["area"]) for n in body["nodes"]] == [
+        ("agent-gateway", "azurerm_api_management", "azure", "Network"),
+        ("company-tools", "archmorph_on_premises", "other", "Company data centre"),
+    ]
+    assert {n["evidence"]["status"] for n in body["nodes"]} == {"proposed"}
+    # The same link twice, a link to itself and a link to nothing are left out.
+    [link] = body["connections"]
+    assert (link["source"], link["target"]) == ("agent-gateway", "company-tools")
+    assert (link["kind"], link["kind_status"]) == ("sends_to", "proposed")
+    # A question needs two options, and one of them must be what the design does now.
+    assert [q["question"] for q in body["design"]["questions"]] == ["Which link?"]
+    assert calls[0].role == "design"
+    for path in ("/api/ship", "/api/report"):
+        graph = {"nodes": body["nodes"], "connections": body["connections"]}
+        assert client.post(path, json={"graph": graph}).status_code == 200
+
+
+def test_the_model_only_gets_types_and_building_blocks_of_the_named_cloud(
+    client: TestClient, calls: list[SimpleNamespace]
+) -> None:
+    client.post("/api/design", json={"text": "Create an agent platform on AWS"})
+
+    types = calls[0].schema["$defs"]["ModelPart"]["properties"]["type"]["enum"]
+    assert "aws_lambda_function" in types and "archmorph_on_premises" in types
+    assert not [kind for kind in types if kind.startswith(("azurerm_", "google_"))]
+    titles = {p.title for p in PATTERNS if p.cloud == "aws"}
+    assert all(title in calls[0].instructions for title in titles)
+    assert not [p.title for p in PATTERNS if p.cloud == "gcp" and p.title in calls[0].instructions]
+
+
+@pytest.mark.parametrize(
+    ("text", "clouds"),
+    [
+        ("an agent platform", ["azure"]),
+        ("Move from AWS to Google Cloud", ["aws", "gcp"]),
+        ("לתכנן מערכת ב-Azure", ["azure"]),
+        ("a lawsuit tracker", ["azure"]),
+    ],
+)
+def test_clouds_in_a_wish(text: str, clouds: list[str]) -> None:
+    assert clouds_in(text) == clouds
+
+
+def test_a_change_sends_the_current_design_and_keeps_its_clouds(
+    client: TestClient, calls: list[SimpleNamespace]
+) -> None:
+    current = client.post("/api/design", json={"text": WISH}).json()
+    graph = {"nodes": current["nodes"], "connections": current["connections"]}
+    body = {"text": "A platform on AWS", "change": "Use ExpressRoute", "current": graph}
+
+    assert client.post("/api/design", json=body).status_code == 200
+    assert "agent-gateway" in calls[1].text and "Use ExpressRoute" in calls[1].text
+    assert (
+        "azurerm_api_management"
+        in calls[1].schema["$defs"]["ModelPart"]["properties"]["type"]["enum"]
+    )
+
+    graph["nodes"] = [current["nodes"][0] | {"id": f"n{i}"} for i in range(MAX_CURRENT + 1)]
+    graph["connections"] = []
+    assert client.post("/api/design", json=body).status_code == 422
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("parts", "status"),
+    [
+        ([], 422),
+        ([part("a", "aws_lambda_function")], 503),
+        ([part("a", "azurerm_key_vault"), part("a", "azurerm_key_vault")], 503),
+        ([part(f"p{i}", "azurerm_key_vault") for i in range(MAX_PARTS + 1)], 503),
+        ([part("a", "azurerm_key_vault", reason=" ")], 503),
+    ],
+)
+def test_answers_that_are_no_design(
+    client: TestClient,
+    calls: list[SimpleNamespace],
+    answer: dict[str, Any],
+    parts: list[dict[str, Any]],
+    status: int,
+) -> None:
+    answer["parts"] = parts
+    assert client.post("/api/design", json={"text": WISH}).status_code == status
+
+
+def test_text_that_the_safety_filter_blocks_says_so(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(**_: Any) -> None:
+        request = httpx.Request("POST", "https://example.com")
+        raise openai.BadRequestError(
+            "blocked",
+            response=httpx.Response(400, request=request),
+            body={"code": "content_filter"},
+        )
+
+    class FakeOpenAI:
+        def __init__(self, **_: Any) -> None:
+            self.responses = SimpleNamespace(create=refuse)
+
+        def __enter__(self) -> FakeOpenAI:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+    monkeypatch.setenv("ARCHMORPH_MODEL_ENDPOINT", "https://example.com")
+    monkeypatch.setattr(models, "OpenAI", FakeOpenAI)
+    monkeypatch.setattr(models, "token_provider", lambda: lambda: "token")
+
+    response = client.post("/api/design", json={"text": WISH})
+
+    assert response.status_code == 422
+    assert "safety filter" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("pattern", PATTERNS, ids=lambda pattern: pattern.id)
+def test_building_blocks_only_use_types_that_a_design_may_use(pattern: Any) -> None:
+    names = {item.name for item in pattern.parts}
+
+    assert {item.type for item in pattern.parts} <= set(types_for([pattern.cloud]))
+    assert {end for link in pattern.links for end in (link[0], link[2])} <= names
+    assert all(q.default in q.options for q in pattern.questions)

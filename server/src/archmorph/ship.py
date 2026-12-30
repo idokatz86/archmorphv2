@@ -8,7 +8,7 @@ from datetime import date
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from archmorph.catalog import Cloud, resolve_terraform_type
+from archmorph.catalog import Cloud, catalog, resolve_terraform_type
 from archmorph.graph import Graph
 
 router = APIRouter(prefix="/api/ship", tags=["ship"])
@@ -85,6 +85,10 @@ def ship_graph(graph: Graph) -> ShipResult:
     names: set[str] = set()
     next_suffix: dict[str, int] = {}
     providers: set[Cloud] = set()
+    own_names = {own.terraform_type: own.name for own in catalog.own_types}
+    product_clouds = {
+        kind: item.cloud for item in catalog.products for kind in item.terraform_types
+    }
 
     for node in nodes:
         match = resolve_terraform_type(node.kind)
@@ -97,14 +101,20 @@ def ship_graph(graph: Graph) -> ShipResult:
         evidence = f"{node.evidence.status}, source: {_markdown(node.evidence.source)}"
         decisions.append(f"- Node: {details}. Evidence: {evidence}.")
 
-        if match is None:
+        if node.kind in own_names:
+            unsupported.append(f"- {_markdown(node.id)}: {own_names[node.kind]}")
+            open_decisions.append(
+                f"- TODO: agree who provides {_markdown(node.id)}. It is not in main.tf."
+            )
+            continue
+        cloud = match[1] if match else product_clouds.get(node.kind)
+        if cloud is None:
             unsupported.append(f"- {_markdown(node.id)}: {_markdown(node.kind)}")
             open_decisions.append(f"- TODO: choose a supported resource for {_markdown(node.id)}.")
             continue
 
-        capability, cloud = match
         providers.add(cloud)
-        if capability.name == "postgresql_database" and node.evidence.status == "inferred":
+        if match and match[0].name == "postgresql_database" and node.evidence.status == "inferred":
             engines = [s.value for s in node.settings or [] if s.name == "engine"]
             is_mysql = node.kind == "azurerm_mysql_flexible_server" or "mysql" in engines
             open_decisions.append(
@@ -129,6 +139,11 @@ def ship_graph(graph: Graph) -> ShipResult:
             [
                 "",
                 f"# Node ID: {json.dumps(node.id, ensure_ascii=True)}",
+                *(
+                    [f"# Why: {visible(node.evidence.source)}"]
+                    if node.evidence.status == "proposed"
+                    else []
+                ),
                 f'resource "{node.kind}" "{name}" {{',
                 "  # TODO: add required resource settings and configure location.",
                 "}",
