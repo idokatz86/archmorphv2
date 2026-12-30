@@ -13,6 +13,7 @@ import {
   linkCause,
   linkEffect,
   linkKind,
+  linkLimitProblem,
   linkMeanings,
   linkProblem,
   linkSentence,
@@ -171,7 +172,9 @@ export function CorrectLinks({
   function restore(linkId: string, link: LinkCorrection) {
     const back = { source: link.source, target: link.target, kind: link.kind };
     const fromReading = back.source === back.target && readById.has(linkId);
-    const refused = !fromReading && linkProblem(graph, { id: linkId, ...back }, name);
+    const refused = fromReading
+      ? linkLimitProblem(graph, linkId)
+      : linkProblem(graph, { id: linkId, ...back }, name);
     if (refused) {
       setProblem({ id: linkId, text: refused });
       return;

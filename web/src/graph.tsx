@@ -540,7 +540,7 @@ export function isLinkCorrections(
         connection.source === link.source &&
         connection.target === link.target,
     );
-  return Object.entries(value).every(
+  const valid = Object.entries(value).every(
     ([id, link]) =>
       // The ID of a link that was read is kept as it was read; only added IDs are limited.
       (readIds.has(id) || (!!id.trim() && id.length <= 200)) &&
@@ -555,7 +555,22 @@ export function isLinkCorrections(
       connectionKinds.includes(link.kind as ConnectionKind) &&
       (link.removed === undefined || typeof link.removed === "boolean"),
   );
+  if (!valid || !graph) return valid;
+  const links = value as LinkCorrections;
+  const connections = correctLinks(graph.connections, links);
+  // The corrections may not bring a design over the limit, nor link the same two parts twice.
+  if (connections.length > Math.max(MAX_LINKS, graph.connections.length)) return false;
+  const pairs = new Map<string, number>();
+  const pair = (link: LinkEnds) => JSON.stringify([link.source, link.target]);
+  for (const connection of connections)
+    pairs.set(pair(connection), (pairs.get(pair(connection)) ?? 0) + 1);
+  return connections.every(
+    (connection) => !Object.hasOwn(links, connection.id) || pairs.get(pair(connection)) === 1,
+  );
 }
+
+/** The most links a design may have, as the server allows. */
+export const MAX_LINKS = 5_000;
 
 /** The kind of a link. A design without kinds means `needs`. */
 export function linkKind(link: { kind?: ConnectionKind }): ConnectionKind {
@@ -635,12 +650,21 @@ export function linkProblem(
   name: (id: string) => string,
 ) {
   if (link.source === link.target) return "A part cannot be linked to itself.";
+  const full = linkLimitProblem(graph, link.id);
+  if (full) return full;
   const same = graph.connections.find(
     (other) => other.id !== link.id && other.source === link.source && other.target === link.target,
   );
   if (same)
     return `${name(link.source)} is already linked to ${name(link.target)}. Change what that link means instead.`;
   return "";
+}
+
+/** Why a link that is not in the graph yet cannot be added or restored, or nothing. */
+export function linkLimitProblem(graph: GraphData, id?: string) {
+  if (id && graph.connections.some((connection) => connection.id === id)) return "";
+  if (graph.connections.length < MAX_LINKS) return "";
+  return `A design can have at most ${MAX_LINKS.toLocaleString("en-US")} links. Remove one first.`;
 }
 
 /** A new ID for a link that the person adds, unique among the parts and links. */

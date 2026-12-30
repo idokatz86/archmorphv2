@@ -11,6 +11,7 @@ import {
   linkEffect,
   linkProblem,
   linkSentence,
+  MAX_LINKS,
 } from "./graph";
 
 afterEach(() => {
@@ -390,4 +391,65 @@ test("a part with the ID other is named apart from the part not yet chosen", () 
   expect(screen.getByLabelText("Shop cannot work without the other part")).toBeTruthy();
   fireEvent.click(screen.getByLabelText("From the other part to Shop"));
   expect(screen.getByLabelText("the other part cannot work without Shop")).toBeTruthy();
+});
+
+test("a saved design whose corrections link the same two parts twice does not open", () => {
+  const twice = { c1: { source: "door", target: "shop", kind: "needs" } } as const;
+  expect(isLinkCorrections(twice, reading)).toBe(false);
+  const added = {
+    "link-added-1": { source: "door", target: "orders", kind: "needs" },
+    "link-added-2": { source: "door", target: "orders", kind: "sends_to" },
+  } as const;
+  expect(isLinkCorrections(added, reading)).toBe(false);
+  expect(
+    isLinkCorrections(
+      { ...twice, c2: { source: "door", target: "shop", kind: "sends_to", removed: true } },
+      reading,
+    ),
+  ).toBe(true);
+});
+
+test("a full design refuses an added or restored link but allows corrections", () => {
+  const full: GraphData = {
+    ...reading,
+    connections: [
+      ...reading.connections,
+      ...Array.from({ length: MAX_LINKS - reading.connections.length }, (_, index) => ({
+        id: `extra-${index}`,
+        source: "odd",
+        target: "subnet",
+        evidence: read,
+      })),
+    ],
+  };
+  const limit = "A design can have at most 5,000 links. Remove one first.";
+  expect(linkProblem(full, { source: "door", target: "orders" }, name)).toBe(limit);
+  expect(linkProblem(full, { id: "c1", source: "orders", target: "shop" }, name)).toBe("");
+  const added = { "link-added-1": { source: "door", target: "orders", kind: "needs" } } as const;
+  expect(isLinkCorrections(added, full)).toBe(false);
+  const swapped = {
+    ...added,
+    c2: { source: "door", target: "shop", kind: "sends_to", removed: true },
+  } as const;
+  expect(isLinkCorrections(swapped, full)).toBe(true);
+
+  const onChange = vi.fn();
+  const links: LinkCorrections = {
+    c2: { source: "door", target: "shop", kind: "sends_to", removed: true },
+    "link-added-1": { source: "door", target: "orders", kind: "needs" },
+  };
+  render(
+    <CorrectLinks
+      node={reading.nodes[0]!}
+      graph={applyCorrections(full, {}, links)}
+      reading={full.connections}
+      corrections={links}
+      name={name}
+      onChange={onChange}
+    />,
+  );
+  const removed = screen.getByRole("list", { name: "Removed links" });
+  fireEvent.click(within(removed).getByRole("button", { name: "Restore" }));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toBe(limit);
 });
