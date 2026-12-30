@@ -85,7 +85,17 @@ class CanvasBoundary extends Component<
 }
 
 type Capture = GraphData & { warnings: string[] };
-type Newer = { graph: GraphData; warnings: string[] };
+/** Newer Terraform files as they were read, so using them keeps the text and the graph together. */
+type Newer = { graph: GraphData; warnings: string[]; terraform: string };
+/** A test answer and the question it answers. */
+type TestState = {
+  question: Question;
+  multiplier: string;
+  stress: Answer | null;
+  testStage: TestStage;
+  failureType: "node" | "zone" | "region";
+  failureValue: string;
+};
 type Operation = "capture" | "newer" | "morph" | "stress" | "ship" | "report";
 const emptyRequest: RequestState = { loading: false, message: "" };
 const noCorrections: Corrections = {};
@@ -106,10 +116,7 @@ type Adopted = {
   variant: MorphResult | null;
   variantDescription: string;
   version: "original" | "variant";
-  stress: Answer | null;
-  testStage: TestStage;
-  failureType: "node" | "zone" | "region";
-  failureValue: string;
+  test: TestState;
   newer: Newer;
   newerTerraform: string;
 };
@@ -164,6 +171,10 @@ export function App() {
   const [newerShown, setNewerShown] = useState(false);
   const [newerRevision, setNewerRevision] = useState(0);
   const [adopted, setAdopted] = useState<Adopted | null>(null);
+  // The test answer of the design while newer files are shown, given back when it is shown again.
+  const [beforeNewer, setBeforeNewer] = useState<TestState | null>(null);
+  // Read when newer files arrive, because the version shown may have changed during the read.
+  const newerShownNow = useRef(false);
   const designFiles = useRef<{ save: () => void; open: () => void }>(null);
   const [requests, setRequests] = useState<Record<Operation, RequestState>>({
     capture: emptyRequest,
@@ -319,6 +330,8 @@ export function App() {
         `${morphType === "cloud" ? "Moved to another cloud" : "Ready for AI agents"} · ${cloud.toUpperCase()}`,
       );
       setVersion("variant");
+      showNewer(false);
+      setBeforeNewer(null);
       clearTest();
       setFailureValue("");
       if (!data.graph.nodes.some((node) => node.zones?.length)) setFailureType("node");
@@ -432,10 +445,42 @@ export function App() {
     setGraphRevision((revision) => revision + 1);
   }
 
+  function showNewer(value: boolean) {
+    newerShownNow.current = value;
+    setNewerShown(value);
+  }
+
+  function currentTest(): TestState {
+    return {
+      question,
+      multiplier,
+      stress,
+      testStage: !stress && testStage === "result" ? "choose" : testStage,
+      failureType,
+      failureValue,
+    };
+  }
+
+  function restoreTest(test: TestState) {
+    clearTest(test.testStage);
+    setQuestion(test.question);
+    setMultiplier(test.multiplier);
+    setStress(test.stress);
+    setFailureType(test.failureType);
+    setFailureValue(test.failureValue);
+  }
+
   function selectVersion(next: "original" | "variant" | "newer") {
     if (shown === next) return;
     invalidate("stress", "ship");
-    setNewerShown(next === "newer");
+    if (shown === "newer" && next === version && beforeNewer) {
+      showNewer(false);
+      restoreTest(beforeNewer);
+      setBeforeNewer(null);
+      return;
+    }
+    setBeforeNewer(next === "newer" ? currentTest() : null);
+    showNewer(next === "newer");
     if (next !== "newer") setVersion(next);
     clearTest();
     setFailureValue("");
@@ -455,28 +500,30 @@ export function App() {
   function dropNewer() {
     invalidate("newer");
     setNewer(null);
-    setNewerShown(false);
+    showNewer(false);
+    setBeforeNewer(null);
     setNewerTerraform("");
     setAdopted(null);
   }
 
   /** Reads the newer files the way the start page reads Terraform; the design stays as it is. */
   function readNewer() {
+    const files = newerTerraform;
     void post<Capture>(
       "newer",
       "/api/capture/terraform",
-      { files: { "main.tf": newerTerraform } },
+      { files: { "main.tf": files } },
       "",
       (data) => {
-        setNewer({
-          graph: { nodes: data.nodes, connections: data.connections },
-          warnings: data.warnings,
-        });
+        const graph = { nodes: data.nodes, connections: data.connections };
+        setNewer({ graph, warnings: data.warnings, terraform: files });
         setNewerRevision((revision) => revision + 1);
         setAdopted(null);
-        if (newerShown) {
+        if (newerShownNow.current) {
+          invalidate("ship");
           clearTest();
           setFailureValue("");
+          if (!graph.nodes.some((node) => node.zones?.length)) setFailureType("node");
           setSelection(null);
           setGraphRevision((revision) => revision + 1);
         }
@@ -500,18 +547,26 @@ export function App() {
       variant,
       variantDescription,
       version,
-      stress,
-      testStage,
-      failureType,
-      failureValue,
+      // The answer kept is the design's, never one about the newer files.
+      test:
+        shown !== "newer"
+          ? currentTest()
+          : (beforeNewer ?? {
+              question,
+              multiplier,
+              stress: null,
+              testStage: "choose",
+              failureType: "node",
+              failureValue: "",
+            }),
       newer,
       newerTerraform,
     });
     invalidate("newer", "morph", "stress", "ship");
-    setTerraform(newerTerraform);
+    setTerraform(newer.terraform);
     setCaptureKind("terraform");
     setCaptureMode("auto");
-    setDraft(newerTerraform);
+    setDraft(newer.terraform);
     setOriginal(newer.graph);
     resetCorrections();
     setWarnings(newer.warnings);
@@ -519,7 +574,8 @@ export function App() {
     setVariantDescription("");
     setVersion("original");
     setNewer(null);
-    setNewerShown(false);
+    showNewer(false);
+    setBeforeNewer(null);
     setNewerTerraform("");
     clearTest();
     setFailureValue("");
@@ -548,14 +604,11 @@ export function App() {
     setVariant(adopted.variant);
     setVariantDescription(adopted.variantDescription);
     setVersion(adopted.version);
-    setStress(adopted.stress);
-    setFocusLine(null);
-    setTestStage(adopted.testStage);
-    setFailureType(adopted.failureType);
-    setFailureValue(adopted.failureValue);
+    restoreTest(adopted.test);
     setNewer(adopted.newer);
     setNewerTerraform(adopted.newerTerraform);
-    setNewerShown(false);
+    showNewer(false);
+    setBeforeNewer(null);
     setNewerRevision((revision) => revision + 1);
     setAdopted(null);
     setSelection(null);
@@ -581,6 +634,7 @@ export function App() {
     ].filter(Boolean);
     invalidate("morph", "stress", "ship");
     setAdopted(null);
+    setBeforeNewer(null);
     setCorrections(next);
     setLinkCorrections(links);
     setVariant(null);
@@ -767,7 +821,7 @@ export function App() {
           onOpen={openDesign}
         />
       </div>
-      {!graph?.nodes.length ? (
+      {!graph?.nodes.length && !(shown === "newer" && original?.nodes.length) && !adopted ? (
         <main className="start-screen">
           <header className="start-header">
             <div className="brand">
@@ -1005,6 +1059,19 @@ export function App() {
                                 openFromComparison(id, next === "variant" ? "newer" : next)
                               }
                             />
+                            {newer.warnings.length > 0 && (
+                              <div className="warnings">
+                                <p>
+                                  Some of the newer files were not read fully, so parts may show as
+                                  removed:
+                                </p>
+                                <ul>
+                                  {newer.warnings.map((warning) => (
+                                    <li key={warning}>{warning}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
                             <p>
                               Your design, its corrections and its test answers stay as they are
                               until you choose to use the newer files.
@@ -1030,42 +1097,48 @@ export function App() {
             </>
           }
         >
-          <CanvasBoundary onRetry={() => setGraphView(loadGraphView)}>
-            <Suspense
-              fallback={
-                <p className="graph-loading" role="status">
-                  Loading your system…
-                </p>
-              }
-            >
-              <GraphView
-                key={`${graphRevision}-${shown}-${selection?.revision ?? 0}`}
-                graph={graph}
-                annotations={annotations}
-                paths={summary ? paths : undefined}
-                focusPath={focusPath}
-                onPick={
-                  panel === "test" && testStage === "pick" && graph
-                    ? (id) => runStress(id)
-                    : undefined
+          {!graph?.nodes.length ? (
+            <p className="graph-loading">
+              {shown === "newer" ? "The newer files have no parts." : "This design has no parts."}
+            </p>
+          ) : (
+            <CanvasBoundary onRetry={() => setGraphView(loadGraphView)}>
+              <Suspense
+                fallback={
+                  <p className="graph-loading" role="status">
+                    Loading your system…
+                  </p>
                 }
-                initialSelectedId={selection?.id}
-                panelMode={
-                  panel === "details" || panel === "list" || panel === "search" ? panel : "none"
-                }
-                onNodeSelect={(node) => setPanel(node ? "details" : null)}
-                onPanelClose={() => setPanel(null)}
-                onCatalog={setCatalog}
-                onCorrect={shown === "original" ? correct : undefined}
-                links={
-                  shown === "original" && original
-                    ? { reading: original.connections, corrections: linkCorrections }
-                    : undefined
-                }
-                onCorrectLink={shown === "original" ? correctLink : undefined}
-              />
-            </Suspense>
-          </CanvasBoundary>
+              >
+                <GraphView
+                  key={`${graphRevision}-${shown}-${selection?.revision ?? 0}`}
+                  graph={graph}
+                  annotations={annotations}
+                  paths={summary ? paths : undefined}
+                  focusPath={focusPath}
+                  onPick={
+                    panel === "test" && testStage === "pick" && graph
+                      ? (id) => runStress(id)
+                      : undefined
+                  }
+                  initialSelectedId={selection?.id}
+                  panelMode={
+                    panel === "details" || panel === "list" || panel === "search" ? panel : "none"
+                  }
+                  onNodeSelect={(node) => setPanel(node ? "details" : null)}
+                  onPanelClose={() => setPanel(null)}
+                  onCatalog={setCatalog}
+                  onCorrect={shown === "original" ? correct : undefined}
+                  links={
+                    shown === "original" && original
+                      ? { reading: original.connections, corrections: linkCorrections }
+                      : undefined
+                  }
+                  onCorrectLink={shown === "original" ? correctLink : undefined}
+                />
+              </Suspense>
+            </CanvasBoundary>
+          )}
         </Workspace>
       )}
     </>

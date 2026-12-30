@@ -223,13 +223,13 @@ export function CompareDesigns({
   const [error, setError] = useState(false);
   const [requestId, setRequestId] = useState("");
   const sequence = useRef(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: compare once each time the panel opens
+  // biome-ignore lint/correctness/useExhaustiveDependencies: compare again only when a design changes
   useEffect(() => {
     void compare();
     return () => {
       sequence.current += 1;
     };
-  }, []);
+  }, [original, variant]);
 
   const afterName = namer(variant);
   const beforeName = namer(original);
