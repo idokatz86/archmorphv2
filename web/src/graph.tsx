@@ -655,6 +655,12 @@ export function linkProblem(
   const same = graph.connections.find(
     (other) => other.id !== link.id && other.source === link.source && other.target === link.target,
   );
+  // Links read twice between the same two parts must become one before either can be corrected.
+  const parallel = graph.connections.some(
+    (own) => own.id === link.id && own.source === link.source && own.target === link.target,
+  );
+  if (same && parallel)
+    return `${name(link.source)} is linked to ${name(link.target)} twice. Remove one of the two links first.`;
   if (same)
     return `${name(link.source)} is already linked to ${name(link.target)}. Change what that link means instead.`;
   return "";

@@ -345,6 +345,59 @@ test("the meaning of a link from a part to itself cannot be changed", () => {
   expect(onChange).not.toHaveBeenCalled();
 });
 
+test("the meaning of one of two links between the same parts cannot be changed", () => {
+  const two: GraphData = {
+    ...reading,
+    connections: [
+      { id: "c1", source: "shop", target: "orders", kind: "needs", evidence: read },
+      { id: "c9", source: "shop", target: "orders", kind: "unknown", evidence: read },
+    ],
+  };
+  const onChange = vi.fn();
+  render(
+    <CorrectLinks
+      node={reading.nodes[0]!}
+      graph={two}
+      reading={two.connections}
+      corrections={{}}
+      name={name}
+      onChange={onChange}
+    />,
+  );
+  fireEvent.click(screen.getAllByRole("button", { name: "What does it mean?" })[1]!);
+  expect(screen.queryByRole("group", { name: "What does it mean?" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Shop is linked to Orders twice. Remove one of the two links first.",
+  );
+  expect(onChange).not.toHaveBeenCalled();
+  const changed = { c9: { source: "shop", target: "orders", kind: "needs" } } as const;
+  expect(isLinkCorrections(changed, two)).toBe(false);
+});
+
+test("a meaning is checked again when the graph changes while the form is open", () => {
+  failureTest();
+  const onChange = vi.fn();
+  const props = {
+    node: reading.nodes[0]!,
+    reading: reading.connections,
+    corrections: {},
+    name,
+    onChange,
+  };
+  const { rerender } = render(<CorrectLinks {...props} graph={reading} />);
+  fireEvent.click(screen.getAllByRole("button", { name: "What does it mean?" })[0]!);
+  const second = { id: "c9", source: "shop", target: "orders", kind: "needs", evidence: read };
+  const added = { ...reading, connections: [...reading.connections, second] } as GraphData;
+  rerender(<CorrectLinks {...props} graph={added} />);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Shop is linked to Orders twice. Remove one of the two links first.",
+  );
+  fireEvent.click(screen.getByLabelText("Shop sends requests to Orders"));
+  expect(screen.getByRole("button", { name: "Save meaning" })).toHaveProperty("disabled", true);
+  fireEvent.submit(screen.getByRole("group", { name: "What does it mean?" }).closest("form")!);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test("turning around is checked again when the graph changes while the form is open", async () => {
   failureTest();
   const onChange = vi.fn();

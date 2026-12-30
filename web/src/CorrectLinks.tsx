@@ -205,10 +205,9 @@ export function CorrectLinks({
                 aria-expanded={asking === connection.id}
                 onClick={() => {
                   setTurning(null);
-                  // A link from a part to itself can only be removed.
-                  const refused =
-                    connection.source === connection.target &&
-                    linkProblem(graph, { ...connection, kind }, name);
+                  // A link from a part to itself, or one of two between the same parts, can only
+                  // be removed.
+                  const refused = linkProblem(graph, { ...connection, kind }, name);
                   if (refused) {
                     setAsking(null);
                     setProblem({ id: connection.id, text: refused });
@@ -432,14 +431,16 @@ function Meaning({
   const current = linkKind(connection);
   const [kind, setKind] = useState<ConnectionKind | null>(current === "unknown" ? null : current);
   const link = kind ? { source: connection.source, target: connection.target, kind } : null;
-  const effect = useLinkEffect(graph, connection.id, link, name);
+  // The graph can change while the form is open, so the link is checked again.
+  const refused = linkProblem(graph, connection, name);
+  const effect = useLinkEffect(graph, connection.id, refused ? null : link, name);
   return (
     <form
       ref={formRef}
       className="correct-part link-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (kind && !effect.pending) onSave(kind, effect.known ? effect.text : "");
+        if (kind && !refused && !effect.pending) onSave(kind, effect.known ? effect.text : "");
       }}
     >
       <fieldset>
@@ -457,13 +458,18 @@ function Meaning({
         ))}
       </fieldset>
       <p className="link-effect" aria-live="polite">
-        {link ? effect.text : "Choose a meaning to see what it changes."}
+        {refused ? "" : link ? effect.text : "Choose a meaning to see what it changes."}
       </p>
+      {refused && (
+        <p className="field-error" role="alert">
+          {refused}
+        </p>
+      )}
       <div className="button-row">
         <button
           className="primary"
           type="submit"
-          disabled={!kind || kind === current || effect.pending}
+          disabled={!kind || kind === current || !!refused || effect.pending}
         >
           Save meaning
         </button>
