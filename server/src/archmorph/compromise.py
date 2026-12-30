@@ -50,6 +50,29 @@ TOOL_GATEWAYS = {
     "aws_bedrockagentcore_gateway",
     "google_network_services_agent_gateway",
 }
+# A general API gateway counts only when an agent runtime sends requests to it.
+SHARED_GATEWAYS = {"azurerm_api_management"}
+AGENT_RUNTIMES = {
+    "archmorph_agent_runtime",
+    "aws_bedrockagentcore_agent_runtime",
+    "azurerm_cognitive_account_project",
+    "google_vertex_ai_reasoning_engine",
+}
+
+
+def tool_gateways(graph: Graph) -> set[str]:
+    """Return the IDs of the parts that act as a gateway between agents and tools."""
+    runtimes = {node.id for node in graph.nodes if node.kind in AGENT_RUNTIMES}
+    called = {
+        link.target
+        for link in graph.connections
+        if link.kind == "sends_to" and link.source in runtimes
+    }
+    return {
+        node.id
+        for node in graph.nodes
+        if node.kind in TOOL_GATEWAYS or (node.kind in SHARED_GATEWAYS and node.id in called)
+    }
 
 
 def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
@@ -59,6 +82,7 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
         raise ValueError("node_id does not match any node in the graph.")
 
     parents, possible = follow_requests(graph, node_id)
+    gateways = tool_gateways(graph)
     depths: dict[str, int] = {}
     crosses_tool_gateway: dict[str, bool] = {}
     crosses_approval_step: dict[str, bool] = {}
@@ -67,7 +91,7 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
         depths[target] = 0 if parent is None else depths[parent] + 1
         crosses_tool_gateway[target] = (
             parent is not None and crosses_tool_gateway[parent]
-        ) or kind in TOOL_GATEWAYS
+        ) or target in gateways
         crosses_approval_step[target] = (
             parent is not None and crosses_approval_step[parent]
         ) or kind == "archmorph_approval_step"
