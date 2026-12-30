@@ -34,6 +34,7 @@ SKILLS = {
     "test_traffic",
     "capture_diagram",
     "capture_description",
+    "design_system",
 }
 
 

@@ -2018,5 +2018,12 @@ for (const width of [1280, 390]) {
     await expect(card("VPN")).toHaveCount(1);
     await tools.getByRole("button", { name: "Design" }).click();
     await expect(page.getByRole("button", { name: "Change the design" })).toBeVisible();
+
+    // The proposal belongs to the original design, so it is not edited beside another version.
+    await createNewVersion(page);
+    await tools.getByRole("button", { name: "Design" }).click();
+    await expect(about).toBeHidden();
+    await page.getByRole("button", { name: "Show the original" }).click();
+    await expect(about).toBeVisible();
   });
 }

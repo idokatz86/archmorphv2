@@ -10,6 +10,7 @@ from archmorph.capture_model import (
     read_diagram,
 )
 from archmorph.compromise import CompromiseRequest, analyze_compromise
+from archmorph.design import DesignRequest, make_design
 from archmorph.traffic import TrafficRequest, analyze_traffic
 
 EXAMPLE_GRAPH = {
@@ -46,6 +47,12 @@ FEATURES: dict[str, tuple[str, dict[str, Any]]] = {
         "Do not use for Terraform files.",
         {"text": "An application calls a database."},
     ),
+    "design_system": (
+        "Use when proposing a new system from a wish, or changing a proposed design with change "
+        "and current. This uses an AI model and takes up to a minute; check the result with the "
+        "people who will build it. Do not use to read a system that exists.",
+        {"text": "An agent platform on Azure that reaches our data centre."},
+    ),
 }
 
 
@@ -81,6 +88,8 @@ def _run_feature(skill: str, data: object) -> dict[str, Any]:
         output = read_diagram(DiagramRequest.model_validate(data))
     elif skill == "capture_description":
         output = read_description(DescriptionRequest.model_validate(data))
+    elif skill == "design_system":
+        output = make_design(DesignRequest.model_validate(data))
     else:
         raise KeyError(skill)
     return output
@@ -124,6 +133,19 @@ def summarize_feature(skill: str, output: dict[str, Any]) -> str:
                 *([f"{remaining} more priority resources."] if remaining else []),
                 output["assumption"],
                 *warnings,
+            ]
+        )
+    if skill == "design_system":
+        notes = output["design"]
+        return " ".join(
+            [
+                f"Proposed design with {len(output['nodes'])} parts: {notes['title']}.",
+                notes["summary"],
+                "An AI model made it; check the result.",
+                *(
+                    f"Open question: {q['question']} Now: {q['chosen']}."
+                    for q in notes["questions"]
+                ),
             ]
         )
     return " ".join(

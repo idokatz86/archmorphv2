@@ -47,7 +47,8 @@ under another hostname. Requests with an `Origin` header are rejected by default
 `before` or `after` for `compare_graphs`. `move_to_cloud` and `make_agent_ready`
 return their updated graph under the same key. Keep the warnings alongside the
 graph, not inside it; the capture tools' text summaries show the count and up to
-three warnings.
+three warnings. `design_system` adds a `design` field with what it assumed and asks; to change
+a design, pass its graph as `current` and that field as `notes`.
 
 A2A agents can discover Archmorph at `http://localhost:8000/.well-known/agent-card.json`
 and send JSON-RPC requests to `http://localhost:8000/a2a`. Set `A2A_PUBLIC_URL` to the

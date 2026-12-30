@@ -374,6 +374,7 @@ export function App() {
 
   function morph() {
     if (!corrected) return;
+    invalidate("design");
     const body =
       morphType === "cloud"
         ? { graph: corrected, target_cloud: cloud }
@@ -973,7 +974,7 @@ export function App() {
           panelContent={
             <>
               {proposal && (
-                <div hidden={panel !== "about"}>
+                <div hidden={panel !== "about" || shown !== "original"}>
                   <AboutDesign
                     key={graphRevision}
                     proposal={proposal}
@@ -983,6 +984,15 @@ export function App() {
                     request={requests.design}
                   />
                 </div>
+              )}
+              {proposal && panel === "about" && shown !== "original" && (
+                <section className="studio-step">
+                  <h3>This is another version</h3>
+                  <p>The proposal is about your original design. Show it to read or change it.</p>
+                  <button type="button" onClick={() => selectVersion("original")}>
+                    Show the original
+                  </button>
+                </section>
               )}
               <div hidden={panel !== "change"}>
                 <MorphStep

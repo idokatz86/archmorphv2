@@ -21,9 +21,15 @@ from archmorph.capture_model import (
     component_id,
     unique_component_id,
 )
-from archmorph.catalog import TERRAFORM_PREFIXES, Cloud, catalog
-from archmorph.graph import Connection, Evidence, Graph, Node, link_id
-from archmorph.morph import product_name
+from archmorph.catalog import (
+    TERRAFORM_PREFIXES,
+    Cloud,
+    catalog,
+    find_engine,
+    resolve_terraform_type,
+)
+from archmorph.graph import Connection, Evidence, Graph, Node, Setting, link_id
+from archmorph.morph import product_name, written_engine
 
 router = APIRouter()
 MAX_PARTS = 40
@@ -70,9 +76,12 @@ How to write it:
   time, such as "People and apps", "Agent platform", "Knowledge and data", "Security and identity",
   "Network", "Company data centre", "Operations".
 - reason: one short sentence that says why this system needs it.
+- engine: for a database service that runs several engines, such as Amazon RDS or Cloud SQL, the
+  engine of this part, else null.
 - region: only when the person names one, else null.
 - links: "needs" when the source cannot work without the target; "sends_to" when requests go from
-  source to target; "placed_in" when the source runs inside the target, such as a subnet. Follow the
+  source to target; "unknown" only for a link that is already unknown in the current design;
+  "placed_in" when the source runs inside the target, such as a subnet. Follow the
   direction of the request. Link every part. Do not link everything to monitoring or to private
   endpoints; one link from the main part is enough. A link needs a reason of a few words.
 - title: 2 to 6 words. summary: two or three plain sentences that say how it works, for a manager.
@@ -169,13 +178,14 @@ class ModelPart(_Strict):
     type: _Text
     area: _Text
     region: str | None
+    engine: str | None
     reason: _Text
 
 
 class ModelLink(_Strict):
     source: _Text
     target: _Text
-    kind: Literal["needs", "sends_to", "placed_in"]
+    kind: Literal["needs", "sends_to", "placed_in", "unknown"]
     reason: _Text
 
 
@@ -242,6 +252,10 @@ def schema(allowed: dict[str, str]) -> dict[str, Any]:
         "type": "string",
         "enum": sorted(allowed),
     }
+    result["$defs"]["ModelPart"]["properties"]["engine"] = {
+        "type": ["string", "null"],
+        "enum": [*(engine.id for engine in catalog.databases.engines), None],
+    }
     return result
 
 
@@ -254,6 +268,21 @@ def _provider(kind: str) -> Literal["aws", "azure", "gcp", "other"]:
         if kind.startswith(prefix):
             return cloud
     return "other"
+
+
+def _engine(node: Node) -> str | None:
+    engine = find_engine(written_engine(node) or "")
+    return engine.id if engine else None
+
+
+def _with_engine(node: Node, engine: str | None) -> Node:
+    """Record the database engine of a part, so that its product and its move are right."""
+    match = resolve_terraform_type(node.kind)
+    if not engine or not match or match[0].name != "postgresql_database" or _engine(node) == engine:
+        return node
+    others = [s for s in node.settings or [] if s.name not in {"engine", "engine_version"}]
+    setting = Setting(name="engine", value=engine, source="Proposed by Archmorph")
+    return node.model_copy(update={"settings": [*others, setting]})
 
 
 def _revised(node: Node, part: ModelPart) -> Node:
@@ -296,21 +325,20 @@ def design_from_answer(
         if before:
             ids[part.id] = before.id
             if before.kind == part.type:
-                nodes.append(_revised(before, part))
+                nodes.append(_with_engine(_revised(before, part), part.engine))
                 continue
         else:
             ids[part.id] = unique_component_id(component_id(part.name), used, suffixes)
-        nodes.append(
-            Node(
-                id=ids[part.id],
-                name=part.name.strip()[:100],
-                kind=part.type,
-                provider=_provider(part.type),
-                region=(part.region or "").strip()[:100] or None,
-                area=part.area.strip()[:100],
-                evidence=_proposal(part.reason),
-            )
+        node = Node(
+            id=ids[part.id],
+            name=part.name.strip()[:100],
+            kind=part.type,
+            provider=_provider(part.type),
+            region=(part.region or "").strip()[:100] or None,
+            area=part.area.strip()[:100],
+            evidence=_proposal(part.reason),
         )
+        nodes.append(_with_engine(node, part.engine))
     connections: dict[tuple[str, str, str], Connection] = {}
     link_ids = {link.id for link in links_before.values()}
     for link in data.links:
@@ -360,7 +388,7 @@ def _current(graph: Graph) -> str:
     """Write the current design as the model writes one, so that it can keep what stays."""
     parts = [
         {"name": n.name, "type": n.kind, "area": n.area, "region": n.region, "id": n.id}
-        | {"reason": n.evidence.source}
+        | {"engine": _engine(n), "reason": n.evidence.source}
         for n in graph.nodes
     ]
     links = [

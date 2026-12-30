@@ -18,6 +18,7 @@ from archmorph.capture import CaptureError, capture_terraform_with_warnings
 from archmorph.capture_model import DescriptionRequest, DiagramRequest
 from archmorph.catalog import Cloud
 from archmorph.compare import compare_graphs
+from archmorph.design import DesignNotes, DesignRequest
 from archmorph.errors import VALIDATION_MESSAGES
 from archmorph.graph import Graph, limit_message
 from archmorph.models import ModelError
@@ -79,6 +80,11 @@ DescriptionInput = Annotated[
     Any, WithJsonSchema(DescriptionRequest.model_json_schema()["properties"]["text"])
 ]
 
+_DESIGN_INPUTS = DesignRequest.model_json_schema()
+DesignTextInput = Annotated[Any, WithJsonSchema(_DESIGN_INPUTS["properties"]["text"])]
+DesignChangeInput = Annotated[Any, WithJsonSchema(_DESIGN_INPUTS["properties"]["change"])]
+DesignNotesInput = Annotated[Any, _model_input(DesignNotes)]
+
 
 class CaptureResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -88,6 +94,13 @@ class CaptureResult(BaseModel):
 
 
 CaptureToolResult = Annotated[CallToolResult, CaptureResult]
+
+
+class DesignToolOutput(CaptureResult):
+    design: DesignNotes
+
+
+DesignToolResult = Annotated[CallToolResult, DesignToolOutput]
 
 CAPTURE_OUTPUT = (
     " Pass structuredContent.graph unchanged to a graph input; warnings are listed separately "
@@ -364,7 +377,15 @@ def _feature_result(name: str, data: dict[str, Any]) -> CallToolResult:
                 graph,
                 warnings,
             )
-        return _result(summarize_feature(name, output), output)
+        summary = summarize_feature(name, output)
+        if name == "design_system":
+            graph_keys = ("nodes", "connections")
+            output = {
+                "graph": {key: output[key] for key in graph_keys},
+                "warnings": output["warnings"],
+                "design": output["design"],
+            }
+        return _result(summary, output)
     except ValidationError as exc:
         if message := limit_message(exc):
             return _error(message)
@@ -425,6 +446,25 @@ async def capture_diagram_tool(name: DiagramNameInput, data: DiagramDataInput) -
 )
 async def capture_description_tool(text: DescriptionInput) -> CaptureToolResult:
     return await run_in_threadpool(_feature_result, "capture_description", {"text": text})
+
+
+@server.tool(
+    name="design_system",
+    title="Design system",
+    description=FEATURES["design_system"][0]
+    + CAPTURE_OUTPUT
+    + " To change the design, pass structuredContent.graph as current and structuredContent.design "
+    "as notes.",
+    annotations=READ_ONLY_EXTERNAL,
+)
+async def design_system_tool(
+    text: DesignTextInput,
+    change: DesignChangeInput = "",
+    current: GraphInput = None,
+    notes: DesignNotesInput = None,
+) -> DesignToolResult:
+    data = {"text": text, "change": change, "current": current, "notes": notes}
+    return await run_in_threadpool(_feature_result, "design_system", data)
 
 
 def create_mcp_app() -> Starlette:

@@ -32,6 +32,9 @@ def check(case: dict[str, Any], design: dict[str, Any]) -> list[str]:
     linked = {end for link in design["connections"] for end in (link["source"], link["target"])}
     problems = [f"no {what}" for what, any_of in case["needs"].items() if not kinds & set(any_of)]
     problems += [f"has {kind}" for kind in case.get("avoid", []) if kind in kinds]
+    engines = [s["value"] for n in design["nodes"] for s in n.get("settings") or []]
+    if case.get("engine") and case["engine"] not in " ".join(map(str, engines)):
+        problems.append(f"the database is not {case['engine']}, but {engines}")
     problems += [f"not linked: {n['name']}" for n in design["nodes"] if n["id"] not in linked]
     if len(design["nodes"]) > case.get("most", 28):
         problems.append(f"{len(design['nodes'])} parts")
@@ -45,9 +48,9 @@ def check(case: dict[str, Any], design: dict[str, Any]) -> list[str]:
 def lost(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     """The parts and links that a change removed or replaced, although nobody asked for it."""
     now = {node["id"]: node["kind"] for node in after["nodes"]}
-    links = {(k["source"], k["target"]) for k in after["connections"]}
+    links = {(k["source"], k["target"], k["kind"]) for k in after["connections"]}
     gone = [f"lost part: {n['name']}" for n in before["nodes"] if now.get(n["id"]) != n["kind"]]
-    cut = [k for k in before["connections"] if (k["source"], k["target"]) not in links]
+    cut = [k for k in before["connections"] if (k["source"], k["target"], k["kind"]) not in links]
     # One link may move, such as when something is put between two parts.
     return gone + ([f"lost links: {[k['id'] for k in cut]}"] if len(cut) > 1 else [])
 

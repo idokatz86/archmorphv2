@@ -3,14 +3,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import anyio
 import httpx
 import openai
 import pytest
 from fastapi.testclient import TestClient
+from mcp import Client
 
 from archmorph import models
 from archmorph.app import create_app
 from archmorph.design import MAX_CURRENT, MAX_PARTS, PATTERNS, clouds_in, types_for
+from archmorph.mcp_server import server
 
 WISH = "Create an agent factory on Azure with a connection to our data centre"
 
@@ -18,7 +21,7 @@ WISH = "Create an agent factory on Azure with a connection to our data centre"
 def part(key: str, kind: str, **fields: Any) -> dict[str, Any]:
     name = key.replace("-", " ").capitalize()
     return (
-        {"id": key, "name": name, "type": kind, "area": "Network", "region": None}
+        {"id": key, "name": name, "type": kind, "area": "Network", "region": None, "engine": None}
         | {"reason": f"The system needs {key}."}
         | fields
     )
@@ -233,6 +236,44 @@ def test_text_that_the_safety_filter_blocks_says_so(
 
     assert response.status_code == 422
     assert "safety filter" in response.json()["detail"]
+
+
+def test_the_engine_of_a_database_is_kept_and_can_be_changed(
+    client: TestClient, calls: list[SimpleNamespace], answer: dict[str, Any]
+) -> None:
+    answer["parts"] = [
+        part("db", "aws_db_instance", engine="mysql"),
+        part("vault", "aws_kms_key", engine="mysql"),
+    ]
+    answer["links"] = []
+    design = client.post("/api/design", json={"text": "A MySQL shop on AWS"}).json()
+    assert [n.get("settings", [])[:1] and n["settings"][0]["value"] for n in design["nodes"]] == [
+        "mysql",
+        [],
+    ]
+
+    graph = {"nodes": design["nodes"], "connections": []}
+    answer["parts"] = [part("db", "aws_db_instance", engine="postgres")]
+    body = {"text": "A shop on AWS", "change": "Use PostgreSQL", "current": graph}
+    changed = client.post("/api/design", json=body).json()
+    assert '"engine": "mysql"' in calls[1].text
+    assert [s["value"] for s in changed["nodes"][0]["settings"]] == ["postgres"]
+
+
+def test_an_agent_can_design_and_change_over_mcp(calls: list[SimpleNamespace]) -> None:
+    async def exercise() -> None:
+        async with Client(server) as mcp:
+            first = await mcp.call_tool("design_system", {"text": WISH})
+            assert not first.is_error and first.structured_content is not None
+            output = first.structured_content
+            assert output["design"]["title"] == "Agent platform"
+            again = {"text": WISH, "change": "Add a site", "current": output["graph"]}
+            second = await mcp.call_tool("design_system", again | {"notes": output["design"]})
+            assert not second.is_error
+            assert "Open question: Which link?" in str(second.content)
+
+    anyio.run(exercise)
+    assert "Add a site" in calls[1].text
 
 
 @pytest.mark.parametrize("pattern", PATTERNS, ids=lambda pattern: pattern.id)

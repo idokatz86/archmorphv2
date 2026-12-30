@@ -34,8 +34,17 @@ VENDORS = (
 
 
 def blocks(patterns: list[dict]) -> dict[str, tuple[list[str], list[str]]]:
-    """Return the rules and the sources of each building block that new designs use."""
-    return {f"block {block['id']}": (block["rules"], block["sources"]) for block in patterns}
+    """Return what the model reads and the sources of each building block for new designs."""
+    return {
+        f"block {block['id']}": (
+            block["rules"]
+            + [f"{part['name']} ({part['type']}): {part['why']}" for part in block["parts"]]
+            + [" ".join(link) for link in block["links"]]
+            + [f"{q['question']} {' / '.join(q['options'])}" for q in block["questions"]],
+            block["sources"],
+        )
+        for block in patterns
+    }
 
 
 def comparisons(catalog: dict) -> dict[str, tuple[list[str], list[str]]]:
