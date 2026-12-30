@@ -287,7 +287,7 @@ export function CorrectLinks({
             }}
           />
         ) : (
-          <button type="button" className="add-link" onClick={() => setAdding(true)}>
+          <button type="button" className="correct-action" onClick={() => setAdding(true)}>
             Add a link
           </button>
         ))}
@@ -314,7 +314,7 @@ function Meaning({
   const link = kind && { source: connection.source, target: connection.target, kind };
   return (
     <form
-      className="link-form"
+      className="correct-part link-form"
       onSubmit={(event) => {
         event.preventDefault();
         if (kind) onSave(kind);
@@ -323,7 +323,7 @@ function Meaning({
       <fieldset>
         <legend>What does it mean?</legend>
         {linkMeanings(connection, name).map((meaning) => (
-          <label key={meaning.kind}>
+          <label key={meaning.kind} className="link-choice">
             <input
               type="radio"
               name={`${id}-kind`}
@@ -397,7 +397,7 @@ function AddLink({
   }
 
   return (
-    <form className="link-form" onSubmit={submit} noValidate>
+    <form className="correct-part link-form" onSubmit={submit} noValidate>
       <h5>Add a link</h5>
       <fieldset>
         <legend>What does it mean?</legend>
@@ -405,7 +405,7 @@ function AddLink({
           { source: outgoing ? node.id : "other", target: outgoing ? "other" : node.id },
           (part) => (part === "other" ? otherName : name(part)),
         ).map((meaning) => (
-          <label key={meaning.kind}>
+          <label key={meaning.kind} className="link-choice">
             <input
               type="radio"
               name={`${id}-kind`}
@@ -421,7 +421,7 @@ function AddLink({
       </fieldset>
       <fieldset>
         <legend>Direction</legend>
-        <label>
+        <label className="link-choice">
           <input
             type="radio"
             name={`${id}-direction`}
@@ -432,7 +432,7 @@ function AddLink({
             From {name(node.id)} to {otherName}
           </span>
         </label>
-        <label>
+        <label className="link-choice">
           <input
             type="radio"
             name={`${id}-direction`}
@@ -454,7 +454,7 @@ function AddLink({
           onChange={(event) => setQuery(event.target.value)}
         />
         {!parts.length && <p>No parts match “{query}”.</p>}
-        <ul className="link-options">
+        <ul className="correct-options">
           {parts.map((part) => (
             <li key={part.id}>
               <label>

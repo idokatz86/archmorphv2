@@ -662,6 +662,7 @@ p.part-product {
 
 .correct-action,
 .part-reading button,
+.link-actions button,
 .correct-part button {
   min-height: 44px;
   padding: 8px 14px;
@@ -751,6 +752,49 @@ p.part-product {
   min-height: 0;
   margin: 0;
   padding: 0;
+}
+
+.link-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.link-list p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.link-evidence {
+  color: var(--color-muted);
+}
+
+.link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.link-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.link-effect:empty {
+  display: none;
+}
+
+.graph-node .react-flow__handle.connectable {
+  visibility: visible;
+  width: 12px;
+  height: 12px;
 }
 
 .correct-options label:has(input:checked) {
