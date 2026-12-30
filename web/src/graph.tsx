@@ -530,6 +530,7 @@ export function isLinkCorrections(
 ): value is LinkCorrections {
   if (!isRecord(value)) return false;
   const nodeIds = new Set(graph?.nodes.map((node) => node.id));
+  const readIds = new Set(graph?.connections.map((connection) => connection.id));
   // A link from a part to itself is refused, but one that was read can still be removed.
   const readSelfLink = (id: string, link: Record<string, unknown>) =>
     link.removed === true &&
@@ -541,8 +542,8 @@ export function isLinkCorrections(
     );
   return Object.entries(value).every(
     ([id, link]) =>
-      !!id.trim() &&
-      id.length <= 200 &&
+      // The ID of a link that was read is kept as it was read; only added IDs are limited.
+      (readIds.has(id) || (!!id.trim() && id.length <= 200)) &&
       !nodeIds.has(id) &&
       isRecord(link) &&
       hasOnlyKeys(link, ["source", "target", "kind", "removed"]) &&

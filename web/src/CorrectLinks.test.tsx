@@ -310,3 +310,84 @@ test("adding a link asks for meaning, direction and part, and refuses the same l
     "Added: Orders needs Shop. If Shop stops, Orders stops too.",
   );
 });
+
+test("a saved design with a long link ID that was read opens again", () => {
+  const long = "x".repeat(300);
+  const graph: GraphData = {
+    ...reading,
+    connections: [{ ...reading.connections[0]!, id: long }],
+  };
+  const links = { [long]: { source: "orders", target: "shop", kind: "needs" } } as const;
+  expect(isLinkCorrections(links, graph)).toBe(true);
+  expect(isLinkCorrections(links, reading)).toBe(false);
+});
+
+test("the meaning of a link from a part to itself cannot be changed", () => {
+  const loop: GraphData = {
+    ...reading,
+    connections: [{ id: "c9", source: "shop", target: "shop", kind: "needs", evidence: read }],
+  };
+  const onChange = vi.fn();
+  render(
+    <CorrectLinks
+      node={reading.nodes[0]!}
+      graph={loop}
+      reading={loop.connections}
+      corrections={{}}
+      name={name}
+      onChange={onChange}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "What does it mean?" }));
+  expect(screen.queryByRole("group", { name: "What does it mean?" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe("A part cannot be linked to itself.");
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("turning around is checked again when the graph changes while the form is open", async () => {
+  failureTest();
+  const onChange = vi.fn();
+  const props = {
+    node: reading.nodes[0]!,
+    reading: reading.connections,
+    corrections: {},
+    name,
+    onChange,
+  };
+  const { rerender } = render(<CorrectLinks {...props} graph={reading} />);
+  fireEvent.click(screen.getAllByRole("button", { name: "Turn around" })[0]!);
+  const added = applyCorrections(
+    reading,
+    {},
+    {
+      "link-added-1": { source: "orders", target: "shop", kind: "sends_to" },
+    },
+  );
+  rerender(<CorrectLinks {...props} graph={added} />);
+  const turn = screen.getByRole("form", { name: "Turn around" });
+  expect(within(turn).getByRole("alert").textContent).toBe(
+    "Orders is already linked to Shop. Change what that link means instead.",
+  );
+  const save = within(turn).getByRole("button", { name: "Save direction" });
+  expect(save).toHaveProperty("disabled", true);
+  fireEvent.submit(turn);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("a part with the ID other is named apart from the part not yet chosen", () => {
+  const other = { ...reading.nodes[0]!, id: "other" };
+  render(
+    <CorrectLinks
+      node={other}
+      graph={{ nodes: [other, ...reading.nodes.slice(1)], connections: [] }}
+      reading={[]}
+      corrections={{}}
+      name={(id) => (id === "other" ? "Shop" : name(id))}
+      onChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add a link" }));
+  expect(screen.getByLabelText("Shop cannot work without the other part")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("From the other part to Shop"));
+  expect(screen.getByLabelText("the other part cannot work without Shop")).toBeTruthy();
+});

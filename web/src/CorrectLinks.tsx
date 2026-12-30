@@ -202,6 +202,15 @@ export function CorrectLinks({
                 aria-expanded={asking === connection.id}
                 onClick={() => {
                   setTurning(null);
+                  // A link from a part to itself can only be removed.
+                  const refused =
+                    connection.source === connection.target &&
+                    linkProblem(graph, { ...connection, kind }, name);
+                  if (refused) {
+                    setAsking(null);
+                    setProblem({ id: connection.id, text: refused });
+                    return;
+                  }
                   setAsking(asking === connection.id ? null : connection.id);
                 }}
               >
@@ -516,8 +525,11 @@ function AddLink({
       <fieldset>
         <legend>What does it mean?</legend>
         {linkMeanings(
-          { source: outgoing ? node.id : "other", target: outgoing ? "other" : node.id },
-          (part) => (part === "other" ? otherName : name(part)),
+          {
+            source: outgoing ? name(node.id) : otherName,
+            target: outgoing ? otherName : name(node.id),
+          },
+          (words) => words,
         ).map((meaning) => (
           <label key={meaning.kind} className="link-choice">
             <input
@@ -623,7 +635,9 @@ function TurnAround({
   onCancel: () => void;
 }) {
   const formRef = useFocusFirst<HTMLFormElement>();
-  const effect = useLinkEffect(graph, id, link, name);
+  // The graph can change while the form is open, so the direction is checked again.
+  const refused = linkProblem(graph, { id, ...link }, name);
+  const effect = useLinkEffect(graph, id, refused ? null : link, name);
   return (
     <form
       ref={formRef}
@@ -631,14 +645,19 @@ function TurnAround({
       aria-label="Turn around"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!effect.pending) onSave(link, effect.known ? effect.text : "");
+        if (!refused && !effect.pending) onSave(link, effect.known ? effect.text : "");
       }}
     >
       <p className="link-effect" aria-live="polite">
-        {sentence(link, name)} {effect.text}
+        {refused ? "" : `${sentence(link, name)} ${effect.text}`}
       </p>
+      {refused && (
+        <p className="field-error" role="alert">
+          {refused}
+        </p>
+      )}
       <div className="button-row">
-        <button className="primary" type="submit" disabled={effect.pending}>
+        <button className="primary" type="submit" disabled={!!refused || effect.pending}>
           Save direction
         </button>
         <button type="button" onClick={onCancel}>
