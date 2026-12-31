@@ -440,3 +440,15 @@ def test_the_picture_shows_the_areas_by_name() -> None:
         < svg.index(">Shop</text></g>")
         < svg.index(">Data</text></g>")
     )
+
+
+def test_the_picture_keeps_an_area_that_only_some_parts_name() -> None:
+    data = proposal()
+    for node in data["graph"]["nodes"][1:]:
+        del node["area"]
+    html = write_report(ReportRequest.model_validate(data))
+    svg = html[html.index("<svg") : html.index("</svg>")]
+    assert svg.count('<g class="area">') == 2
+    assert ">Front</text></g>" in svg and ">Other parts</text></g>" in svg
+    del data["graph"]["nodes"][0]["area"]
+    assert '<g class="area">' not in write_report(ReportRequest.model_validate(data))

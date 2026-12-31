@@ -48,12 +48,12 @@ def _layers(ids: list[str], links: list[tuple[str, str]]) -> dict[str, int]:
 
 
 def _areas(nodes: dict[str, Node], layers: dict[str, int]) -> list[tuple[str, list[str]]]:
-    """Group the parts by area, as the app draws them, or return nothing for a design without.
+    """Group the parts by area, or return nothing when no part names one.
 
+    Every area that a part names is drawn, so the report keeps names that the app may leave out.
     The areas come in the order in which requests reach them, and so do the parts in each area.
     """
-    named = [node.area for node in nodes.values() if node.area]
-    if len(set(named)) < 2 or len(named) * 2 <= len(nodes):
+    if not any(node.area for node in nodes.values()):
         return []
     groups: dict[str, list[str]] = defaultdict(list)
     for node_id in sorted(nodes, key=lambda n: (layers[n], n)):
