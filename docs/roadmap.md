@@ -1,6 +1,6 @@
 # Roadmap
 
-31 December 2026 to 22 March 2027. This replaces the plan of 28 December. The goal and the dates to stop stay; the main feature is new.
+31 December 2026 to 22 March 2027. This replaces the plan of 28 December. New are the main feature, the goal (people find a broken promise, not only something new) and the dates to stop: outside use moves from 31 January to 15 February, and the exam from 22 February to 1 March. The end date stays.
 
 ## Direction
 
@@ -58,10 +58,18 @@ Few people use Archmorph yet. More features cannot fix that; correct answers and
 - **18 January:** if a blind comparison with similar products does not show that people trust our answers more, the direction is wrong. Talk before step 2.
 - **1 February:** if more than half of the answers on real designs are "cannot tell", do step 3 before anything else.
 - **15 February:** if outside people still may not use it, only safety and correct answers continue.
-- **1 March:** if fewer than 90% of the exam answers are right, no sessions. Fix the answers and set one new date.
+- **1 March:** if the exam below is not passed, no sessions. Fix the answers and set one new date.
 - **22 March:** if the goal is missed, stop or change direction. Do not add features to rescue it.
 
 A promise that is said to hold and does not is worse than any missing feature. One such case in the exam stops the plan until it is understood.
+
+## The exam
+
+- 24 synthetic systems, eight for each cloud, with three promises each: 72 answers. A third of the systems have AI agents.
+- Someone who did not write the code writes the right answers first: holds, broken with the shortest path, or cannot tell with the missing fact.
+- 16 systems are for practice. Eight stay secret until the exam and are used once.
+- An answer is right when the result is right and, for "broken", the path is a real one.
+- Passed means: at least 22 of the 24 secret answers are right, and no wrong "holds" in any of the 72.
 
 ## Already there
 
