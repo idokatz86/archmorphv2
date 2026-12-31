@@ -11,6 +11,7 @@ import {
   type LucideIcon,
   MessageSquare,
   Network,
+  PencilLine,
   Plus,
   Server,
   Shield,
@@ -354,6 +355,7 @@ export const verdictBadges: Record<
   "works with changes": { label: "Check", tone: "warn", icon: TriangleAlert },
   unsupported: { label: "No match", tone: "danger", icon: Ban },
   added: { label: "Added", tone: "accent", icon: Plus },
+  changed: { label: "Changed", tone: "accent", icon: PencilLine },
   "goes along": { label: "Goes along", tone: "accent", icon: Link2 },
 };
 

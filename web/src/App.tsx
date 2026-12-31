@@ -27,7 +27,7 @@ import {
   detectKind,
   isProse,
 } from "./CaptureStep";
-import { CompareDesigns } from "./CompareDesigns";
+import { CompareDesigns, changedParts, DesignChanges, useComparison } from "./CompareDesigns";
 import { type AgentAccess, type Design, DesignFiles, type MorphResult } from "./DesignFiles";
 import {
   applyCorrections,
@@ -125,7 +125,7 @@ type Adopted = {
   draft: string;
   description: string;
   proposal: Proposal | null;
-  before: { proposal: Proposal; graph: GraphData } | null;
+  steps: Step[];
   original: GraphData | null;
   corrections: Corrections;
   linkCorrections: LinkCorrections;
@@ -139,6 +139,16 @@ type Adopted = {
   newerTerraform: string;
 };
 const noHistory = { past: [] as Edits[], future: [] as Edits[] };
+/** A design before a change that the person asked for, and that change. */
+type Step = { proposal: Proposal; graph: GraphData; change: string };
+/** How many changes of a design can be undone. They are not saved. */
+const maxSteps = 10;
+
+/** The change that a step undoes, on one line. */
+function stepName({ change }: Step) {
+  const line = change.replace(/\s+/g, " ").trim();
+  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
+}
 
 // Every error says what happened and what to do next.
 function failureMessage(status: number, detail: string) {
@@ -155,9 +165,14 @@ export function App() {
   const [terraform, setTerraform] = useState("");
   const [captureKind, setCaptureKind] = useState<CaptureKind>("terraform");
   const [proposal, setProposal] = useState<Proposal | null>(null);
-  /** The design before the last change that the person asked for. */
   const [designReplaced, setDesignReplaced] = useState(false);
-  const [before, setBefore] = useState<{ proposal: Proposal; graph: GraphData } | null>(null);
+  /** The designs before the changes that the person asked for, the latest last. */
+  const [steps, setSteps] = useState<Step[]>([]);
+  /** The design before and after the last change, until the person does something else. */
+  const [designChange, setDesignChange] = useState<{ before: GraphData; after: GraphData } | null>(
+    null,
+  );
+  const comparison = useComparison(designChange?.before ?? null, designChange?.after ?? null);
   const [captureMode, setCaptureMode] = useState<CaptureMode>("auto");
   const [draft, setDraft] = useState("");
   const [description, setDescription] = useState("");
@@ -322,7 +337,8 @@ export function App() {
     void post<Capture & { design?: DesignNotes }>("capture", path, body, "", (data) => {
       invalidate("design", "morph", "stress", "ship");
       setProposal(data.design ? { text: description, notes: data.design } : null);
-      setBefore(null);
+      setSteps([]);
+      setDesignChange(null);
       setDesignReplaced(false);
       dropNewer();
       setOriginal({ nodes: data.nodes, connections: data.connections });
@@ -356,6 +372,7 @@ export function App() {
     dropNewer();
     setProposal(next);
     setDesignReplaced(true);
+    setDesignChange(null);
     setOriginal(graph);
     cloudForAgents(graph);
     resetCorrections();
@@ -370,31 +387,40 @@ export function App() {
 
   function changeDesign(change: string) {
     if (!proposal || !corrected) return;
-    const earlier = { proposal, graph: corrected };
+    const earlier = { proposal, graph: corrected, change };
+    setDesignChange(null);
     const { text, notes } = proposal;
     const body = { text, change, current: corrected, notes };
     // The next change must know this one too. The limit is that of the server.
     const agreed = `${text}\n\nChanged later: ${change}`;
     void post<Capture & { design: DesignNotes }>("design", "/api/design", body, "", (data) => {
+      const after = { nodes: data.nodes, connections: data.connections };
       replaceDesign(
         { text: agreed.length > 20_000 ? text : agreed, notes: data.design },
-        { nodes: data.nodes, connections: data.connections },
+        after,
         "The design was changed.",
       );
       setWarnings(data.warnings);
-      setBefore(earlier);
+      setSteps((previous) => [...previous, earlier].slice(-maxSteps));
+      setDesignChange({ before: earlier.graph, after });
     });
   }
 
   function goBackToDesign() {
-    if (!before) return;
-    replaceDesign(before.proposal, before.graph, "The earlier design is back.");
-    setBefore(null);
+    const step = steps.at(-1);
+    if (!step) return;
+    replaceDesign(
+      step.proposal,
+      step.graph,
+      `Undone: ${stepName(step)}. The design before is back.`,
+    );
+    setSteps(steps.slice(0, -1));
   }
 
   function morph(access: AgentAccess = {}) {
     if (!corrected) return;
     invalidate("design");
+    setDesignChange(null);
     const body =
       morphType === "cloud"
         ? { graph: corrected, target_cloud: cloud }
@@ -506,7 +532,8 @@ export function App() {
     );
     setDescription(design.description ?? "");
     setProposal(design.proposal ?? null);
-    setBefore(null);
+    setSteps([]);
+    setDesignChange(null);
     setDiagram(null);
     setOriginal(design.original);
     resetCorrections(design.corrections, design.linkCorrections);
@@ -623,7 +650,7 @@ export function App() {
       draft,
       description,
       proposal,
-      before,
+      steps,
       original,
       corrections,
       linkCorrections,
@@ -653,7 +680,8 @@ export function App() {
     setCaptureMode("auto");
     setDraft(newer.terraform);
     setProposal(null);
-    setBefore(null);
+    setSteps([]);
+    setDesignChange(null);
     setOriginal(newer.graph);
     resetCorrections();
     setWarnings(newer.warnings);
@@ -684,7 +712,8 @@ export function App() {
     setDraft(adopted.draft);
     setDescription(adopted.description);
     setProposal(adopted.proposal);
-    setBefore(adopted.before);
+    setSteps(adopted.steps);
+    setDesignChange(null);
     setOriginal(adopted.original);
     setCorrections(adopted.corrections);
     setLinkCorrections(adopted.linkCorrections);
@@ -724,6 +753,7 @@ export function App() {
     invalidate("design", "morph", "stress", "ship");
     setAdopted(null);
     setBeforeNewer(null);
+    setDesignChange(null);
     setCorrections(next);
     setLinkCorrections(links);
     setVariant(null);
@@ -815,6 +845,12 @@ export function App() {
     for (const node of original?.nodes ?? []) {
       if (Object.hasOwn(corrections, node.id)) annotations[node.id] = { reading: node };
     }
+    // What the last change of the design added or changed, until the person does something else.
+    if (comparison.result && designChange?.after === original) {
+      for (const node of comparison.result.nodes.added) annotations[node.id] = { verdict: "added" };
+      for (const id of changedParts(comparison.result))
+        annotations[id] = { ...annotations[id], verdict: "changed" };
+    }
   }
   if (variant && graph && shown !== "newer") {
     for (const entry of variant.report?.entries ?? []) {
@@ -867,7 +903,8 @@ export function App() {
     dropNewer();
     setOriginal(null);
     setProposal(null);
-    setBefore(null);
+    setSteps([]);
+    setDesignChange(null);
     resetCorrections();
     setVariant(null);
     clearTest();
@@ -1007,7 +1044,18 @@ export function App() {
                     proposal={proposal}
                     onChange={changeDesign}
                     onCancel={() => invalidate("design")}
-                    onBack={before ? goBackToDesign : undefined}
+                    onBack={steps.length ? goBackToDesign : undefined}
+                    backTo={steps.length ? stepName(steps[steps.length - 1] as Step) : undefined}
+                    changes={
+                      designChange && (
+                        <DesignChanges
+                          before={designChange.before}
+                          after={designChange.after}
+                          comparison={comparison}
+                          onOpen={(id) => openFromComparison(id, "original")}
+                        />
+                      )
+                    }
                     request={requests.design}
                     takesFocus={designReplaced}
                   />
