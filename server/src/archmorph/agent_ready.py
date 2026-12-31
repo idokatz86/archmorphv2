@@ -441,7 +441,7 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         if RUNTIME in roles.get(node.id, {}) and node.provider == cloud
     ]
     # Each runtime has an identity and a memory of its own, never those of another one.
-    has: dict[str, set[str]] = {runtime: set() for runtime in runtimes}
+    has = {runtime: set(roles[runtime]) for runtime in runtimes}
     owned: set[str] = set()
     for edge in graph.connections:
         if edge.source in has:
@@ -452,14 +452,18 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
             target = parts[part.kind].id
             if part.kind in has[runtime]:
                 continue
+            if target in runtimes:
+                # Another runtime does this for its own agents only.
+                target = add(part.kind, part.name, part.reason, part).id
+                roles[target] = {part.kind: part.reason}
             private = part.kind in {IDENTITY, MEMORY} and parts[part.kind].kind in PROVIDES
-            if private and target in owned and target not in runtimes:
+            if private and target in owned:
                 product = next(item for item in NEW_PRODUCTS[cloud] if part.kind in item.provides)
                 own = add(product.kind, product.name, product.provides[part.kind], part)
                 roles[own.id] = product.provides
                 products.add(own.id)
                 target = own.id
-            if part.kind != APPROVAL and target not in runtimes:
+            if part.kind != APPROVAL:
                 owned.add(target)
                 link: LinkKind = "needs" if part.kind == IDENTITY else "sends_to"
                 connect(runtime, target, link, part.reason)

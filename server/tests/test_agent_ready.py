@@ -698,6 +698,18 @@ def test_an_agent_never_gets_the_memory_of_another_agent() -> None:
     assert morph(result.graph, "azure", []).graph == result.graph
 
 
+def test_what_one_runtime_does_for_itself_is_added_for_another() -> None:
+    data = product_design("gcp")
+    data["nodes"].append(data["nodes"][0] | {"id": "custom", "kind": "archmorph_agent_runtime"})
+    result = morph(Graph.model_validate(data), "gcp", [])
+    kinds = {node.id: node.kind for node in result.graph.nodes}
+    links = [(e.source, kinds[e.target]) for e in result.graph.connections]
+    for kind in ("archmorph_agent_identity", "archmorph_code_execution", "archmorph_memory"):
+        assert ("custom", kind) in links
+        assert ("runtime", kind) not in links
+    assert morph(result.graph, "gcp", []).graph == result.graph
+
+
 def test_parts_behind_a_chosen_part_are_named() -> None:
     data = graph_data()
     data["connections"] = [
