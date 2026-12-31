@@ -1,8 +1,8 @@
 import { Bot, Download, Shuffle } from "lucide-react";
-import { useState } from "react";
-import { changeSummary, cloudNames } from "./answers";
-import type { MorphResult } from "./DesignFiles";
-import { type Catalog, type GraphData, PartProduct } from "./graph";
+import { useId, useState } from "react";
+import { changeSummary, cloudNames, readableName } from "./answers";
+import type { AgentAccess, MorphResult } from "./DesignFiles";
+import { type Catalog, type GraphData, PartProduct, productOf } from "./graph";
 
 export type Cloud = "aws" | "azure" | "gcp";
 export type RequestState = {
@@ -45,7 +45,7 @@ export function MorphStep({
   cloud: Cloud;
   onMorphType: (value: "cloud" | "agent-ready") => void;
   onCloud: (value: Cloud) => void;
-  onMorph: () => void;
+  onMorph: (access?: AgentAccess) => void;
   request: RequestState;
 }) {
   const summary = variant ? changeSummary(variant, cloud) : null;
@@ -95,7 +95,7 @@ export function MorphStep({
         className="primary-action"
         type="button"
         disabled={!original?.nodes.length}
-        onClick={onMorph}
+        onClick={() => onMorph()}
       >
         Create new version
       </button>
@@ -103,12 +103,21 @@ export function MorphStep({
       {summary && (
         <div className="change-summary">
           <h4 className="answer-sentence">{summary.sentence}</h4>
+          {variant?.can_use && (
+            <AgentAccessForm
+              key={JSON.stringify(variant.access)}
+              variant={variant}
+              catalog={catalog}
+              onSave={onMorph}
+              loading={request.loading}
+            />
+          )}
           {summary.groups.map((group) => (
             <section key={group.title} className="answer-group" aria-label={group.title}>
               <h4>{group.title}</h4>
               <ul className="answer-list">
                 {group.lines.map((line) => (
-                  <li key={line.id} className="answer-line">
+                  <li key={line.key ?? line.id} className="answer-line">
                     <b>{line.name}</b>
                     <PartProduct node={nodes.get(line.id)} catalog={catalog} />
                     <span className="answer-reason">{line.reason}</span>
@@ -131,6 +140,74 @@ export function MorphStep({
         </div>
       )}
     </section>
+  );
+}
+
+/** Lets the person say which parts of their system the agents may use. */
+function AgentAccessForm({
+  variant,
+  catalog,
+  onSave,
+  loading,
+}: {
+  variant: MorphResult;
+  catalog?: Catalog;
+  onSave: (access: AgentAccess) => void;
+  loading: boolean;
+}) {
+  const id = useId();
+  const saved = variant.access ?? {};
+  const [access, setAccess] = useState<AgentAccess>(saved);
+  const canUse = new Set(variant.can_use);
+  const parts = variant.graph.nodes.filter(
+    (node) =>
+      canUse.has(node.id) &&
+      ["runs", "data", "messages"].includes(productOf(catalog, node)?.capability ?? ""),
+  );
+  if (!parts.length) return null;
+  const count = Object.keys(saved).length;
+  return (
+    <details className="agent-access" open={count > 0}>
+      <summary>What may the agents use? {count ? `${count} of your parts` : "Nothing yet"}</summary>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!loading) onSave(access);
+        }}
+      >
+        <p>
+          {count
+            ? `The agents can use ${count} of your parts, always through the agent gateway.`
+            : "The agents cannot use any part of your system yet. Choose what they need, and no more."}
+        </p>
+        <ul className="answer-list">
+          {parts.map((node) => (
+            <li key={node.id} className="answer-line">
+              <label htmlFor={`${id}-${node.id}`}>{readableName(node.name)}</label>
+              <PartProduct node={node} catalog={catalog} />
+              <select
+                id={`${id}-${node.id}`}
+                value={access[node.id] ?? ""}
+                onChange={(event) => {
+                  const { [node.id]: _, ...rest } = access;
+                  const value = event.target.value;
+                  setAccess(
+                    value === "read" || value === "write" ? { ...rest, [node.id]: value } : rest,
+                  );
+                }}
+              >
+                <option value="">Nothing</option>
+                <option value="read">Read</option>
+                <option value="write">Change, after a person approves</option>
+              </select>
+            </li>
+          ))}
+        </ul>
+        <button className="primary-action" type="submit" disabled={loading}>
+          Save what agents may use
+        </button>
+      </form>
+    </details>
   );
 }
 

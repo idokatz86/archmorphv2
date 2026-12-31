@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Literal, cast
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
@@ -108,8 +108,8 @@ def product_name(node: Node) -> str | None:
             return product.name
     match = resolve_terraform_type(node.kind)
     if match is None:
-        own = (own.name for own in catalog.own_types if own.terraform_type == node.kind)
-        return next(own, None)
+        own = next((own for own in catalog.own_types if own.terraform_type == node.kind), None)
+        return own.products.get(cast(Cloud, node.provider), own.name) if own else None
     capability, cloud = match
     written = written_engine(node)
     if capability.name != "postgresql_database" or not written or cloud == "azure":

@@ -459,7 +459,7 @@
     {"terraform_type": "archmorph_on_premises", "name": "In your data centre", "kind": "runs", "for_design": true, "when_moved": "Stays in your data centre."},
     {"terraform_type": "archmorph_external", "name": "Outside the cloud", "kind": "other", "for_design": true, "when_moved": "Stays as it is."},
     {"terraform_type": "archmorph_agent_runtime", "name": "Agent runtime", "kind": "runs", "for_design": false, "when_moved": "Belongs to the agent platform. Choose the product in the new cloud."},
-    {"terraform_type": "archmorph_agent_identity", "name": "Agent identity", "kind": "protects", "for_design": true, "when_moved": "Belongs to the agent platform. Choose the product in the new cloud."},
+    {"terraform_type": "archmorph_agent_identity", "name": "Agent identity", "kind": "protects", "for_design": true, "products": {"azure": "Microsoft Entra Agent ID", "gcp": "Agent Identity"}, "when_moved": "Belongs to the agent platform. Choose the product in the new cloud."},
     {"terraform_type": "archmorph_tool_gateway", "name": "Gateway for tools", "kind": "connects", "for_design": false, "when_moved": "Belongs to the agent platform. Choose the product in the new cloud."},
     {"terraform_type": "archmorph_model_gateway", "name": "Gateway for models", "kind": "connects", "for_design": false, "when_moved": "Belongs to the agent platform. Choose the product in the new cloud."},
     {"terraform_type": "archmorph_code_execution", "name": "Isolated code execution", "kind": "runs", "for_design": false, "when_moved": "Belongs to the agent platform. Choose the product in the new cloud."},

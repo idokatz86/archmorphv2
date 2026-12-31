@@ -104,7 +104,7 @@ def test_agent_card_and_all_skills_use_the_official_client_in_memory(
                         "input": {"graph": GRAPH, "cloud": "aws", "access": []},
                     }
                 )
-                assert len(artifact["result"]["added"]) == 8
+                assert len(artifact["result"]["added"]) == 6
 
                 _, artifact = await send(
                     {

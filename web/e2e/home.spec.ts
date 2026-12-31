@@ -697,18 +697,33 @@ test("making it ready for AI agents explains each added part, and region failure
   await tools(page).getByRole("button", { name: "Change" }).click();
   await page.getByRole("button", { name: /^Make it ready for AI agents/ }).click();
   await page.getByRole("button", { name: "Create new version" }).click();
-  await expect(page.getByText("8 parts are added to make it ready for AI agents.")).toBeVisible();
-  await expect(
-    page.getByText("Run agents in a dedicated runtime with scoped actions."),
-  ).toBeVisible();
-  const runtime = page.locator(".react-flow__node").filter({ hasText: "Agent runtime" });
+  // The parts are products of the cloud that the design is in.
+  await expect(page.getByLabel("Cloud for the new parts")).toHaveValue("aws");
+  await expect(page.getByText("6 parts are added to make it ready for AI agents.")).toBeVisible();
+  const covered = page.getByRole("region", { name: "Covered without a new part" });
+  await expect(covered).toContainText("Isolated code execution");
+  const runtime = page.locator(".react-flow__node").filter({ hasText: "Agent workspace" });
   await expect(runtime).toContainText("Added");
+
+  // Agents reach nothing until the person says so.
+  await page.getByText("What may the agents use? Nothing yet").click();
+  await page.getByLabel("Orders", { exact: true }).selectOption("write");
+  await page.getByRole("button", { name: "Save what agents may use" }).click();
+  await expect(page.getByText(/The agents can use 1 of your parts/)).toBeVisible();
+  await expect(page.getByLabel("Orders", { exact: true })).toHaveValue("write");
+  await expect(
+    page.getByRole("img", { name: /connection from Human approval to Orders/ }),
+  ).toBeAttached();
   await tools(page).getByRole("button", { name: "Test" }).click();
   await page.getByRole("button", { name: question.failure }).click();
   await expect(page.getByRole("list", { name: "Zones" })).toHaveCount(0);
   await page.getByRole("button", { name: "Region us-east-1" }).click();
   await expect(page.getByRole("region", { name: "Unknown location" })).toBeVisible();
-  await expect(runtime).toContainText("Unknown location");
+  // The agents may change the orders, so losing the region of the orders reaches them.
+  await expect(runtime).toContainText("Weakened");
+  await expect(page.locator(".react-flow__node").filter({ hasText: "Agent memory" })).toContainText(
+    "Unknown location",
+  );
 });
 
 test("the Studio workflow fits 320px", async ({ page }, testInfo) => {

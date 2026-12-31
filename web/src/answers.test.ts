@@ -377,18 +377,27 @@ test("change: explains each part added for AI agents in one sentence", () => {
         nodes: [
           {
             ...part("agent_runtime", "Agent runtime"),
-            evidence: { source: "Run agents in a dedicated runtime.", status: "inferred" },
+            evidence: { source: "Run agents in a dedicated runtime.", status: "proposed" },
           },
         ],
         connections: [],
       },
       added: [{ node_id: "agent_runtime" }],
+      covered: [
+        { part: "code", name: "Isolated code", node_id: "agent_runtime", reason: "In a sandbox." },
+        { part: "memory", name: "Memory", node_id: "agent_runtime", reason: "In Sessions." },
+      ],
     },
     "azure",
   );
   expect(summary.sentence).toBe("1 part is added to make it ready for AI agents.");
   expect(summary.groups[0]?.lines[0]?.reason).toBe("Run agents in a dedicated runtime.");
-  expect(summary.groups[0]?.lines[0]?.notes).toEqual(["Inferred, not read. Check it."]);
+  expect(summary.groups[0]?.lines[0]?.notes).toEqual([]);
+  expect(summary.groups[1]?.title).toBe("Covered without a new part");
+  expect(summary.groups[1]?.lines.map((line) => [line.key, line.name])).toEqual([
+    ["code", "Isolated code"],
+    ["memory", "Memory"],
+  ]);
 });
 
 test("change: a part matched from the catalog says it was inferred", () => {

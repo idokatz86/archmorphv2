@@ -158,6 +158,8 @@ export type CatalogMatch = {
   productIcon?: string;
   /** The cloud of the product. */
   provider?: Provider;
+  /** What each cloud calls one of our own types. */
+  ownNames?: Record<string, string>;
   /** The products of a database type that can run several engines. */
   engines?: DatabaseEngine[];
   /** The name of such a type when its engine is not in the catalog. */
@@ -214,6 +216,7 @@ export function capabilityMap(value: unknown): Map<string, CatalogMatch> {
       capability: own.kind as CapabilityKind,
       capabilityName: own.terraform_type,
       serviceName: own.name as string,
+      ...(isRecord(own.products) ? { ownNames: own.products as Record<string, string> } : {}),
       // An agent part belongs to the cloud of its design, so a correction keeps that cloud.
       provider: outsideTheCloud.has(own.terraform_type) ? "other" : undefined,
     });
@@ -271,6 +274,8 @@ export function productOf(
   kind = node.kind,
 ): CatalogMatch | undefined {
   const match = catalog?.get(kind);
+  const ownName = match?.ownNames?.[node.provider];
+  if (match && ownName) return { ...match, serviceName: ownName };
   const written = writtenEngine(node);
   if (!match?.engines || !written) return match;
   const find = (text: string) =>

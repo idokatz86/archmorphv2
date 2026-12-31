@@ -93,8 +93,10 @@ def test_tools_share_operations_and_return_structured_results() -> None:
                 },
             )
             assert not agent_ready.is_error
-            assert len(agent_ready.structured_content["added"]) == 8
-            assert len(agent_ready.structured_content["graph"]["nodes"]) == 9
+            assert len(agent_ready.structured_content["added"]) == 6
+            assert len(agent_ready.structured_content["graph"]["nodes"]) == 7
+            assert "Added 6 parts: Agent workspace, " in tool_text(agent_ready)
+            assert "Isolated code execution: Agent workspace." in tool_text(agent_ready)
 
             failed = await client.call_tool(
                 "test_failure",

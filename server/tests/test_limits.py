@@ -281,7 +281,7 @@ def test_agent_ready_shortens_links_from_a_part_with_a_long_id(client: TestClien
 @pytest.mark.parametrize(
     ("graph", "message"),
     [
-        (parts(MAX_NODES), "A design can have at most 2,000 parts; this one has 2,008"),
+        (parts(MAX_NODES), "A design can have at most 2,000 parts; this one has 2,006"),
         (
             {
                 "nodes": [
@@ -289,7 +289,7 @@ def test_agent_ready_shortens_links_from_a_part_with_a_long_id(client: TestClien
                     for i in range(1_000)
                 ]
             },
-            "A design can have at most 5,000 links; this one has 6,000",
+            "A design can have at most 5,000 links; this one has 5,001",
         ),
     ],
 )
