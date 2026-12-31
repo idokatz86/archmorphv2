@@ -290,6 +290,9 @@ class MorphResult(BaseModel):
         description="IDs of the parts that agents reach through links that were there before, so "
         "also when access does not name them."
     )
+    stays_linked: list[str] = Field(
+        description="IDs of the parts that agents would still reach if access named nothing."
+    )
 
 
 class AgentReadyResponse(MorphResult):
@@ -442,11 +445,13 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     ]
     # Each runtime has an identity and a memory of its own, never those of another one.
     has = {runtime: set(roles[runtime]) for runtime in runtimes}
+    every_runtime = {node_id for node_id, provides in roles.items() if RUNTIME in provides}
     owned: set[str] = set()
     for edge in graph.connections:
-        if edge.source in has and edge.target not in has:
-            has[edge.source] |= roles.get(edge.target, {}).keys()
+        if edge.source in every_runtime and edge.target not in every_runtime:
             owned.add(edge.target)
+            if edge.source in has:
+                has[edge.source] |= roles.get(edge.target, {}).keys()
     for runtime in runtimes:
         for part in PARTS[1:]:
             target = parts[part.kind].id
@@ -457,13 +462,15 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
                 # Another runtime does this for its own agents only.
                 target = add(part.kind, part.name, part.reason, part).id
                 roles[target] = {part.kind: part.reason}
-            private = part.kind in {IDENTITY, MEMORY} and parts[part.kind].kind in PROVIDES
-            if private and target in owned:
-                product = next(item for item in NEW_PRODUCTS[cloud] if part.kind in item.provides)
-                own = add(product.kind, product.name, product.provides[part.kind], part)
-                roles[own.id] = product.provides
-                products.add(own.id)
-                target = own.id
+            if part.kind in {IDENTITY, MEMORY} and target in owned:
+                own = next(
+                    (p for p in NEW_PRODUCTS[cloud] if next(iter(p.provides)) == part.kind),
+                    Product(part.kind, part.name, {part.kind: part.reason}),
+                )
+                target = add(own.kind, own.name, own.provides[part.kind], part).id
+                roles[target] = own.provides
+                if own.kind not in CONTROL_KINDS:
+                    products.add(target)
             if part.kind != APPROVAL:
                 owned.add(target)
                 link: LinkKind = "needs" if part.kind == IDENTITY else "sends_to"
@@ -535,6 +542,13 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         new = set(follows.get(ahead.pop(), [])) - reached
         reached |= new
         ahead.extend(new)
+    already_reached = [n for n in ours if n in reached and n not in requested]
+    stays_linked = already_reached
+    if access:
+        try:
+            stays_linked = morph(graph, cloud, []).stays_linked
+        except ValueError:
+            stays_linked = []
     # Access to a part that agents reach around the gateway would be refused.
     around = {node_id for node_id, through_gateway, *_ in seen if not through_gateway}
     return MorphResult(
@@ -542,7 +556,8 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         added=added,
         covered=covered,
         can_use=[node_id for node_id in ours if node_id not in around],
-        already_reached=[n for n in ours if n in reached and n not in requested],
+        already_reached=already_reached,
+        stays_linked=stays_linked,
     )
 
 

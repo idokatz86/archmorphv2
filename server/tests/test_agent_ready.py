@@ -653,6 +653,7 @@ def test_links_that_were_there_before_are_named_and_can_be_changed() -> None:
     approval = provider_of(after, "archmorph_approval_step")
     assert not reachable(after.graph, "runtime", "write-data", blocked=approval)
     assert after.already_reached == ["files", "model"]
+    assert after.stays_linked == ["files", "model", "write-data"]
 
 
 def test_an_agent_never_gets_the_role_of_another_agent() -> None:
@@ -696,6 +697,9 @@ def test_an_agent_never_gets_the_memory_of_another_agent() -> None:
     used = [(e.source, e.target) for e in result.graph.connections if e.target in stores]
     assert used == [("runtime", "history"), ("second", "azurerm_cosmosdb_account")]
     assert morph(result.graph, "azure", []).graph == result.graph
+    identities = [n.id for n in result.graph.nodes if n.kind == "archmorph_agent_identity"]
+    users = [(e.source, e.target) for e in result.graph.connections if e.target in identities]
+    assert users == [("runtime", identities[0]), ("second", identities[1])]
 
 
 def test_what_one_runtime_does_for_itself_is_added_for_another() -> None:

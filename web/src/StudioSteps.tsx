@@ -106,7 +106,6 @@ export function MorphStep({
           {variant?.can_use && morphType === "agent-ready" && variant.cloud === cloud && (
             <AgentAccessForm
               key={JSON.stringify([variant.access, variant.can_use, variant.graph.nodes[0]])}
-              original={original}
               variant={variant}
               catalog={catalog}
               onSave={onMorph}
@@ -146,13 +145,11 @@ export function MorphStep({
 
 /** Lets the person say which parts of their system the agents may use. */
 export function AgentAccessForm({
-  original,
   variant,
   catalog,
   onSave,
   loading,
 }: {
-  original: GraphData | null;
   variant: MorphResult;
   catalog?: Catalog;
   onSave: (access: AgentAccess) => void;
@@ -172,15 +169,7 @@ export function AgentAccessForm({
     .filter((node) => before.has(node.id))
     .map((node) => readableName(node.name));
   if (!parts.length && !reached.length) return null;
-  // Without a choice a part keeps the link from the gateway that the design already had.
-  const gateway = variant.covered?.find((item) => item.part === "archmorph_tool_gateway")?.node_id;
-  // The links of our own general gateway are made again from the choices, so they are not kept.
-  const keepsLinks = !variant.graph.nodes
-    .find((node) => node.id === gateway)
-    ?.kind.startsWith("archmorph_");
-  const linked = new Set(
-    original?.connections.filter((link) => link.source === gateway).map((link) => link.target),
-  );
+  const staysLinked = new Set(variant.stays_linked);
   const count = Object.keys(saved).length;
   return (
     <details className="agent-access" open={count > 0}>
@@ -221,9 +210,7 @@ export function AgentAccessForm({
                 }}
               >
                 <option value="">
-                  {before.has(node.id) || (keepsLinks && linked.has(node.id))
-                    ? "As in your design"
-                    : "Nothing"}
+                  {staysLinked.has(node.id) ? "As in your design" : "Nothing"}
                 </option>
                 <option value="read">Read</option>
                 <option value="write">Change, after a person approves</option>

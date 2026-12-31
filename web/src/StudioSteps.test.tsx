@@ -35,9 +35,7 @@ const part = (id: string) =>
   ({ id, name: id, kind: "db", provider: "aws", region: null, zones: [], evidence }) as GraphNode;
 const design: GraphData = {
   nodes: [part("orders"), part("carts")],
-  connections: [
-    { id: "old", source: "gateway", target: "orders", kind: "sends_to", evidence },
-  ] as GraphData["connections"],
+  connections: [],
 };
 const databases: Catalog = new Map([
   ["db", { capability: "data", capabilityName: "db", serviceName: "Database" }],
@@ -47,13 +45,9 @@ function showAccess(variant: Partial<MorphResult>) {
   const onSave = vi.fn();
   render(
     <AgentAccessForm
-      original={design}
       catalog={databases}
       variant={{
         graph: design,
-        covered: [
-          { part: "archmorph_tool_gateway", name: "Gateway", node_id: "gateway", reason: "Yes." },
-        ],
         ...variant,
       }}
       onSave={onSave}
@@ -64,7 +58,11 @@ function showAccess(variant: Partial<MorphResult>) {
 }
 
 test("without a choice, a part that the gateway already used stays as in the design", () => {
-  const onSave = showAccess({ can_use: ["orders", "carts"], access: { orders: "write" } });
+  const onSave = showAccess({
+    can_use: ["orders", "carts"],
+    stays_linked: ["orders"],
+    access: { orders: "write" },
+  });
   const none = (name: string) =>
     (screen.getByLabelText(name) as HTMLSelectElement).options[0]?.textContent;
   expect(none("Orders")).toBe("As in your design");
