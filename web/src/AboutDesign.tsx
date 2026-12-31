@@ -1,5 +1,5 @@
 import { Undo2 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { isRecord } from "./graph";
 import { RequestMessage, type RequestState } from "./StudioSteps";
 
@@ -61,6 +61,8 @@ export function AboutDesign({
   onChange,
   onCancel,
   onBack,
+  backTo,
+  changes,
   request,
   takesFocus = false,
 }: {
@@ -69,6 +71,10 @@ export function AboutDesign({
   onCancel: () => void;
   /** Set when there is an earlier design to go back to. */
   onBack?: () => void;
+  /** The change that going back undoes. */
+  backTo?: string;
+  /** What the last change did to the design. */
+  changes?: ReactNode;
   request: RequestState;
   /** True when it replaces an earlier design, whose controls had the focus. */
   takesFocus?: boolean;
@@ -88,6 +94,7 @@ export function AboutDesign({
       <h3 ref={titleRef} id="about-title" tabIndex={-1} dir="auto">
         {title}
       </h3>
+      {changes}
       <p dir="auto">{summary}</p>
       <p className="about-status">
         This is a proposal. Check it with the people who will build it.
@@ -156,11 +163,16 @@ export function AboutDesign({
             </button>
           )}
           {onBack && !request.loading && (
-            <button type="button" onClick={onBack}>
+            <button type="button" onClick={onBack} aria-describedby={`${id}-back`}>
               <Undo2 size={18} aria-hidden="true" /> Go back to the design before
             </button>
           )}
         </div>
+        {onBack && backTo && !request.loading && (
+          <p id={`${id}-back`} className="about-status" dir="auto">
+            Undo: {backTo}
+          </p>
+        )}
       </form>
       {request.loading ? (
         <p role="status">This takes up to a minute.</p>

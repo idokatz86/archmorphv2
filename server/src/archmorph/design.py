@@ -27,8 +27,10 @@ from archmorph.catalog import (
     Cloud,
     catalog,
     find_engine,
+    lookup_terraform_type,
     resolve_terraform_type,
 )
+from archmorph.compromise import AGENT_RUNTIMES, tool_gateways
 from archmorph.graph import Connection, Evidence, Graph, Node, Setting, link_id
 from archmorph.morph import product_name, written_engine
 
@@ -48,6 +50,63 @@ _CLOUD_WORDS: dict[Cloud, str] = {
     "gcp": r"\b(gcp|google|vertex|gemini|gke|bigquery)\b",
 }
 _CLOUD_NAMES: dict[Cloud, str] = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}
+
+# Parts that connect a cloud to the company's data centre, or a hub that may carry that link.
+HYBRID_LINKS = frozenset(
+    {
+        "aws_customer_gateway",
+        "aws_dx_connection",
+        "aws_dx_gateway",
+        "aws_dx_transit_virtual_interface",
+        "aws_ec2_transit_gateway",
+        "aws_ec2_transit_gateway_vpc_attachment",
+        "aws_vpn_connection",
+        "aws_vpn_gateway",
+        "azurerm_express_route_circuit",
+        "azurerm_local_network_gateway",
+        "azurerm_virtual_network_gateway",
+        "azurerm_virtual_network_gateway_connection",
+        "google_compute_ha_vpn_gateway",
+        "google_compute_interconnect",
+        "google_compute_interconnect_attachment",
+        "google_compute_router",
+        "google_compute_vpn_gateway",
+        "google_compute_vpn_tunnel",
+        "google_network_connectivity_hub",
+        "google_network_connectivity_spoke",
+    }
+)
+DATABASE_CAPABILITIES = frozenset({"postgresql_database", "key_value_database", "data_warehouse"})
+# Databases without a capability. A Cosmos DB account is left out: in the agent platform of Azure
+# it holds the agents' own conversations, so it is no tool.
+DATABASE_TYPES = frozenset(
+    {
+        "aws_docdb_cluster",
+        "aws_neptune_cluster",
+        "aws_rds_cluster_instance",
+        "azurerm_cosmosdb_sql_database",
+        "azurerm_mssql_database",
+        "azurerm_mssql_server",
+        "azurerm_postgresql_flexible_server_database",
+        "google_alloydb_cluster",
+        "google_alloydb_instance",
+        "google_bigquery_table",
+        "google_bigtable_instance",
+        "google_bigtable_table",
+        "google_spanner_database",
+        "google_spanner_instance",
+        "google_sql_database",
+    }
+)
+# Parts outside the cloud. When they send requests to a Cosmos DB account, it is a database too.
+OUTSIDE_TYPES = frozenset({"archmorph_external", "archmorph_on_premises"})
+OUTSIDE_DATABASE_TYPES = frozenset({"azurerm_cosmosdb_account"})
+# Parts that collect logs or traces, besides a log store.
+LOG_TYPES = frozenset(
+    {"archmorph_tracing_limits", "aws_cloudtrail", "azurerm_application_insights"}
+)
+_LOG_STORE = next(item for item in catalog.capabilities if item.name == "log_store")
+MAX_NAMES = 5
 
 PROMPT = """You are a senior cloud architect. Design the system that the person asks for.
 
@@ -312,6 +371,94 @@ def _revised(node: Node, part: ModelPart) -> Node:
     )
 
 
+def _names(names: list[str]) -> str:
+    shown = list(dict.fromkeys(names))
+    if len(shown) > MAX_NAMES:
+        return f"{', '.join(shown[:MAX_NAMES])} and {len(shown) - MAX_NAMES} more"
+    return " and ".join([", ".join(shown[:-1]), shown[-1]]) if len(shown) > 1 else shown[0]
+
+
+def _is_database(kind: str) -> bool:
+    capability = lookup_terraform_type(kind)
+    return kind in DATABASE_TYPES or (
+        capability is not None and capability.name in DATABASE_CAPABILITIES
+    )
+
+
+def _collects_logs(kind: str) -> bool:
+    return kind in LOG_TYPES or lookup_terraform_type(kind) is _LOG_STORE
+
+
+def weaknesses(graph: Graph) -> list[str]:
+    """Name clear weaknesses of a design with fixed rules, in one sentence for each rule.
+
+    A rule speaks only when it is sure, so a link of unknown meaning never leads to a warning.
+    Requests follow ``needs`` and ``sends_to``.
+    """
+    nodes = {node.id: node for node in graph.nodes}
+    calls: dict[str, list[str]] = {}
+    linked: set[str] = set()
+    for link in graph.connections:
+        linked |= {link.source, link.target}
+        if link.kind in {"needs", "sends_to"}:
+            calls.setdefault(link.source, []).append(link.target)
+    found = []
+
+    alone = [node.name for node in graph.nodes if node.id not in linked]
+    if alone and len(graph.nodes) > 1:
+        verb = "has" if len(set(alone)) == 1 else "have"
+        found.append(f"{_names(alone)} {verb} no link to any other part.")
+
+    gateways = tool_gateways(graph)
+    unguarded = []
+    for runtime in (node for node in graph.nodes if node.kind in AGENT_RUNTIMES):
+        seen, todo = {runtime.id}, [runtime.id]
+        while todo:
+            for target in calls.get(todo.pop(), []):
+                if target in seen or target in gateways:
+                    continue
+                seen.add(target)
+                kind = nodes[target].kind
+                if kind == "archmorph_on_premises" or _is_database(kind):
+                    unguarded.append(f"{runtime.name} to {nodes[target].name}")
+                elif kind in HYBRID_LINKS:
+                    todo.append(target)
+    if unguarded:
+        found.append(
+            "Agents send requests to the company's data centre or to a database without a "
+            f"gateway for agents: {_names(unguarded)}."
+        )
+
+    on_premises = [node.name for node in graph.nodes if node.kind == "archmorph_on_premises"]
+    in_cloud = any(node.provider != "other" for node in graph.nodes)
+    if on_premises and in_cloud and not any(node.kind in HYBRID_LINKS for node in graph.nodes):
+        verb, it = ("is", "it") if len(set(on_premises)) == 1 else ("are", "them")
+        found.append(
+            f"{_names(on_premises)} {verb} in the company's data centre, but nothing in the design "
+            f"connects the cloud to {it}, such as a VPN or a private line."
+        )
+
+    outside = [
+        f"{nodes[source].name} to {nodes[target].name}"
+        for source, targets in calls.items()
+        if nodes[source].kind in OUTSIDE_TYPES
+        for target in targets
+        if _is_database(nodes[target].kind) or nodes[target].kind in OUTSIDE_DATABASE_TYPES
+    ]
+    if outside:
+        found.append(
+            "People or systems outside the cloud send requests straight to a database: "
+            f"{_names(outside)}."
+        )
+
+    if len(graph.nodes) > 5 and not any(_collects_logs(node.kind) for node in graph.nodes):
+        clouds = {node.provider for node in graph.nodes}
+        examples = [s.name for cloud, s in _LOG_STORE.services.items() if cloud in clouds]
+        such_as = f", such as {' or '.join(examples)}" if examples else ""
+        found.append(f"No part collects logs; add one place for them{such_as}.")
+    return found
+
+
 def design_from_answer(
     answer: str, allowed: dict[str, str], current: Graph | None = None
 ) -> DesignResult:
@@ -389,7 +536,7 @@ def design_from_answer(
         and q.chosen in q.options[:4]
         and max(map(len, [q.question, *q.options[:4]])) <= MAX_NOTE
     ]
-    return DesignResult(
+    result = DesignResult(
         nodes=nodes,
         connections=list(connections.values()),
         warnings=[
@@ -404,6 +551,8 @@ def design_from_answer(
             questions=questions,
         ),
     )
+    result.warnings.extend(weaknesses(result))
+    return result
 
 
 def _current(graph: Graph) -> str:
