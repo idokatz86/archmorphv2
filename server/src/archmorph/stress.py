@@ -1,6 +1,6 @@
 import heapq
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -77,12 +77,15 @@ def _zones(node: Node) -> set[str]:
     return zones
 
 
-def analyze_failure(graph: Graph, failure: Failure, paths: bool = True) -> FailureResult:
+def analyze_failure(
+    graph: Graph, failure: Failure, paths: bool = True, also_lost: Collection[str] = ()
+) -> FailureResult:
     """Calculate failure effects; failed dependencies take precedence over degraded ones.
 
     Locations match by their common form, so ``West Europe`` is ``westeurope``.
     A region failure also fails parts located in a zone of that region. Without ``paths``,
-    each path is empty, which is much faster in a long chain.
+    each path is empty, which is much faster in a long chain. Parts in ``also_lost`` fail
+    as well, such as the parts whose location is unknown, to find the worst case.
     """
     value = location_key(failure.value)
     if failure.type == "zone" and any(
@@ -114,6 +117,9 @@ def analyze_failure(graph: Graph, failure: Failure, paths: bool = True) -> Failu
 
     if not failed and not degraded:
         raise ValueError("failure does not match any node")
+    failed |= set(also_lost)
+    degraded -= failed
+    unknown -= failed
 
     return _spread(graph, failed, degraded, unknown, paths)
 
