@@ -10,7 +10,20 @@ uv run python ../evals/design/run.py
 
 `wishes.json` holds six wishes and three changes. A design passes when it has a part for each thing the wish asks for, every part is linked, it is not too large, it asks a question, and it answers in the language of the wish. A change passes when it adds what was asked, keeps every part with its ID and type, and loses or changes at most one link.
 
-## Results
+## Held-out exam
+
+`exam.json` starts with twelve independently written requests. The four AWS cases and four Google Cloud cases name their cloud; of the other four, three name Azure and one leaves the cloud unspecified. Run the exam separately from the wishes:
+
+```bash
+uv run python ../evals/design/run.py --exam
+uv run python ../evals/design/run.py --exam hybrid-dns-aws
+```
+
+**Nobody may use the exam to improve the model instructions.** If a request fails, move the whole case (including its checks and any follow-up) to `wishes.json` and remove it from `exam.json` before anyone works on the failure. It is then a regression case, not held-out evidence.
+
+The same runner checks both sets. The `why` field gives the vendor-backed reason for the rubric; it is for the reviewer, not sent to the model. When a request is too vague to justify a product, `needs` is empty: the reviewer should check that the questions clarify the workload rather than inventing it. Also review what type checks cannot prove, such as both directions of hybrid DNS, private access, actual data location, or approval before a refund. There are no live-model exam results yet.
+
+## Results for wishes
 
 | Date | Rounds | Passed |
 |---|---|---|
