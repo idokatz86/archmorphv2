@@ -1,5 +1,6 @@
 import dagre from "dagre";
 import type { GraphConnection, GraphNode } from "./graph";
+import { type Point, simplify } from "./wrap";
 
 export type AreaBox = { name: string; x: number; y: number; width: number; height: number };
 export type AreaLayout = { positions: Map<string, { x: number; y: number }>; boxes: AreaBox[] };
@@ -116,4 +117,297 @@ export function layoutAreas(
     x += width + areaGapX;
   });
   return { positions, boxes };
+}
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+// Lines in a gap run at least this far apart, and keep `clearance` from cards and names.
+const laneGap = 6.5;
+const clearance = 3;
+const portInset = 10;
+const turnCost = 24;
+const outside = 48;
+
+/** The top of an area where its name is written. Lines keep out of it. */
+export function nameBox(box: AreaBox): Rect {
+  return { x: box.x + 16, y: box.y + 8, width: Math.max(0, box.width - 32), height: 34 };
+}
+
+/** Points between the edges, `laneGap` apart, so that each gap holds several lanes. */
+function lanes(edges: number[], skip: (from: number, to: number) => boolean): number[] {
+  const sorted = [...new Set(edges)].sort((a, b) => a - b);
+  const points: number[] = [];
+  for (let index = 1; index < sorted.length; index += 1) {
+    const from = sorted[index - 1] as number;
+    const to = sorted[index] as number;
+    if (to - from <= 2 * clearance || skip(from, to)) continue;
+    const count = Math.min(
+      to - from > 2 * outside ? Infinity : 12,
+      Math.max(1, Math.floor((to - from) / laneGap) - 1),
+    );
+    for (let lane = 1; lane <= count; lane += 1)
+      points.push(from + ((to - from) * lane) / (count + 1));
+  }
+  return points;
+}
+
+/**
+ * Routes for the lines of a design in areas. Each line leaves the side of its first card and
+ * arrives at the side of its second, and runs only through free gaps: never behind a card or
+ * through the name of an area. Lines take separate lanes, `laneGap` apart, and only cross.
+ */
+export function routeAreas(
+  positions: Map<string, Point>,
+  boxes: AreaBox[],
+  connections: { id: string; source: string; target: string }[],
+  card: { width: number; height: number },
+): Map<string, Point[]> {
+  // Room around the picture is used only when the gaps are full: then there is a lane there for
+  // each line.
+  return (
+    routeWithin(positions, boxes, connections, card, outside, false) ??
+    (routeWithin(
+      positions,
+      boxes,
+      connections,
+      card,
+      outside + laneGap * connections.length,
+      true,
+    ) as Map<string, Point[]>)
+  );
+}
+
+function routeWithin(
+  positions: Map<string, Point>,
+  boxes: AreaBox[],
+  connections: { id: string; source: string; target: string }[],
+  card: { width: number; height: number },
+  around: number,
+  last: boolean,
+): Map<string, Point[]> | null {
+  const routes = new Map<string, Point[]>();
+  const ids = [...positions.keys()];
+  const cards = ids.map((id) => ({ ...(positions.get(id) as Point), ...card }));
+  const index = new Map(ids.map((id, place) => [id, place]));
+  if (!cards.length) return routes;
+  const obstacles = [...cards, ...boxes.map(nameBox)];
+  const all = [...cards, ...boxes];
+  const left = Math.min(...all.map((rect) => rect.x)) - around;
+  const right = Math.max(...all.map((rect) => rect.x + rect.width)) + around;
+  const top = Math.min(...all.map((rect) => rect.y)) - around;
+  const bottom = Math.max(...all.map((rect) => rect.y + rect.height)) + around;
+
+  const cardXs = cards.flatMap((rect) => [rect.x, rect.x + rect.width]);
+  const xs = [
+    ...new Set([
+      ...cardXs,
+      ...lanes(
+        [left, right, ...[...cards, ...boxes].flatMap((rect) => [rect.x, rect.x + rect.width])],
+        // No lane runs down inside the width of a card.
+        (from, to) => cards.some((rect) => from >= rect.x && to <= rect.x + rect.width),
+      ),
+    ]),
+  ].sort((a, b) => a - b);
+  const ys = lanes(
+    [top, bottom, ...[...obstacles, ...boxes].flatMap((rect) => [rect.y, rect.y + rect.height])],
+    () => false,
+  );
+  const width = xs.length;
+  const size = width * ys.length;
+  const column = new Map(xs.map((x, place) => [x, place]));
+  const range = (values: number[], from: number, to: number) => {
+    let first = 0;
+    while (first < values.length && (values[first] as number) <= from) first += 1;
+    let last = first;
+    while (last < values.length && (values[last] as number) < to) last += 1;
+    return [first, last] as const;
+  };
+
+  const blocked = new Uint8Array(size);
+  for (const rect of obstacles) {
+    const [i0, i1] = range(xs, rect.x - clearance, rect.x + rect.width + clearance);
+    const [j0, j1] = range(ys, rect.y - clearance, rect.y + rect.height + clearance);
+    for (let j = j0; j < j1; j += 1) for (let i = i0; i < i1; i += 1) blocked[j * width + i] = 1;
+  }
+  // A port is a point on the left or right side of a card where one line starts or ends.
+  // `side` is -1 on the left and 1 on the right: the way out of the card.
+  const owner = new Int32Array(size).fill(-1);
+  const side = new Int8Array(size);
+  cards.forEach((rect, place) => {
+    const [j0, j1] = range(ys, rect.y + portInset, rect.y + rect.height - portInset);
+    for (const [x, way] of [
+      [rect.x, -1],
+      [rect.x + rect.width, 1],
+    ] as const) {
+      const i = column.get(x) as number;
+      for (let j = j0; j < j1; j += 1) {
+        owner[j * width + i] = place;
+        side[j * width + i] = way;
+      }
+    }
+  });
+
+  // A point used by a line in one direction cannot be used by another line in that direction.
+  // A line turns only where no other line passes.
+  const used = [new Uint8Array(size), new Uint8Array(size)] as const;
+  const nodeX = new Float64Array(size);
+  const nodeY = new Float64Array(size);
+  for (let node = 0; node < size; node += 1) {
+    nodeX[node] = xs[node % width] as number;
+    nodeY[node] = ys[Math.floor(node / width)] as number;
+  }
+  const point = (node: number) => ({ x: nodeX[node] as number, y: nodeY[node] as number });
+  const steps = [
+    [-1, 0],
+    [1, 0],
+    [-width, 1],
+    [width, 1],
+  ] as const;
+
+  const ports: number[][] = cards.map(() => []);
+  owner.forEach((place, node) => {
+    if (place >= 0) ports[place]?.push(node);
+  });
+  const cost = new Float64Array(2 * size);
+  const previous = new Int32Array(2 * size);
+  const seen = new Int32Array(2 * size);
+  const closed = new Int32Array(2 * size);
+  let stamp = 0;
+  const search = (from: number, to: number, strict: boolean): number[] | null => {
+    const goal = cards[to] as Rect;
+    const middle = (node: number, rect: Rect) =>
+      Math.abs((nodeY[node] as number) - (rect.y + rect.height / 2)) / 2;
+    // A little more than the shortest way left, so that the search goes straight there.
+    const estimate = (node: number) => {
+      const x = nodeX[node] as number;
+      const y = nodeY[node] as number;
+      return (
+        1.5 *
+        (Math.max(goal.x - x, 0, x - goal.x - goal.width) +
+          Math.max(goal.y - y, 0, y - goal.y - goal.height))
+      );
+    };
+    // A state is a point and the direction of the last step: 0 across, 1 down.
+    stamp += 1;
+    const costOf = (state: number) => (seen[state] === stamp ? (cost[state] as number) : Infinity);
+    const heap: number[] = [];
+    const rank: number[] = [];
+    const push = (state: number, value: number) => {
+      heap.push(state);
+      rank.push(value);
+      let at = heap.length - 1;
+      while (at > 0) {
+        const parent = (at - 1) >> 1;
+        if ((rank[parent] as number) <= value) break;
+        heap[at] = heap[parent] as number;
+        rank[at] = rank[parent] as number;
+        at = parent;
+      }
+      heap[at] = state;
+      rank[at] = value;
+    };
+    const pop = () => {
+      const state = heap[0] as number;
+      const lastState = heap.pop() as number;
+      const lastRank = rank.pop() as number;
+      if (heap.length) {
+        let at = 0;
+        for (;;) {
+          let child = 2 * at + 1;
+          if (child >= heap.length) break;
+          if (child + 1 < heap.length && (rank[child + 1] as number) < (rank[child] as number))
+            child += 1;
+          if ((rank[child] as number) >= lastRank) break;
+          heap[at] = heap[child] as number;
+          rank[at] = rank[child] as number;
+          at = child;
+        }
+        heap[at] = lastState;
+        rank[at] = lastRank;
+      }
+      return state;
+    };
+    for (const node of ports[from] ?? []) {
+      if (strict && used[0][node]) continue;
+      const value = middle(node, cards[from] as Rect);
+      seen[2 * node] = stamp;
+      cost[2 * node] = value;
+      previous[2 * node] = -1;
+      push(2 * node, value + estimate(node));
+    }
+    while (heap.length) {
+      const state = pop();
+      const node = state >> 1;
+      const direction = state & 1;
+      if (closed[state] === stamp) continue;
+      closed[state] = stamp;
+      const spent = cost[state] as number;
+      if (owner[node] === to && direction === 0 && previous[state] !== -1) {
+        const path = [node];
+        for (let at = previous[state] as number; at !== -1; at = previous[at] as number)
+          path.push(at >> 1);
+        return path.reverse();
+      }
+      const start = owner[node] === from;
+      const i = node % width;
+      for (const [step, way] of steps) {
+        if (start && (way !== 0 || step !== side[node])) continue;
+        if (way === 0 && ((step === -1 && i === 0) || (step === 1 && i === width - 1))) continue;
+        const next = node + step;
+        if (next < 0 || next >= size) continue;
+        const arrive = owner[next] === to && way === 0 && step === -(side[next] as number);
+        if (!arrive && (blocked[next] || owner[next] !== -1)) continue;
+        if (strict && used[way][next]) continue;
+        const turn = !start && direction !== way;
+        if (turn && strict && (used[0][node] || used[1][node])) continue;
+        const value =
+          spent +
+          Math.abs((nodeX[next] as number) - (nodeX[node] as number)) +
+          Math.abs((nodeY[next] as number) - (nodeY[node] as number)) +
+          (turn ? turnCost : 0) +
+          (arrive ? middle(next, goal) : 0);
+        const nextState = 2 * next + way;
+        if (value < costOf(nextState)) {
+          seen[nextState] = stamp;
+          cost[nextState] = value;
+          previous[nextState] = state;
+          push(nextState, value + estimate(next));
+        }
+      }
+    }
+    return null;
+  };
+
+  const center = (rect: Rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+  const order = connections
+    .map((connection) => ({
+      connection,
+      from: index.get(connection.source),
+      to: index.get(connection.target),
+    }))
+    .filter(
+      (item): item is typeof item & { from: number; to: number } =>
+        item.from !== undefined && item.to !== undefined && item.from !== item.to,
+    )
+    .map((item) => {
+      const a = center(cards[item.from] as Rect);
+      const b = center(cards[item.to] as Rect);
+      return { ...item, length: Math.abs(a.x - b.x) + Math.abs(a.y - b.y) };
+    })
+    .sort((a, b) => a.length - b.length);
+  for (const { connection, from, to } of order) {
+    const path = search(from, to, true) ?? (last ? search(from, to, false) : null);
+    if (!path && !last) return null;
+    if (!path) continue;
+    path.forEach((node, place) => {
+      const before = path[place - 1];
+      const after = path[place + 1];
+      const ways = [before, after]
+        .filter((other): other is number => other !== undefined)
+        .map((other) => (Math.abs(other - node) === 1 ? 0 : 1));
+      for (const way of ways) used[way][node] = 1;
+    });
+    routes.set(connection.id, simplify(path.map(point)));
+  }
+  return routes;
 }
