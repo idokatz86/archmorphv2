@@ -164,6 +164,7 @@ def summarize_feature(skill: str, output: dict[str, Any]) -> str:
             + (f" by {' -> '.join(item['ways'][0]['path'])}" if item["ways"] else "")
             + "".join(f" {missing['fact']}" for missing in item["missing"][:3])
             + "."
+            + "".join(f" {limit}" for limit in item["relies_on"])
             for item in output["answers"]
         )
     if skill == "design_system":

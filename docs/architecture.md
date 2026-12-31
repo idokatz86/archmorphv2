@@ -77,9 +77,9 @@ Identity and permissions have no kind yet. They need an analysis of their own. U
 | `keeps_working` | The `parts` do not fail and stay reachable when the `loss` happens: a part, a zone, a region, or `any_zone`, each zone of the design one at a time, at most 12 zones |
 
 - **Broken** gives the real, shortest way as IDs in order: two for `never_carries_out`, and for `keeps_working` the way from what was lost and whether the part fails or cannot be reached. A certain "broken" counts before "cannot tell".
-- **Cannot tell** names the link or part and the missing fact: a way only over an `unknown` link, or a part that matters, also only as a dependency, with no known zone or region. Such parts are tested as lost to find the worst case. One Azure zone cannot be named without its region, so `any_zone` does not lose Azure zones and a part in a single Azure zone is "cannot tell".
+- **Cannot tell** names the link or part and the missing fact: a way only over an `unknown` link, or a part that matters, also only as a dependency, with no known zone or region. To find the worst case, such parts are tested as lost and every `unknown` link as `needs`; every such fact that a stop rests on is named. One Azure zone cannot be named without its region, so `any_zone` does not lose Azure zones and a part in a single Azure zone is "cannot tell".
 - **Holds** in all other cases. It says how many parts and ways were checked, how many facts were guessed, and that links which were not read cannot be checked. A weakened part still works and is listed as weakened.
-- The reach kinds use `follow_requests` and `keeps_working` uses `analyze_failure`, so they follow "What a link means". A second check in the tests tries every way on 600 random small designs.
+- The reach kinds use `follow_requests` and `keeps_working` uses `analyze_failure`, so they follow "What a link means". A second check in the tests tries every way on 600 random small designs, and on 300 for `keeps_working` with `needs` and `unknown` links.
 
 ## Layout
 

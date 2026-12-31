@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from archmorph.agent_features import summarize_feature
 from archmorph.app import create_app
 from archmorph.promises import PromiseRequest, check_promises
 
@@ -497,3 +498,106 @@ def test_second_opinion_on_random_small_designs(seed: int) -> None:
             assert answer["answer"] == "cannot_tell"
         else:
             assert answer["answer"] == "holds"
+
+
+def test_keeps_working_does_not_hold_on_a_hidden_doubt() -> None:
+    # A load balancer that is only weakened, with a link of unknown meaning to a lost part.
+    graph = {
+        "nodes": [part("lb", "aws_lb"), part("a"), part("b"), part("db")],
+        "connections": [
+            link("lb", "a", "sends_to"),
+            link("lb", "b", "sends_to"),
+            link("lb", "db", "unknown", "ref"),
+        ],
+    }
+    answer = one(graph, keeps(["lb"], "node", "a"))
+    assert answer["answer"] == "holds"
+    answer = one(graph, keeps(["lb"], "node", "db"))
+    assert answer["answer"] == "cannot_tell"
+    assert answer["missing"][0]["link_id"] == "ref"
+
+    # A doubt that shows only once the first doubt has stopped a part.
+    graph = {
+        "nodes": [part("app"), part("api"), part("cache"), part("db")],
+        "connections": [
+            link("app", "api", "unknown", "first"),
+            link("api", "cache", "unknown", "second"),
+            link("cache", "db"),
+        ],
+    }
+    answer = one(graph, keeps(["app"], "node", "db"))
+    assert answer["answer"] == "cannot_tell"
+    assert [m["link_id"] for m in answer["missing"]] == ["first", "second"]
+
+
+def test_keeps_working_ways_are_whole_and_shortened_once() -> None:
+    chain = [f"c{i:02}" for i in range(30)]
+    graph = {
+        "nodes": [part(n) for n in [*chain, "far", "near"]],
+        "connections": [
+            *(link(a, b) for a, b in pairwise(chain)),
+            link("far", chain[0], "needs"),
+            link("near", chain[-2], "sends_to"),
+            link("near", "far", "needs"),
+        ],
+    }
+    answer = one(graph, keeps(["far", "c00"], "node", chain[-1]))
+    assert answer["answer"] == "broken"
+    (way,) = answer["ways"]
+    assert way["path_shortened"] is True
+    assert way["path"][0] == chain[-1] and way["path"][-1] == "c00"
+
+    # An unreachable part: the way begins at what was lost, not at the part that failed.
+    graph = {
+        "nodes": [part("db"), part("app"), part("worker")],
+        "connections": [link("app", "db"), link("app", "worker", "sends_to")],
+    }
+    answer = one(graph, keeps(["worker"], "node", "db"))
+    assert answer["status"] == "unreachable"
+    assert answer["ways"] == [{"path": ["db", "app", "worker"]}]
+
+
+def test_a_part_with_a_long_id_can_be_lost() -> None:
+    long_id = "n" * 200
+    graph = {"nodes": [part(long_id), part("app")], "connections": [link("app", long_id)]}
+    answer = one(graph, keeps(["app"], "node", long_id))
+    assert answer["answer"] == "broken"
+
+
+def _needs_oracle(links: list[tuple[str, str, str]], lost: str, target: str) -> str:
+    """A part stops when it needs the lost part through certain needs, and may stop
+    through links of unknown meaning."""
+    for p, certain in _ways([(s, t, k) for s, t, k in links if k != "sends_to"], target, set()):
+        if p[-1] == lost and certain:
+            return "broken"
+    if any(p[-1] == lost for p, _ in _ways(links, target, set())):
+        return "cannot_tell"
+    return "holds"
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_second_opinion_on_keeps_working(seed: int) -> None:
+    rng = random.Random(100 + seed)  # noqa: S311
+    for _ in range(60):
+        size = rng.randint(2, 7)
+        ids = [f"p{i}" for i in range(size)]
+        links = [
+            (s, t, rng.choice(["needs", "unknown"]))
+            for _ in range(rng.randint(0, 10))
+            if (s := rng.choice(ids)) != (t := rng.choice(ids))
+        ]
+        graph = {
+            "nodes": [part(n) for n in ids],
+            "connections": [link(s, t, kind, f"l{i}") for i, (s, t, kind) in enumerate(links)],
+        }
+        lost, target = rng.sample(ids, 2)
+        answer = one(graph, keeps([target], "node", lost))
+        assert answer["answer"] == _needs_oracle(links, lost, target), (links, lost, target)
+
+
+def test_summary_of_a_holding_promise_names_its_limits() -> None:
+    graph = {"nodes": [part("a"), part("b")], "connections": []}
+    output = {"answers": check(graph, {"id": "p", **reach("never_reaches", ["a"], ["b"])})}
+    summary = summarize_feature("check_promises", output)
+    assert summary.startswith("p: holds.")
+    assert "cannot be checked" in summary
