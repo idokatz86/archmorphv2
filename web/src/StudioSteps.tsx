@@ -174,6 +174,10 @@ export function AgentAccessForm({
   if (!parts.length && !reached.length) return null;
   // Without a choice a part keeps the link from the gateway that the design already had.
   const gateway = variant.covered?.find((item) => item.part === "archmorph_tool_gateway")?.node_id;
+  // The links of our own general gateway are made again from the choices, so they are not kept.
+  const keepsLinks = !variant.graph.nodes
+    .find((node) => node.id === gateway)
+    ?.kind.startsWith("archmorph_");
   const linked = new Set(
     original?.connections.filter((link) => link.source === gateway).map((link) => link.target),
   );
@@ -217,7 +221,9 @@ export function AgentAccessForm({
                 }}
               >
                 <option value="">
-                  {before.has(node.id) || linked.has(node.id) ? "As in your design" : "Nothing"}
+                  {before.has(node.id) || (keepsLinks && linked.has(node.id))
+                    ? "As in your design"
+                    : "Nothing"}
                 </option>
                 <option value="read">Read</option>
                 <option value="write">Change, after a person approves</option>

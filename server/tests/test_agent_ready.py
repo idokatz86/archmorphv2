@@ -655,6 +655,40 @@ def test_links_that_were_there_before_are_named_and_can_be_changed() -> None:
     assert after.already_reached == ["files", "model"]
 
 
+def test_an_agent_never_gets_the_role_of_another_agent() -> None:
+    evidence = {"source": "design", "status": "observed"}
+    kinds = {key: "aws_bedrockagentcore_agent_runtime" for key in ("a", "b", "c")}
+    kinds |= {"role-a": "aws_iam_role", "role-b": "aws_iam_role"}
+    data = {
+        "nodes": [
+            {"id": key, "name": key, "kind": kind, "provider": "aws", "evidence": evidence}
+            for key, kind in kinds.items()
+        ],
+        "connections": [
+            {"id": f"{key}-role", "source": key, "target": f"role-{key}", "evidence": evidence}
+            for key in ("a", "b")
+        ],
+    }
+    result = morph(Graph.model_validate(data), "aws", [])
+    roles = {node.id for node in result.graph.nodes if node.kind == "aws_iam_role"}
+    used = {
+        key: [e.target for e in result.graph.connections if e.source == key and e.target in roles]
+        for key in ("a", "b", "c")
+    }
+    assert used == {"a": ["role-a"], "b": ["role-b"], "c": ["aws_iam_role"]}
+    assert morph(result.graph, "aws", []).graph == result.graph
+
+
+def test_parts_behind_a_chosen_part_are_named() -> None:
+    data = graph_data()
+    data["connections"] = [
+        {"id": "behind", "source": "read-data", "target": "write-data", "kind": "sends_to"}
+        | {"evidence": {"source": "diagram", "status": "observed"}}
+    ]
+    result = morph(Graph.model_validate(data), "aws", [Access(node_id="read-data", access="read")])
+    assert result.already_reached == ["write-data"]
+
+
 def test_agents_send_their_traces_to_the_place_that_is_there() -> None:
     data = graph_data()
     data["nodes"].append(

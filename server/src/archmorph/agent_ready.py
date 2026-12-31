@@ -439,10 +439,25 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         for node in result.nodes
         if RUNTIME in roles.get(node.id, {}) and node.provider == cloud
     ]
+    # A runtime that has its own identity or memory never gets that of another one.
+    has: dict[str, set[str]] = {runtime: set() for runtime in runtimes}
+    owned: set[str] = set()
+    for edge in graph.connections:
+        if edge.source in has:
+            has[edge.source] |= roles.get(edge.target, {}).keys()
+            owned.add(edge.target)
     for runtime in runtimes:
         for part in PARTS[1:]:
             target = parts[part.kind].id
-            if part.kind != APPROVAL and target not in runtimes:
+            if part.kind == IDENTITY and target in owned and node_kinds.get(target) in SHARED:
+                if IDENTITY in has[runtime]:
+                    continue
+                product = next(item for item in NEW_PRODUCTS[cloud] if IDENTITY in item.provides)
+                own = add(product.kind, product.name, product.provides[IDENTITY], part)
+                roles[own.id] = product.provides
+                products.add(own.id)
+                target = own.id
+            if part.kind != APPROVAL and part.kind not in has[runtime] and target not in runtimes:
                 link: LinkKind = "needs" if part.kind == IDENTITY else "sends_to"
                 connect(runtime, target, link, part.reason)
     gateway = parts[GATEWAY].id
@@ -501,7 +516,17 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         if (parts[part.kind].id, part.kind) not in has_own_part
     ]
     ours = [node.id for node in graph.nodes if node.id not in roles]
-    reached = {state[0] for state in seen} - requested.keys()
+    # What agents reach goes on behind a chosen part, but not to the network that a part is in.
+    reached = set(runtimes)
+    ahead = list(runtimes)
+    follows: dict[str, list[str]] = {}
+    for edge in result.connections:
+        if edge.kind in {"needs", "sends_to"}:
+            follows.setdefault(edge.source, []).append(edge.target)
+    while ahead:
+        new = set(follows.get(ahead.pop(), [])) - reached
+        reached |= new
+        ahead.extend(new)
     # Access to a part that agents reach around the gateway would be refused.
     around = {node_id for node_id, through_gateway, *_ in seen if not through_gateway}
     return MorphResult(
@@ -509,7 +534,7 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         added=added,
         covered=covered,
         can_use=[node_id for node_id in ours if node_id not in around],
-        already_reached=[node_id for node_id in ours if node_id in reached],
+        already_reached=[n for n in ours if n in reached and n not in requested],
     )
 
 
@@ -526,7 +551,9 @@ def summarize(result: MorphResult) -> str:
     more = len(result.already_reached) - 10
     return " ".join(
         [
-            f"Added {len(result.added)} parts: {new}." if new else "No parts were added.",
+            f"Added {len(result.added)} {'part' if len(result.added) == 1 else 'parts'}: {new}."
+            if new
+            else "No parts were added.",
             *([f"Covered by another part: {covered}."] if covered else []),
             "Agents can use what access names, through the gateway.",
             *([f"Links that were there before also let them reach: {before}."] if before else []),
