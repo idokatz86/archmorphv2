@@ -317,6 +317,10 @@ def test_any_zone_does_not_claim_to_test_azure_zones() -> None:
         ([{"id": "p", **keeps(["a"], "region", "mars")}], "does not match any node"),
         ([{"id": "p", **keeps(["a"], "any_zone")}], "no zone to lose"),
         ([{"id": "p", **keeps(["a"], "node", "ghost")}], "ghost is not in the design"),
+        (
+            [{"id": "p", **keeps(["a"], "any_zone")}],
+            "any_zone can lose at most 12 zones one at a time; this design has 13.",
+        ),
         ([{"id": "p", **keeps(["a"], "zone")}], "keeps_working.loss"),
         (
             [{"id": f"p{i}", **reach("never_reaches", ["a"], ["b"])} for i in range(21)],
@@ -327,7 +331,10 @@ def test_any_zone_does_not_claim_to_test_azure_zones() -> None:
     ],
 )
 def test_clear_422_errors(promises: list[Json], message: str) -> None:
-    graph = {"nodes": [part("a", region="us-east-1"), part("b", region="us-east-1")]}
+    graph: Json = {"nodes": [part("a", region="us-east-1"), part("b", region="us-east-1")]}
+    if "13" in message:
+        zones = [f"us-east-1{chr(97 + i)}" for i in range(13)]
+        graph["nodes"] += [part("c", zones=zones[:7]), part("d", zones=zones[7:])]
     response = TestClient(create_app()).post(
         "/api/promises/check", json={"graph": graph, "promises": promises}
     )
@@ -337,7 +344,7 @@ def test_clear_422_errors(promises: list[Json], message: str) -> None:
 
 def test_twenty_promises_on_the_largest_design_are_fast() -> None:
     rng = random.Random(150)  # noqa: S311
-    zones = ["us-east-1a", "us-east-1b", "us-east-1c"]
+    zones = [f"us-east-1{chr(97 + i)}" for i in range(12)]
     nodes = [
         part(
             f"n{i}",

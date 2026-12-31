@@ -23,6 +23,8 @@ router = APIRouter(prefix="/api/promises", tags=["promises"])
 MAX_PROMISES = 20
 # Each source is followed on its own for ``never_carries_out``, so the lists stay short.
 MAX_PROMISE_PARTS = 20
+# any_zone runs the failure test once or twice for each zone.
+MAX_ANY_ZONES = 12
 APPROVAL = "archmorph_approval_step"
 
 PartIds = Annotated[list[Id], Field(min_length=1, max_length=MAX_PROMISE_PARTS)]
@@ -290,6 +292,11 @@ def _check_keeps_working(
         zones = sorted({zone for n in graph.nodes if n.provider != "azure" for zone in _zones(n)})
         if not zones:
             raise ValueError(f"Promise {promise.id}: the design has no zone to lose.")
+        if len(zones) > MAX_ANY_ZONES:
+            raise ValueError(
+                f"Promise {promise.id}: any_zone can lose at most {MAX_ANY_ZONES} zones one at "
+                f"a time; this design has {len(zones)}. Name one zone instead."
+            )
         losses = [Failure(type="zone", value=zone) for zone in zones]
         # One Azure zone can be named only with its region, so it is not lost here.
         extra = {n.id for n in graph.nodes if n.provider == "azure" and len(set(n.zones)) == 1}

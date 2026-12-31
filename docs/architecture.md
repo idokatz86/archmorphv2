@@ -74,7 +74,7 @@ Identity and permissions have no kind yet. They need an analysis of their own. U
 | `never_reaches` | No part in `sources` reaches a part in `targets` |
 | `only_with_approval` | Every way from `sources` to `targets` passes a person's approval (`archmorph_approval_step`) between them |
 | `never_carries_out` | No part in `sources` reaches both a part in `data` and a part in `exits`, such as a tricked agent that reads and sends away |
-| `keeps_working` | The `parts` do not fail and stay reachable when the `loss` happens: a part, a zone, a region, or `any_zone`, each zone of the design one at a time |
+| `keeps_working` | The `parts` do not fail and stay reachable when the `loss` happens: a part, a zone, a region, or `any_zone`, each zone of the design one at a time, at most 12 zones |
 
 - **Broken** gives the real, shortest way as IDs in order: two for `never_carries_out`, and for `keeps_working` the way from what was lost and whether the part fails or cannot be reached. A certain "broken" counts before "cannot tell".
 - **Cannot tell** names the link or part and the missing fact: a way only over an `unknown` link, or a part that matters, also only as a dependency, with no known zone or region. Such parts are tested as lost to find the worst case. One Azure zone cannot be named without its region, so `any_zone` does not lose Azure zones and a part in a single Azure zone is "cannot tell".
