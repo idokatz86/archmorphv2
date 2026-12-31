@@ -1324,3 +1324,53 @@ test("a changed design says what changed, opens its parts and goes back step by 
   await waitFor(() => expect(screen.queryByRole("button", { name: /Go back/ })).toBeNull());
   expect(compares).toHaveLength(2);
 });
+
+test("going back keeps the last 10 changes and drops the oldest", async () => {
+  const notes = { title: "Shop", summary: "A shop.", assumptions: [], questions: [] };
+  let designCount = 0;
+  const ok = (data: unknown) => ({ ok: true, headers: new Headers(), json: async () => data });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/design") {
+        const nodes = [
+          {
+            id: `part${designCount}`,
+            name: `part${designCount++}`,
+            kind: "azurerm_linux_web_app",
+            provider: "azure",
+            region: null,
+            evidence: { source: "Proposed", status: "proposed" },
+          },
+        ];
+        return ok({ nodes, connections: [], warnings: [], design: notes });
+      }
+      return ok({
+        nodes: { added: [], removed: [], changed: [] },
+        connections: { added: [], removed: [], changed: [] },
+        evidence_changes: [],
+      });
+    }),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "Build a shop" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Design it" }));
+  await screen.findByRole("heading", { name: "Shop" });
+
+  const wish = () => screen.getByRole("textbox", { name: "What should be different?" });
+  for (let step = 1; step <= 11; step++) {
+    fireEvent.change(wish(), { target: { value: `Change ${step}` } });
+    fireEvent.click(screen.getByRole("button", { name: "Change the design" }));
+    expect(await screen.findByText(`Undo: Change ${step}`)).toBeTruthy();
+  }
+  for (let step = 11; step >= 2; step--) {
+    expect(screen.getByText(`Undo: Change ${step}`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Go back to the design before" }));
+    if (step > 2) expect(await screen.findByText(`Undo: Change ${step - 1}`)).toBeTruthy();
+  }
+  // The first change fell out of the 10 steps, so the design after it stays.
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Go back/ })).toBeNull());
+  expect(screen.queryByText("Undo: Change 1")).toBeNull();
+});
