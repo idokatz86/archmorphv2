@@ -2036,7 +2036,11 @@ for (const width of [1280, 390]) {
     if (width === 390) await tools.getByRole("button", { name: "Design" }).click();
     const changes = page.getByRole("region", { name: "What the change did" });
     await expect(changes).toContainText("1 part added, 1 removed.");
-    await expect(changes.getByText("VPN")).toBeVisible();
+    // A removed part is no longer on the canvas, so its details open in the panel.
+    const removedVpn = changes.getByText("VPN", { exact: true });
+    await expect(removedVpn).toBeVisible();
+    await removedVpn.click();
+    await expect(changes.getByText("Why VPN is here")).toBeVisible();
     await expect(card("ExpressRoute")).toContainText("Added");
     await expect(page.getByText("Undo: Which link? ExpressRoute")).toBeVisible();
     await changes.getByRole("button", { name: "ExpressRoute" }).click();
