@@ -40,7 +40,7 @@ Rules for this feature:
 |---|---|---|---|
 | 0. Safe | to 4 January | Others can use the preview without risk for the owner | The use of the AI model has a daily limit that survives a restart. The four open web tasks are finished |
 | 1. Prove or break | to 18 January | A person states a promise and sees that it holds, how it breaks, or what is missing | Three kinds of promise work: "never reaches", "keeps working without", "only with approval". 30 systems with known answers are right, and a second program agrees on 1,000 random ones |
-| 2. Smallest repair | to 1 February | A broken promise comes with a repair that breaks nothing else | At most three repairs, each checked against all promises. When none exists, it names the promises that contradict each other |
+| 2. Smallest repair | to 1 February | A broken promise comes with a repair that breaks nothing else | At most three repairs, each checked against all promises. When it finds none, it says so and what it tried. It only says that promises contradict each other when that is proven |
 | 3. Real rights of agents | to 15 February | Promises use what Terraform really allows, not only the lines in the picture | Read, write and send rights are read for one agent platform on AWS and one on Azure. A person can mark a part as sensitive, open to outsiders or a way out. What is not read is reported |
 | 4. Guard | to 1 March | A change that breaks a promise is caught before it is merged | Promises live in a file next to the Terraform. A GitHub check comments only when an answer changes. Coding agents can ask the same question through MCP |
 | 5. Outside proof | to 22 March | People who did not build it trust the answers | The exam result is public, with our mistakes. Five watched sessions are finished |
@@ -68,7 +68,7 @@ A promise that is said to hold and does not is worse than any missing feature. O
 - 24 synthetic systems, eight for each cloud, with three promises each: 72 answers. A third of the systems have AI agents.
 - Someone who did not write the code writes the right answers first: holds, broken with the shortest path, or cannot tell with the missing fact.
 - 16 systems are for practice. Eight stay secret until the exam and are used once.
-- An answer is right when the result is right and, for "broken", the path is a real one.
+- An answer is right when the result is right, and so is its reason: a shortest path for "broken", the missing fact for "cannot tell".
 - Passed means: at least 22 of the 24 secret answers are right, and no wrong "holds" in any of the 72.
 
 ## Already there
