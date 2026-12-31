@@ -66,8 +66,12 @@ Validation errors also include an `errors` list with `field` and `message` entri
 `POST /api/morph/agent-ready` accepts a graph, a `cloud` (`aws`, `azure`, or
 `gcp`), and an `access` list such as `[{"node_id": "database", "access": "read"}]`.
 Use `write` for access requiring approval. The response includes the original
-graph's `assessment`, the morphed `graph`, and the risks and controls for
-`added` parts. Connections from gateways and approval steps to application
+graph's `assessment`, the morphed `graph`, the risks and controls for
+`added` parts, the needs `covered` by a part that is new for another reason or was
+there before, the parts that `access` can be given to (`can_use`), and the parts that
+agents reach anyway through links that were there before (`already_reached`).
+Added parts are current products of that cloud, such as Microsoft Foundry or Amazon
+Bedrock AgentCore; only the human approval is general. Connections from gateways and approval steps to application
 nodes are rebuilt from the requested access, including observed or stated
 connections. Other paths from an agent runtime must reach their first application
 node through a gateway, and through an approval step for writes, or are rejected

@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
-import { Sources } from "./StudioSteps";
+import { afterEach, expect, test, vi } from "vitest";
+import type { MorphResult } from "./DesignFiles";
+import type { Catalog, GraphData, GraphNode } from "./graph";
+import { AgentAccessForm, Sources } from "./StudioSteps";
 
 afterEach(cleanup);
 
@@ -26,4 +28,53 @@ test("names the publisher of each source, with a number when there are several",
     "href",
     "https://learn.microsoft.com/c",
   );
+});
+
+const evidence = { source: "main.tf:1", status: "observed" as const };
+const part = (id: string) =>
+  ({ id, name: id, kind: "db", provider: "aws", region: null, zones: [], evidence }) as GraphNode;
+const design: GraphData = {
+  nodes: [part("orders"), part("carts")],
+  connections: [],
+};
+const databases: Catalog = new Map([
+  ["db", { capability: "data", capabilityName: "db", serviceName: "Database" }],
+]);
+
+function showAccess(variant: Partial<MorphResult>) {
+  const onSave = vi.fn();
+  render(
+    <AgentAccessForm
+      catalog={databases}
+      variant={{
+        graph: design,
+        ...variant,
+      }}
+      onSave={onSave}
+      loading={false}
+    />,
+  );
+  return onSave;
+}
+
+test("without a choice, a part that the gateway already used stays as in the design", () => {
+  const onSave = showAccess({
+    can_use: ["orders", "carts"],
+    stays_linked: ["orders"],
+    access: { orders: "write" },
+  });
+  const none = (name: string) =>
+    (screen.getByLabelText(name) as HTMLSelectElement).options[0]?.textContent;
+  expect(none("Orders")).toBe("As in your design");
+  expect(none("Carts")).toBe("Nothing");
+  fireEvent.change(screen.getByLabelText("Orders"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Carts"), { target: { value: "read" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save what agents may use" }));
+  expect(onSave).toHaveBeenCalledWith({ carts: "read" });
+});
+
+test("says what agents already reach, also when there is nothing to choose", () => {
+  showAccess({ can_use: [], already_reached: ["orders"] });
+  expect(screen.getByText(/already there let them reach Orders/)).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
 });

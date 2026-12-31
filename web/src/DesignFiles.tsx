@@ -24,10 +24,23 @@ type MorphEntry = {
   goes_with?: string | null;
 };
 
+/** What agents may do with a part, by part ID. */
+export type AgentAccess = Record<string, "read" | "write">;
+
 export type MorphResult = {
   graph: GraphData;
   report?: { entries: MorphEntry[] };
   added?: { node_id: string; risk: string; control: string }[];
+  /** What agents need that no part of its own was added for. Older designs have none. */
+  covered?: { part: string; name: string; node_id: string; reason: string }[];
+  /** The parts that agents can be given access to. */
+  can_use?: string[];
+  /** The parts that agents reach through links that were there before. */
+  already_reached?: string[];
+  /** The parts that agents would still reach if the person chose nothing. */
+  stays_linked?: string[];
+  /** What the person let the agents do in this version. */
+  access?: AgentAccess;
   /** The cloud chosen when this version was made. */
   cloud?: Cloud;
 };
@@ -66,6 +79,17 @@ const strings = (value: unknown): value is string[] =>
 /** A saved design can come from someone else, so only ordinary web links are followed. */
 const isHttps = (url: string) => URL.canParse(url) && new URL(url).protocol === "https:";
 
+/** True when nothing was saved, or a list of records that have these texts. */
+function recordsOf(value: unknown, texts: string[]) {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.every(
+        (item) => isRecord(item) && texts.every((text) => typeof item[text] === "string"),
+      ))
+  );
+}
+
 function isMorph(value: unknown): value is MorphResult {
   if (!isRecord(value) || !isGraph(value.graph)) return false;
   if (value.cloud !== undefined && !["aws", "azure", "gcp"].includes(value.cloud as string))
@@ -95,15 +119,14 @@ function isMorph(value: unknown): value is MorphResult {
   )
     return false;
   return (
-    value.added === undefined ||
-    (Array.isArray(value.added) &&
-      value.added.every(
-        (entry: unknown) =>
-          isRecord(entry) &&
-          typeof entry.node_id === "string" &&
-          typeof entry.risk === "string" &&
-          typeof entry.control === "string",
-      ))
+    recordsOf(value.added, ["node_id", "risk", "control"]) &&
+    recordsOf(value.covered, ["part", "name", "node_id", "reason"]) &&
+    (value.can_use === undefined || strings(value.can_use)) &&
+    (value.already_reached === undefined || strings(value.already_reached)) &&
+    (value.stays_linked === undefined || strings(value.stays_linked)) &&
+    (value.access === undefined ||
+      (isRecord(value.access) &&
+        Object.values(value.access).every((item) => item === "read" || item === "write")))
   );
 }
 

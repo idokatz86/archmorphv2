@@ -45,7 +45,7 @@ from starlette.routing import Route
 
 from archmorph.agent_features import FEATURES, run_feature, summarize_feature
 from archmorph.agent_ready import MorphRequest as AgentReadyRequest
-from archmorph.agent_ready import agent_ready
+from archmorph.agent_ready import MorphResult, agent_ready, summarize
 from archmorph.capture import CaptureRequest, capture_terraform_with_warnings
 from archmorph.compare import CompareRequest, compare_graphs
 from archmorph.errors import VALIDATION_MESSAGES
@@ -240,11 +240,12 @@ class ArchmorphExecutor(AgentExecutor):
                 else:
                     try:
                         output = await run_in_threadpool(_run_skill, skill, request["input"])
-                        status_text = (
-                            summarize_feature(skill, output)
-                            if skill in FEATURES
-                            else f"{skill} completed."
-                        )
+                        if skill in FEATURES:
+                            status_text = summarize_feature(skill, output)
+                        elif skill == "make_agent_ready":
+                            status_text = summarize(MorphResult.model_validate(output))
+                        else:
+                            status_text = f"{skill} completed."
                         result = {"skill": skill, "result": output}
                         state = TaskState.TASK_STATE_COMPLETED
                     except ValidationError as exc:

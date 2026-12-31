@@ -281,15 +281,24 @@ def test_agent_ready_shortens_links_from_a_part_with_a_long_id(client: TestClien
 @pytest.mark.parametrize(
     ("graph", "message"),
     [
-        (parts(MAX_NODES), "A design can have at most 2,000 parts; this one has 2,008"),
+        (parts(MAX_NODES), "A design can have at most 2,000 parts; this one has 2,006"),
         (
             {
                 "nodes": [
-                    node(f"r{i}", kind="archmorph_agent_runtime", provider="aws")
+                    node("identity", kind="archmorph_agent_identity", provider="aws"),
+                    node("memory", kind="archmorph_memory", provider="aws"),
+                    *(
+                        node(f"r{i}", kind="archmorph_agent_runtime", provider="aws")
+                        for i in range(1_000)
+                    ),
+                ],
+                "connections": [
+                    link(f"{i}-{target}", source=f"r{i}", target=target)
                     for i in range(1_000)
-                ]
+                    for target in ("identity", "memory")
+                ],
             },
-            "A design can have at most 5,000 links; this one has 6,000",
+            "A design can have at most 5,000 links; this one has 5,001",
         ),
     ],
 )

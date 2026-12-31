@@ -5,7 +5,7 @@ from typing import Any, Literal
 import pytest
 from fastapi.testclient import TestClient
 
-from archmorph.agent_ready import Access, assess, morph
+from archmorph.agent_ready import Access, MorphResult, assess, morph, summarize
 from archmorph.app import create_app
 from archmorph.compromise import analyze_compromise
 from archmorph.graph import Connection, Graph
@@ -41,8 +41,42 @@ def reachable(graph: Graph, start: str, end: str, blocked: str | None = None) ->
     return False
 
 
+def provider_of(result: MorphResult, part: str) -> str:
+    """The ID of the node that provides something agents need, whether it is new or not."""
+    found = [item.node_id for item in result.added if item.part == part]
+    found += [item.node_id for item in result.covered if item.part == part]
+    return found[0]
+
+
+ADDED = {
+    "aws": [
+        "aws_bedrockagentcore_agent_runtime",
+        "aws_iam_role",
+        "aws_bedrockagentcore_gateway",
+        "aws_bedrockagentcore_memory",
+        "aws_cloudwatch_log_group",
+        "archmorph_approval_step",
+    ],
+    "azure": [
+        "azurerm_cognitive_account_project",
+        "azurerm_cognitive_account",
+        "archmorph_agent_identity",
+        "azurerm_api_management",
+        "azurerm_cosmosdb_account",
+        "azurerm_application_insights",
+        "archmorph_approval_step",
+    ],
+    "gcp": [
+        "google_vertex_ai_reasoning_engine",
+        "google_network_services_agent_gateway",
+        "google_logging_project_bucket_config",
+        "archmorph_approval_step",
+    ],
+}
+
+
 @pytest.mark.parametrize("cloud", ["aws", "azure", "gcp"])
-def test_morph_adds_evidenced_parts_and_controlled_paths(cloud: Any) -> None:
+def test_morph_adds_products_and_controlled_paths(cloud: Any) -> None:
     graph = Graph.model_validate(graph_data())
     original = graph.model_copy(deep=True)
     access = [
@@ -59,22 +93,17 @@ def test_morph_adds_evidenced_parts_and_controlled_paths(cloud: Any) -> None:
     assert before.present == []
     assert after.missing == []
     assert len(after.present) == 8
-    assert len(result.added) == 8
+    # Every need is met, and by one part that is either new or named under "covered".
+    met = [item.part for item in result.covered] + sorted({item.part for item in result.added})
+    assert sorted(met) == sorted(before.missing)
     assert all(item.risk.startswith("ASI") and item.control for item in result.added)
+    assert result.can_use == ["read-data", "write-data"]
     added = [node for node in result.graph.nodes if node.id not in {"read-data", "write-data"}]
-    assert len(added) == 8
-    assert all(
-        node.kind.startswith("archmorph_")
-        and node.provider == cloud
-        and node.name
-        and node.evidence.status == "inferred"
-        and node.evidence.source
-        for node in added
-    )
-    parts = {node.kind: node.id for node in added}
-    runtime = parts["archmorph_agent_runtime"]
-    gateway = parts["archmorph_tool_gateway"]
-    approval = parts["archmorph_approval_step"]
+    assert [node.kind for node in added] == ADDED[cloud]
+    assert all(node.provider == cloud and node.evidence.status == "proposed" for node in added)
+    runtime = provider_of(result, "archmorph_agent_runtime")
+    gateway = provider_of(result, "archmorph_tool_gateway")
+    approval = provider_of(result, "archmorph_approval_step")
     for target in ("read-data", "write-data"):
         assert reachable(result.graph, runtime, target)
         assert not reachable(result.graph, runtime, target, blocked=gateway)
@@ -83,7 +112,7 @@ def test_morph_adds_evidenced_parts_and_controlled_paths(cloud: Any) -> None:
         )
     assert not reachable(result.graph, runtime, "write-data", blocked=approval)
     assert reachable(result.graph, runtime, "read-data", blocked=approval)
-    assert all(edge.evidence.status == "inferred" for edge in result.graph.connections)
+    assert all(edge.evidence.status == "proposed" for edge in result.graph.connections)
 
     repeated = morph(result.graph, cloud, access)
     assert repeated.graph == result.graph
@@ -101,8 +130,7 @@ def test_api_returns_assessment_graph_and_added_controls() -> None:
     assert response.status_code == 200
     body = response.json()
     assert len(body["assessment"]["missing"]) == 8
-    assert len(body["graph"]["nodes"]) == 10
-    assert len(body["added"]) == 8
+    assert len(body["graph"]["nodes"]) == 2 + len(body["added"]) == 9
     request["graph"] = body["graph"]
     second = TestClient(create_app()).post("/api/morph/agent-ready", json=request)
     assert second.status_code == 200
@@ -160,11 +188,10 @@ def test_dependency_between_selected_nodes_is_preserved() -> None:
 
 def test_id_collisions_and_partial_existing_parts() -> None:
     data = graph_data()
-    data["nodes"][0]["id"] = "archmorph_agent_runtime"
+    data["nodes"][0]["id"] = "aws_bedrockagentcore_agent_runtime"
     graph = Graph.model_validate(data)
     first = morph(graph, "aws", [])
-    assert len(first.added) == 8
-    assert first.graph.nodes[2].id != "archmorph_agent_runtime"
+    assert first.graph.nodes[2].id == "aws_bedrockagentcore_agent_runtime_2"
     second = morph(first.graph, "aws", [])
     assert second.graph == first.graph
     assert second.added == []
@@ -185,7 +212,7 @@ def test_reuses_partial_parts_and_does_not_mutate_them() -> None:
     original = graph.model_copy(deep=True)
     assert assess(graph, "gcp").present == ["archmorph_agent_identity"]
     result = morph(graph, "gcp", [])
-    assert len(result.added) == 7
+    assert provider_of(result, "archmorph_agent_identity") == "existing-identity"
     assert result.graph.nodes[2] == graph.nodes[2]
     assert graph == original
     assert morph(result.graph, "gcp", []).graph == result.graph
@@ -223,14 +250,14 @@ def test_existing_direct_runtime_path_is_rejected(provider: str) -> None:
 
 
 def test_control_component_cannot_be_a_tool_target() -> None:
-    graph = morph(Graph.model_validate(graph_data()), "aws", []).graph
-    gateway = next(node for node in graph.nodes if node.kind == "archmorph_tool_gateway")
+    result = morph(Graph.model_validate(graph_data()), "aws", [])
+    graph, gateway = result.graph, provider_of(result, "archmorph_tool_gateway")
     response = TestClient(create_app()).post(
         "/api/morph/agent-ready",
         json={
             "graph": graph.model_dump(),
             "cloud": "aws",
-            "access": [{"node_id": gateway.id, "access": "read"}],
+            "access": [{"node_id": gateway, "access": "read"}],
         },
     )
     assert response.status_code == 422
@@ -240,9 +267,10 @@ def test_changed_access_reconciles_generated_routes() -> None:
     graph = Graph.model_validate(graph_data())
     read = [Access(node_id="read-data", access="read")]
     write = [Access(node_id="read-data", access="write")]
-    first = morph(graph, "aws", read).graph
-    approval = next(node.id for node in first.nodes if node.kind == "archmorph_approval_step")
-    runtime = next(node.id for node in first.nodes if node.kind == "archmorph_agent_runtime")
+    result = morph(graph, "aws", read)
+    first = result.graph
+    approval = provider_of(result, "archmorph_approval_step")
+    runtime = provider_of(result, "archmorph_agent_runtime")
 
     written = morph(first, "aws", write).graph
     assert not reachable(written, runtime, "read-data", blocked=approval)
@@ -271,7 +299,7 @@ def test_existing_access_is_rebuilt_from_request(status: Literal["observed", "st
     routes = [edge for edge in result.connections if edge.target == "read-data"]
     assert len(routes) == 1
     assert routes[0].source == approval
-    assert routes[0].evidence.status == "inferred"
+    assert routes[0].evidence.status == "proposed"
     assert graph == original
 
 
@@ -319,8 +347,8 @@ def test_selected_service_dependencies_are_not_agent_targets() -> None:
 def test_paths_through_other_controls_still_require_gateway(
     access: Literal["read", "write"],
 ) -> None:
-    graph = morph(Graph.model_validate(graph_data()), "aws", []).graph
-    identity = next(node.id for node in graph.nodes if node.kind == "archmorph_agent_identity")
+    result = morph(Graph.model_validate(graph_data()), "aws", [])
+    graph, identity = result.graph, provider_of(result, "archmorph_agent_identity")
     graph.connections.append(
         Connection.model_validate(
             {
@@ -458,7 +486,7 @@ def test_products_in_the_design_provide_the_runtime_and_tool_gateway(cloud: Any)
 
     result = morph(graph, cloud, access)
     added = {item.part for item in result.added}
-    assert added == set(before.missing)
+    assert added <= set(before.missing)
     assert "archmorph_agent_runtime" not in added
     assert "archmorph_tool_gateway" not in added
     assert all(edge in result.graph.connections for edge in graph.connections)
@@ -500,7 +528,7 @@ def test_products_count_only_in_their_own_cloud() -> None:
         node["provider"] = "azure"
     graph = Graph.model_validate(data)
     assert assess(graph, "azure").present == []
-    assert len(morph(graph, "azure", []).added) == 8
+    assert [n.kind for n in morph(graph, "azure", []).graph.nodes[6:]] == ADDED["azure"]
 
 
 def test_api_management_is_a_tool_gateway_only_when_an_agent_sends_requests_to_it() -> None:
@@ -562,3 +590,166 @@ def test_added_runtime_keeps_the_links_of_a_product_gateway() -> None:
     )
     with pytest.raises(ValueError, match="bypass"):
         morph(Graph.model_validate(data), "aws", access)
+
+
+def test_a_design_with_an_agent_platform_only_gets_what_is_missing() -> None:
+    kinds = {
+        "platform": "azurerm_cognitive_account",
+        "agents": "azurerm_cognitive_account_project",
+        "gateway": "azurerm_api_management",
+        "identity": "archmorph_agent_identity",
+        "history": "azurerm_cosmosdb_account",
+        "traces": "azurerm_application_insights",
+        "orders": "azurerm_mssql_database",
+        "carts": "azurerm_cosmosdb_account",
+    }
+    evidence = {"source": "design", "status": "proposed"}
+    data = {
+        "nodes": [
+            {"id": key, "name": key, "kind": kind, "provider": "azure", "evidence": evidence}
+            | {"area": "Agents"}
+            for key, kind in kinds.items()
+        ],
+        "connections": [
+            {"id": f"to-{key}", "source": "agents", "target": key, "kind": "sends_to"}
+            | {"evidence": evidence}
+            for key in ("gateway", "identity", "history", "traces")
+        ],
+    }
+    result = morph(Graph.model_validate(data), "azure", [])
+
+    assert [item.part for item in result.added] == ["archmorph_approval_step"]
+    assert result.graph.nodes[-1].area == "Agents"
+    covered = {item.part: item.node_id for item in result.covered}
+    assert covered == {
+        "archmorph_agent_runtime": "agents",
+        "archmorph_agent_identity": "identity",
+        "archmorph_tool_gateway": "gateway",
+        "archmorph_model_gateway": "gateway",
+        "archmorph_code_execution": "agents",
+        "archmorph_memory": "history",
+        "archmorph_tracing_limits": "traces",
+    }
+    # A database that no agent uses is not the memory of the agents, and can be given to them.
+    assert result.can_use == ["platform", "orders", "carts"]
+    assert result.already_reached == []
+
+
+def test_links_that_were_there_before_are_named_and_can_be_changed() -> None:
+    data = product_design("aws")
+    data["connections"].append(
+        {"id": "old", "source": "gateway", "target": "write-data", "kind": "sends_to"}
+        | {"evidence": {"source": "design", "status": "stated"}}
+    )
+    graph = Graph.model_validate(data)
+
+    before = morph(graph, "aws", [])
+    # Agents reach the files around the gateway, so access through it cannot be given.
+    assert before.can_use == ["model", "read-data", "write-data"]
+    assert before.already_reached == ["files", "model", "write-data"]
+    assert "also let them reach: files, model, write-data." in summarize(before)
+
+    after = morph(graph, "aws", [Access(node_id="write-data", access="write")])
+    approval = provider_of(after, "archmorph_approval_step")
+    assert not reachable(after.graph, "runtime", "write-data", blocked=approval)
+    assert after.already_reached == ["files", "model"]
+    assert after.stays_linked == ["files", "model", "write-data"]
+
+
+def test_an_agent_never_gets_the_role_of_another_agent() -> None:
+    evidence = {"source": "design", "status": "observed"}
+    kinds = {key: "aws_bedrockagentcore_agent_runtime" for key in "abcd"}
+    kinds |= {"role-a": "aws_iam_role", "role-b": "aws_iam_role"}
+    data = {
+        "nodes": [
+            {"id": key, "name": key, "kind": kind, "provider": "aws", "evidence": evidence}
+            for key, kind in kinds.items()
+        ],
+        "connections": [
+            {"id": f"{key}-role", "source": key, "target": f"role-{key}", "evidence": evidence}
+            for key in ("a", "b")
+        ],
+    }
+    result = morph(Graph.model_validate(data), "aws", [])
+    roles = {node.id for node in result.graph.nodes if node.kind == "aws_iam_role"}
+    used = {
+        key: [e.target for e in result.graph.connections if e.source == key and e.target in roles]
+        for key in "abcd"
+    }
+    assert used == {
+        "a": ["role-a"],
+        "b": ["role-b"],
+        "c": ["aws_iam_role"],
+        "d": ["aws_iam_role_2"],
+    }
+    assert morph(result.graph, "aws", []).graph == result.graph
+
+
+def test_an_agent_never_gets_the_memory_of_another_agent() -> None:
+    data = product_design("azure")
+    data["nodes"] += [
+        data["nodes"][0] | {"id": "second"},
+        data["nodes"][0] | {"id": "history", "kind": "azurerm_cosmosdb_account"},
+    ]
+    data["connections"].append(data["connections"][1] | {"id": "own", "target": "history"})
+    result = morph(Graph.model_validate(data), "azure", [])
+    stores = {n.id for n in result.graph.nodes if n.kind == "azurerm_cosmosdb_account"}
+    used = [(e.source, e.target) for e in result.graph.connections if e.target in stores]
+    assert used == [("runtime", "history"), ("second", "azurerm_cosmosdb_account")]
+    assert morph(result.graph, "azure", []).graph == result.graph
+    identities = [n.id for n in result.graph.nodes if n.kind == "archmorph_agent_identity"]
+    users = [(e.source, e.target) for e in result.graph.connections if e.target in identities]
+    assert users == [("runtime", identities[0]), ("second", identities[1])]
+
+
+def test_what_one_runtime_does_for_itself_is_added_for_another() -> None:
+    data = product_design("gcp")
+    data["nodes"].append(data["nodes"][0] | {"id": "custom", "kind": "archmorph_agent_runtime"})
+    # Asking another runtime for help does not give the own agents what that one has.
+    data["connections"].append(data["connections"][0] | {"id": "a", "source": "custom"})
+    data["connections"].append(
+        data["connections"][0] | {"id": "b", "source": "custom", "target": "runtime"}
+    )
+    result = morph(Graph.model_validate(data), "gcp", [])
+    kinds = {node.id: node.kind for node in result.graph.nodes}
+    links = [(e.source, kinds[e.target]) for e in result.graph.connections]
+    for kind in ("archmorph_agent_identity", "archmorph_code_execution", "archmorph_memory"):
+        assert ("custom", kind) in links
+        assert ("runtime", kind) not in links
+    assert morph(result.graph, "gcp", []).graph == result.graph
+
+
+def test_access_reaches_every_runtime_when_there_are_two_gateways() -> None:
+    data = product_design("aws")
+    data["nodes"] += [
+        data["nodes"][0] | {"id": "second"},
+        data["nodes"][1] | {"id": "second-gateway"},
+    ]
+    data["connections"].append(
+        data["connections"][0] | {"id": "own", "source": "second", "target": "second-gateway"}
+    )
+    graph = Graph.model_validate(data)
+    result = morph(graph, "aws", [Access(node_id="read-data", access="read")]).graph
+    assert reachable(result, "runtime", "read-data") and reachable(result, "second", "read-data")
+    assert not reachable(morph(graph, "aws", []).graph, "second", "gateway")
+
+
+def test_parts_behind_a_chosen_part_are_named() -> None:
+    data = graph_data()
+    data["connections"] = [
+        {"id": "behind", "source": "read-data", "target": "write-data", "kind": "sends_to"}
+        | {"evidence": {"source": "diagram", "status": "observed"}}
+    ]
+    result = morph(Graph.model_validate(data), "aws", [Access(node_id="read-data", access="read")])
+    assert result.already_reached == ["write-data"]
+
+
+def test_agents_send_their_traces_to_the_place_that_is_there() -> None:
+    data = graph_data()
+    data["nodes"].append(
+        data["nodes"][0] | {"id": "logs", "name": "Logs", "kind": "aws_cloudwatch_log_group"}
+    )
+    result = morph(Graph.model_validate(data), "aws", [])
+    assert provider_of(result, "archmorph_tracing_limits") == "logs"
+    assert "aws_cloudwatch_log_group" not in [n.kind for n in result.graph.nodes[3:]]
+    assert morph(result.graph, "aws", []).graph == result.graph

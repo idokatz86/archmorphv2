@@ -196,6 +196,9 @@ class OwnType(CatalogModel):
     kind: Literal["runs", "data", "messages", "connects", "protects", "other"]
     for_design: bool = Field(description="True when a new design may use it.")
     when_moved: str = Field(min_length=1)
+    products: dict[Cloud, str] = Field(
+        default_factory=dict, description="What a cloud calls it, when it has a name there."
+    )
 
 
 class Catalog(CatalogModel):

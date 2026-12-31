@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
 from archmorph.agent_features import FEATURES, run_feature, summarize_feature
-from archmorph.agent_ready import Access, AgentReadyResponse, agent_ready
+from archmorph.agent_ready import Access, AgentReadyResponse, agent_ready, summarize
 from archmorph.agent_ready import Cloud as AgentReadyCloud
 from archmorph.capture import CaptureError, capture_terraform_with_warnings
 from archmorph.capture_model import DescriptionRequest, DiagramRequest
@@ -272,8 +272,7 @@ def make_agent_ready_tool(
         return _error("Agent-ready design failed. Check the graph and access targets, then retry.")
     data = result.model_dump(mode="json")
     return _result(
-        f"Added {len(result.added)} controls; {len(result.assessment.present)} controls "
-        f"are present for {cloud}.",
+        summarize(result),
         data,
     )
 

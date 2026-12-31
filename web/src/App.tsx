@@ -28,7 +28,7 @@ import {
   isProse,
 } from "./CaptureStep";
 import { CompareDesigns } from "./CompareDesigns";
-import { type Design, DesignFiles, type MorphResult } from "./DesignFiles";
+import { type AgentAccess, type Design, DesignFiles, type MorphResult } from "./DesignFiles";
 import {
   applyCorrections,
   type Catalog,
@@ -89,6 +89,15 @@ class CanvasBoundary extends Component<
       </div>
     );
   }
+}
+
+/** The cloud that most parts of a design are in. */
+function mainCloud(graph: GraphData | null): Cloud | undefined {
+  const count = (cloud: Cloud) =>
+    graph?.nodes.filter((node) => node.provider === cloud).length ?? 0;
+  const clouds: Cloud[] = ["aws", "azure", "gcp"];
+  const [first] = clouds.sort((a, b) => count(b) - count(a));
+  return first && count(first) ? first : undefined;
 }
 
 type Capture = GraphData & { warnings: string[] };
@@ -317,6 +326,7 @@ export function App() {
       setDesignReplaced(false);
       dropNewer();
       setOriginal({ nodes: data.nodes, connections: data.connections });
+      cloudForAgents(data);
       resetCorrections();
       // On a phone the panel would cover the picture that the person waits for.
       setPanel(data.design && !window.matchMedia?.("(max-width: 700px)").matches ? "about" : null);
@@ -335,6 +345,11 @@ export function App() {
     });
   }
 
+  /** New agent parts belong next to the rest of a design, so they start in its cloud. */
+  function cloudForAgents(graph: GraphData) {
+    if (morphType === "agent-ready") setCloud(mainCloud(graph) ?? cloud);
+  }
+
   /** Shows another design in place of this one. Everything that was made from it goes. */
   function replaceDesign(next: Proposal, graph: GraphData, message: string) {
     invalidate("design", "morph", "stress", "ship");
@@ -342,6 +357,7 @@ export function App() {
     setProposal(next);
     setDesignReplaced(true);
     setOriginal(graph);
+    cloudForAgents(graph);
     resetCorrections();
     setVariant(null);
     setVersion("original");
@@ -376,16 +392,20 @@ export function App() {
     setBefore(null);
   }
 
-  function morph() {
+  function morph(access: AgentAccess = {}) {
     if (!corrected) return;
     invalidate("design");
     const body =
       morphType === "cloud"
         ? { graph: corrected, target_cloud: cloud }
-        : { graph: corrected, cloud, access: [] };
+        : {
+            graph: corrected,
+            cloud,
+            access: Object.entries(access).map(([node_id, mode]) => ({ node_id, access: mode })),
+          };
     void post<MorphResult>("morph", `/api/morph/${morphType}`, body, "", (data) => {
       invalidate("stress", "ship");
-      setVariant({ ...data, cloud });
+      setVariant({ ...data, cloud, ...(morphType === "agent-ready" ? { access } : {}) });
       setGraphRevision((revision) => revision + 1);
       setSelection(null);
       setVariantDescription(
@@ -814,7 +834,10 @@ export function App() {
     for (const part of variant.added ?? []) {
       annotations[part.node_id] = {
         verdict: "added",
-        differences: [`Guards against: ${part.risk}.`, part.control],
+        differences: [
+          `Guards against: ${part.risk.replace(/^ASI\d+ /, "").toLowerCase()}.`,
+          part.control,
+        ],
       };
     }
   }
@@ -1009,6 +1032,9 @@ export function App() {
                   onMorphType={(value) => {
                     if (value !== morphType) invalidate("morph");
                     setMorphType(value);
+                    // New agent parts belong next to the rest of the design.
+                    if (value === "agent-ready" && value !== morphType && !variant?.added)
+                      setCloud(mainCloud(corrected) ?? cloud);
                   }}
                   onCloud={(value) => {
                     if (value !== cloud) invalidate("morph");

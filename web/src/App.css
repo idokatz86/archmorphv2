@@ -1143,3 +1143,21 @@ p {
     display: none;
   }
 }
+
+.agent-access {
+  margin-top: 12px;
+}
+.agent-access summary {
+  min-height: 24px;
+  color: var(--color-accent);
+  font-weight: 650;
+  cursor: pointer;
+}
+.agent-access label {
+  margin: 0;
+  color: var(--color-text);
+  font-weight: 650;
+}
+.agent-access select {
+  margin-top: 6px;
+}

@@ -111,6 +111,8 @@ export const toneIcons: Record<Tone, LucideIcon> = {
 
 export type Line = {
   id: string;
+  /** Set when one part has more than one line. */
+  key?: string;
   name: string;
   reason: string;
   notes: string[];
@@ -593,6 +595,7 @@ export function changeSummary(
     graph: GraphData;
     report?: { entries: MorphEntry[] };
     added?: { node_id: string }[];
+    covered?: { part: string; name: string; node_id: string; reason: string }[];
     cloud?: string;
   },
   fallbackCloud: string,
@@ -688,25 +691,35 @@ export function changeSummary(
     };
   }
   const added = variant.added;
+  const covered = variant.covered ?? [];
   const n = added.length;
   return {
     sentence: n
       ? `${n} ${plural(n, "part is", "parts are")} added to make it ready for AI agents.`
       : "No parts were added. It already has what AI agents need.",
-    groups: n
-      ? [
-          {
-            title: "Added",
-            lines: added.map((part) => ({
-              id: part.node_id,
-              name: name(part.node_id),
-              reason: nodes.get(part.node_id)?.evidence.source ?? "",
-              notes: inferredPart(part.node_id) ? [inferredPartNote] : [],
-              path: [part.node_id],
-            })),
-          },
-        ]
-      : [],
+    groups: [
+      {
+        title: "Added",
+        lines: added.map((part) => ({
+          id: part.node_id,
+          name: name(part.node_id),
+          reason: nodes.get(part.node_id)?.evidence.source ?? "",
+          notes: inferredPart(part.node_id) ? [inferredPartNote] : [],
+          path: [part.node_id],
+        })),
+      },
+      {
+        title: "Covered without a new part",
+        lines: covered.map((item) => ({
+          id: item.node_id,
+          key: item.part,
+          name: item.name,
+          reason: `Done by ${name(item.node_id)}. ${item.reason}`,
+          notes: [],
+          path: [item.node_id],
+        })),
+      },
+    ].filter((group) => group.lines.length),
     notes: [],
   };
 }
