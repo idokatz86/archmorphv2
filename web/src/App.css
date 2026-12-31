@@ -1154,6 +1154,18 @@ p {
   margin: 0;
   line-height: 2.75rem;
 }
+.design-change-removed summary.design-change-name {
+  display: list-item;
+  min-height: 44px;
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.about-design .design-change-removed p {
+  margin: 0;
+  line-height: 1.5;
+}
 .studio-step button.design-change-name {
   min-height: 44px;
   margin: 0;

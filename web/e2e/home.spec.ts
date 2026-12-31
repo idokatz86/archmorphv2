@@ -364,6 +364,7 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   await expect(
     page.getByRole("heading", { name: "The new version changes 6 parts." }),
   ).toBeVisible();
+  await expect(page.getByRole("button", { name: "What changed" })).toHaveCount(0);
   const shopChange = changed.locator(".answer-line").filter({ hasText: "Shop" });
   const shopButton = shopChange.getByRole("button", { name: /^Shop\b/ });
   await expect(shopButton).toHaveClass(/\banswer-item\b/);

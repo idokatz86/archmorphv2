@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cloudNames, namer, plural, readableName, settingWords } from "./answers";
 import {
   type Catalog,
+  evidenceWords,
   type GraphConnection,
   type GraphData,
   type GraphNode,
@@ -517,17 +518,20 @@ export function DesignChanges({
   const afterName = namer(after);
   const beforeName = namer(before);
   const changed = result ? changedParts(result) : [];
+  const removed = new Map(result?.nodes.removed.map((node) => [node.id, node]));
   const groups = result
     ? ([
-        ["Added", result.nodes.added.map((node) => node.id), true],
-        ["Removed", result.nodes.removed.map((node) => node.id), false],
-        ["Changed", changed, true],
+        ["Added", result.nodes.added.map((node) => node.id)],
+        ["Removed", [...removed.keys()]],
+        ["Changed", changed],
       ] as const)
     : [];
+  // A connection whose source alone changed has changed too.
   const connections = result
     ? result.connections.added.length +
       result.connections.removed.length +
-      result.connections.changed.length
+      result.connections.changed.length +
+      result.evidence_changes.filter((change) => change.item_type === "connection").length
     : 0;
   return (
     <section className="design-changes" aria-label="What the change did">
@@ -554,22 +558,35 @@ export function DesignChanges({
         </button>
       )}
       {groups.map(
-        ([label, ids, open]) =>
+        ([label, ids]) =>
           ids.length > 0 && (
             <div key={label} className="design-change-group">
               <h4>{label}</h4>
               <ul>
-                {ids.map((id) => (
-                  <li key={id}>
-                    {open ? (
-                      <button type="button" className="design-change-name" onClick={() => onOpen(id)}>
-                        {afterName(id)}
-                      </button>
-                    ) : (
-                      beforeName(id)
-                    )}
-                  </li>
-                ))}
+                {ids.map((id) => {
+                  const node = removed.get(id);
+                  return (
+                    <li key={id}>
+                      {node ? (
+                        // A removed part is no longer on the canvas, so it opens here and cannot be changed.
+                        <details className="design-change-removed">
+                          <summary className="design-change-name">{beforeName(id)}</summary>
+                          <p>{readable(node.kind)}</p>
+                          <p>{node.evidence.source}</p>
+                          <p>{evidenceWords[node.evidence.status]}</p>
+                        </details>
+                      ) : (
+                        <button
+                          type="button"
+                          className="design-change-name"
+                          onClick={() => onOpen(id)}
+                        >
+                          {afterName(id)}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ),

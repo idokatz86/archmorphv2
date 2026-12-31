@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { CompareDesigns } from "./CompareDesigns";
+import { CompareDesigns, DesignChanges, useComparison } from "./CompareDesigns";
 import type { GraphData } from "./GraphView";
 
 afterEach(() => {
@@ -428,4 +428,53 @@ test("the sentence about a change counts added, removed and changed parts", asyn
   expect(changeSentence(3, 1, 2)).toBe("3 parts added, 1 removed, 2 changed.");
   expect(changeSentence(0, 1, 0)).toBe("1 part removed.");
   expect(changeSentence(0, 0, 0)).toBe("Nothing changed.");
+});
+
+function Changes({ before, after }: { before: GraphData; after: GraphData }) {
+  const comparison = useComparison(before, after);
+  return <DesignChanges before={before} after={after} comparison={comparison} onOpen={() => {}} />;
+}
+
+test("a change that only gives a connection another source is not called nothing", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        ...result,
+        nodes: { added: [], removed: [], changed: [] },
+        evidence_changes: [
+          {
+            item_type: "connection",
+            id: "c",
+            before: { source: "input", status: "observed" },
+            after: { source: "you", status: "stated" },
+          },
+        ],
+      }),
+    ),
+  );
+  render(<Changes before={graph} after={{ ...graph }} />);
+  expect(await screen.findByText("No parts changed, only how they connect.")).toBeTruthy();
+  expect(screen.queryByText("Nothing changed.")).toBeNull();
+});
+
+test("a removed part opens its details, though it is no longer in the design", async () => {
+  const removed = graph.nodes[0];
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        response({ ...result, nodes: { added: [], removed: [removed], changed: [] } }),
+      ),
+  );
+  render(<Changes before={graph} after={{ nodes: [], connections: [] }} />);
+  expect(await screen.findByText("1 part removed.")).toBeTruthy();
+  const name = screen.getByText("Service");
+  const details = name.closest("details");
+  expect(name.tagName).toBe("SUMMARY");
+  expect(details?.open).toBe(false);
+  fireEvent.click(name);
+  expect(details?.open).toBe(true);
+  expect(screen.getByText("Read from your input.")).toBeTruthy();
 });
