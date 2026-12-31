@@ -507,6 +507,8 @@ export function App() {
         title: systemName,
         warnings: warnings.slice(0, 200).map((warning) => warning.slice(0, 1000)),
         warning_count: warnings.length,
+        // A proposed design is explained in the report: what, why, and what is still open.
+        notes: proposal?.notes,
       },
       "The report was downloaded. It opens in any browser.",
       ({ name, html }) => download(name, html, "text/html"),
