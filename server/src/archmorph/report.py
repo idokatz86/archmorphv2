@@ -15,9 +15,10 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 from archmorph.catalog import Cloud, catalog, helper_note, lookup_terraform_type
+from archmorph.design import DesignNotes
 from archmorph.graph import Connection, Graph, Node
 from archmorph.morph import MorphEntry, engine_is_missing, morph_cloud, product_name
-from archmorph.report_picture import picture
+from archmorph.report_picture import OTHER_AREA, picture
 from archmorph.ship import visible
 from archmorph.stress import Effect, Failure, FailureResult, analyze_failure
 
@@ -51,6 +52,10 @@ class ReportRequest(BaseModel):
     )
     warning_count: int | None = Field(
         default=None, ge=0, description="How many warnings there were, when not all are given."
+    )
+    notes: DesignNotes | None = Field(
+        default=None,
+        description="What Archmorph said about a design that it proposed, as returned with it.",
     )
 
 
@@ -563,13 +568,64 @@ def _changes(writer: _Writer, entries: list[MorphEntry], moved: dict[str, Node])
     return body
 
 
+def _proposed(writer: _Writer) -> str:
+    """List the parts in their areas, with the product and the reason of each."""
+    areas: dict[str, list[Node]] = defaultdict(list)
+    for node in writer.graph.nodes:
+        areas[node.area or OTHER_AREA].append(node)
+    body = ""
+    for area, nodes in areas.items():
+        items = []
+        for node in nodes:
+            if node.evidence.status == "proposed":
+                why = _text(node.evidence.source)
+            else:
+                why = _READ[node.evidence.status] + writer.sources.cite([node.evidence.source])
+            items.append(
+                f'<li dir="auto"><strong>{_text(writer.labels[node.id])}</strong> '
+                f"({_text(_product(node))}): {why}</li>"
+            )
+        body += f'<h3 dir="auto">{_text(area)}</h3><ul class="notes">{"".join(items)}</ul>'
+    return body or "<p>The design has no parts.</p>"
+
+
+def _assumed(notes: DesignNotes) -> str:
+    if not notes.assumptions:
+        return "<p>The proposal names nothing that was assumed.</p>"
+    items = "".join(f'<li dir="auto">{_text(item)}</li>' for item in notes.assumptions)
+    return (
+        "<p>The person did not say these things, so the proposal decided them.</p>"
+        f'<ul class="notes">{items}</ul>'
+    )
+
+
+def _to_decide(notes: DesignNotes) -> str:
+    if not notes.questions:
+        return "<p>The proposal names no open questions.</p>"
+    body = "<p>Each answer could change the design.</p>"
+    for question in notes.questions:
+        options = "".join(f'<li dir="auto">{_text(option)}</li>' for option in question.options)
+        body += (
+            f'<h3 dir="auto">{_text(question.question)}</h3>'
+            f'<p>The options:</p><ul class="notes">{options}</ul>'
+            f"<p>What the design does now: <strong><bdi>{_text(question.chosen)}</bdi></strong></p>"
+        )
+    return body
+
+
 def write_report(request: ReportRequest) -> str:
     writer = _Writer(request)
-    title = _text(request.title.strip() or "Your system")
+    notes = request.notes
+    title = _text(request.title.strip() or (notes.title if notes else "") or "Your system")
     today = date.today()
     stops, stops_sentence, worst = _what_stops(writer)
     is_open, open_sentence = _what_is_open(writer)
-    sections = [("What stops, and what does it take with it?", stops)]
+    sections = []
+    if notes:
+        sections.append(("What is proposed?", _proposed(writer)))
+        sections.append(("What was assumed?", _assumed(notes)))
+        sections.append(("What is still to decide?", _to_decide(notes)))
+    sections.append(("What stops, and what does it take with it?", stops))
     sections.append(("What is open to the internet?", is_open))
     conclusion = [stops_sentence, open_sentence]
     if request.target_cloud:
@@ -591,11 +647,21 @@ def write_report(request: ReportRequest) -> str:
         conclusion.append(
             f"{_count(open_points, 'open point', 'open points')} could change this answer."
         )
+    if notes and notes.questions:
+        questions = _count(len(notes.questions), "question is", "questions are")
+        conclusion.append(f"<strong>{questions} still to decide</strong> for this proposal.")
     sections.append(("What is in the system?", writer.parts() + writer.link_list()))
     names = {node.id: _readable(node.name) for node in request.graph.nodes}
     drawing = picture(writer.graph, names, _product, worst)
     body = "".join(f"<section><h2>{head}</h2>{text}</section>" for head, text in sections)
     points = "".join(f"<li>{sentence}</li>" for sentence in conclusion if sentence)
+    about = ""
+    if notes:
+        about = (
+            f'<p class="summary" dir="auto">{_text(notes.summary)}</p>'
+            '<p class="notice"><strong>This is a proposal.</strong> Archmorph made it with an AI '
+            "model from what a person asked for. People must check it before anyone builds it.</p>"
+        )
     checked = catalog.last_verified
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -604,7 +670,7 @@ def write_report(request: ReportRequest) -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>Decision report: {title}</title><style>{_STYLE}</style></head><body><main>"
         f'<p class="small">Decision report, {today.day} {today:%B %Y}</p>'
-        f"<h1><bdi>{title}</bdi></h1>"
+        f'<h1 dir="auto">{title}</h1>{about}'
         f'<section class="conclusion"><h2>Conclusion</h2><ul>{points}</ul></section>'
         f"{drawing}{body}<section><h2>Sources</h2>"
         "<p>A name with a number, such as main.tf:12, is a file and a line. Vendor pages were last "
@@ -632,6 +698,8 @@ a{color:var(--accent)}bdi,li{overflow-wrap:anywhere}
 .cite:hover,.cite:focus{text-decoration:underline}
 .conclusion{background:var(--soft);border-radius:12px;padding:20px 24px;font-size:1.1rem}
 .conclusion h2{margin:0 0 8px}
+.summary{font-size:1.15rem}.notes{padding-inline:22px}
+.notice{border-left:4px solid var(--accent);background:var(--soft);padding:12px 16px}
 .wide{overflow-x:auto;margin:16px 0}
 table{border-collapse:collapse;width:100%;font-size:.95rem}
 caption{text-align:left;font-weight:600;padding-bottom:6px}
@@ -646,9 +714,11 @@ th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1p
 .picture .worst .flag{fill:var(--bad);font-size:11px}
 .picture path{fill:none;stroke:var(--muted);stroke-width:1.5}
 .picture .tip{fill:var(--muted);stroke:none}
+.picture .area rect{fill:none;stroke:var(--line);stroke-width:1.5}
+.picture .area text{fill:var(--muted);font-size:12px;letter-spacing:.02em}
 :target{background:var(--soft);outline:2px solid var(--accent)}
 @media print{main{max-width:none;padding:0}h2,h3,h4,caption{break-after:avoid}
-tr,li,.conclusion,.picture{break-inside:avoid}.wide{overflow:visible}}
+tr,li,.conclusion,.notice,.picture{break-inside:avoid}.wide{overflow:visible}}
 """.replace("\n", "")
 
 

@@ -12,6 +12,8 @@ PER_ROW = 4
 WIDTH, HEIGHT = 190, 54
 GAP_X, GAP_Y = 22, 44
 FLAG = 18
+AREA_HEAD, AREA_GAP = 26, 16
+OTHER_AREA = "Other parts"
 
 
 def _layers(ids: list[str], links: list[tuple[str, str]]) -> dict[str, int]:
@@ -45,6 +47,23 @@ def _layers(ids: list[str], links: list[tuple[str, str]]) -> dict[str, int]:
     return layers
 
 
+def _areas(nodes: dict[str, Node], layers: dict[str, int]) -> list[tuple[str, list[str]]]:
+    """Group the parts by area, as the app draws them, or return nothing for a design without.
+
+    The areas come in the order in which requests reach them, and so do the parts in each area.
+    """
+    named = [node.area for node in nodes.values() if node.area]
+    if len(set(named)) < 2 or len(named) * 2 <= len(nodes):
+        return []
+    groups: dict[str, list[str]] = defaultdict(list)
+    for node_id in sorted(nodes, key=lambda n: (layers[n], n)):
+        groups[nodes[node_id].area or OTHER_AREA].append(node_id)
+    return sorted(
+        groups.items(),
+        key=lambda item: (sum(layers[n] for n in item[1]) / len(item[1]), item[0]),
+    )
+
+
 def _short(text: str, length: int) -> str:
     text = visible(text)
     return html.escape(text if len(text) <= length else text[: length - 1].rstrip() + "\u2026")
@@ -66,22 +85,40 @@ def picture(
     if not 2 <= len(nodes) <= MAX_PARTS:
         return ""
     layers = _layers(sorted(nodes), links)
+    groups = _areas(nodes, layers)
+    left = 14 if groups else 4
     rows: list[list[str]] = []
+    tops: list[int] = []
+    frames: list[tuple[str, int, int]] = []
     place: dict[str, tuple[int, float]] = {}
-    for layer in range(max(layers.values()) + 1):
-        members = [node_id for node_id in sorted(nodes) if layers[node_id] == layer]
-        # Below the parts that point at it, so that fewer lines cross.
-        above = {n: [place[s][1] for s, t in links if t == n and s in place] for n in members}
-        members.sort(key=lambda n: (sum(above[n]) / len(above[n]) if above[n] else 0, n))
-        for start in range(0, len(members), PER_ROW):
-            row = members[start : start + PER_ROW]
-            for index, node_id in enumerate(row):
-                place[node_id] = (len(rows), index + (PER_ROW - len(row)) / 2)
-            rows.append(row)
+
+    def add(row: list[str], top: int) -> None:
+        for index, node_id in enumerate(row):
+            place[node_id] = (len(rows), index + (PER_ROW - len(row)) / 2)
+        rows.append(row)
+        tops.append(top)
+
+    if groups:
+        top = 0
+        for area, members in groups:
+            first = top + AREA_HEAD + FLAG
+            for start in range(0, len(members), PER_ROW):
+                add(members[start : start + PER_ROW], first + start // PER_ROW * (HEIGHT + GAP_Y))
+            bottom = tops[-1] + HEIGHT + 12
+            frames.append((area, top, bottom))
+            top = bottom + AREA_GAP
+    else:
+        for layer in range(max(layers.values()) + 1):
+            members = [node_id for node_id in sorted(nodes) if layers[node_id] == layer]
+            # Below the parts that point at it, so that fewer lines cross.
+            above = {n: [place[s][1] for s, t in links if t == n and s in place] for n in members}
+            members.sort(key=lambda n: (sum(above[n]) / len(above[n]) if above[n] else 0, n))
+            for start in range(0, len(members), PER_ROW):
+                add(members[start : start + PER_ROW], FLAG + len(rows) * (HEIGHT + GAP_Y))
 
     def corner(node_id: str) -> tuple[int, int]:
         row, column = place[node_id]
-        return 4 + round(column * (WIDTH + GAP_X)), FLAG + row * (HEIGHT + GAP_Y)
+        return left + round(column * (WIDTH + GAP_X)), tops[row]
 
     lines = []
     for source, target in links:
@@ -115,11 +152,17 @@ def picture(
     if others:
         parts = "1 other part is" if others == 1 else f"{others:,} other parts are"
         note = f'<p class="small">{parts} not in the picture. The table has every part.</p>'
-    width = 8 + PER_ROW * (WIDTH + GAP_X)
-    height = FLAG + len(rows) * (HEIGHT + GAP_Y) - GAP_Y + 4
+    width = 2 * left + PER_ROW * (WIDTH + GAP_X)
+    height = frames[-1][2] + 2 if frames else tops[-1] + HEIGHT + 4
+    areas = "".join(
+        f'<g class="area"><rect x="1" y="{top + 1}" width="{width - 2}" height="{bottom - top}" '
+        f'rx="12"/><text x="{left}" y="{top + 20}">{_short(area, 60)}</text></g>'
+        for area, top, bottom in frames
+    )
     return (
         f'<div class="picture"><svg xmlns="http://www.w3.org/2000/svg" role="img" '
-        f'aria-label="The linked parts of the system. The end of this report lists the links." '
+        f'aria-label="The linked parts of the system{" in their areas" if frames else ""}. '
+        f'The end of this report lists the links." '
         f'width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
-        f"{''.join(lines)}{''.join(boxes)}</svg>{note}</div>"
+        f"{areas}{''.join(lines)}{''.join(boxes)}</svg>{note}</div>"
     )
