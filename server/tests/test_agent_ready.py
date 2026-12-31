@@ -684,6 +684,20 @@ def test_an_agent_never_gets_the_role_of_another_agent() -> None:
     assert morph(result.graph, "aws", []).graph == result.graph
 
 
+def test_an_agent_never_gets_the_memory_of_another_agent() -> None:
+    data = product_design("azure")
+    data["nodes"] += [
+        data["nodes"][0] | {"id": "second"},
+        data["nodes"][0] | {"id": "history", "kind": "azurerm_cosmosdb_account"},
+    ]
+    data["connections"].append(data["connections"][1] | {"id": "own", "target": "history"})
+    result = morph(Graph.model_validate(data), "azure", [])
+    stores = {n.id for n in result.graph.nodes if n.kind == "azurerm_cosmosdb_account"}
+    used = [(e.source, e.target) for e in result.graph.connections if e.target in stores]
+    assert used == [("runtime", "history"), ("second", "azurerm_cosmosdb_account")]
+    assert morph(result.graph, "azure", []).graph == result.graph
+
+
 def test_parts_behind_a_chosen_part_are_named() -> None:
     data = graph_data()
     data["connections"] = [

@@ -286,6 +286,7 @@ def test_agent_ready_shortens_links_from_a_part_with_a_long_id(client: TestClien
             {
                 "nodes": [
                     node("identity", kind="archmorph_agent_identity", provider="aws"),
+                    node("memory", kind="archmorph_memory", provider="aws"),
                     *(
                         node(f"r{i}", kind="archmorph_agent_runtime", provider="aws")
                         for i in range(1_000)

@@ -211,6 +211,7 @@ RUNTIME = "archmorph_agent_runtime"
 IDENTITY = "archmorph_agent_identity"
 GATEWAY = "archmorph_tool_gateway"
 APPROVAL = "archmorph_approval_step"
+MEMORY = "archmorph_memory"
 TRACING = "archmorph_tracing_limits"
 
 
@@ -439,7 +440,7 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         for node in result.nodes
         if RUNTIME in roles.get(node.id, {}) and node.provider == cloud
     ]
-    # A runtime that has its own identity or memory never gets that of another one.
+    # Each runtime has an identity and a memory of its own, never those of another one.
     has: dict[str, set[str]] = {runtime: set() for runtime in runtimes}
     owned: set[str] = set()
     for edge in graph.connections:
@@ -451,9 +452,10 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
             target = parts[part.kind].id
             if part.kind in has[runtime]:
                 continue
-            if part.kind == IDENTITY and target in owned and parts[IDENTITY].kind in SHARED:
-                product = next(item for item in NEW_PRODUCTS[cloud] if IDENTITY in item.provides)
-                own = add(product.kind, product.name, product.provides[IDENTITY], part)
+            private = part.kind in {IDENTITY, MEMORY} and parts[part.kind].kind in PROVIDES
+            if private and target in owned and target not in runtimes:
+                product = next(item for item in NEW_PRODUCTS[cloud] if part.kind in item.provides)
+                own = add(product.kind, product.name, product.provides[part.kind], part)
                 roles[own.id] = product.provides
                 products.add(own.id)
                 target = own.id
