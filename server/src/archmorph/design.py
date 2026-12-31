@@ -98,6 +98,9 @@ DATABASE_TYPES = frozenset(
         "google_sql_database",
     }
 )
+# Parts outside the cloud. When they send requests to a Cosmos DB account, it is a database too.
+OUTSIDE_TYPES = frozenset({"archmorph_external", "archmorph_on_premises"})
+OUTSIDE_DATABASE_TYPES = frozenset({"azurerm_cosmosdb_account"})
 # Parts that collect logs or traces, besides a log store.
 LOG_TYPES = frozenset(
     {"archmorph_tracing_limits", "aws_cloudtrail", "azurerm_application_insights"}
@@ -438,9 +441,9 @@ def weaknesses(graph: Graph) -> list[str]:
     outside = [
         f"{nodes[source].name} to {nodes[target].name}"
         for source, targets in calls.items()
-        if nodes[source].kind == "archmorph_external"
+        if nodes[source].kind in OUTSIDE_TYPES
         for target in targets
-        if _is_database(nodes[target].kind)
+        if _is_database(nodes[target].kind) or nodes[target].kind in OUTSIDE_DATABASE_TYPES
     ]
     if outside:
         found.append(

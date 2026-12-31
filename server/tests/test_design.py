@@ -414,6 +414,18 @@ def test_a_good_design_has_no_weaknesses() -> None:
             "Users to Orders.",
         ),
         (
+            GOOD_PARTS,
+            [*GOOD_LINKS, ("erp", "sends_to", "orders")],
+            "People or systems outside the cloud send requests straight to a database: "
+            "Erp to Orders.",
+        ),
+        (
+            GOOD_PARTS | {"chats": "azurerm_cosmosdb_account"},
+            [*GOOD_LINKS, ("agent", "sends_to", "chats"), ("users", "sends_to", "chats")],
+            "People or systems outside the cloud send requests straight to a database: "
+            "Users to Chats.",
+        ),
+        (
             {key: kind for key, kind in GOOD_PARTS.items() if key != "logs"},
             [link for link in GOOD_LINKS if "logs" not in link],
             "No part collects logs; add one place for them, such as Amazon CloudWatch Logs log "
