@@ -1,4 +1,5 @@
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,7 +13,9 @@ from mcp import Client
 
 from archmorph import models
 from archmorph.app import create_app
-from archmorph.design import MAX_CURRENT, MAX_PARTS, PATTERNS, clouds_in, types_for
+from archmorph.capture_model import component_id
+from archmorph.design import MAX_CURRENT, MAX_PARTS, PATTERNS, clouds_in, types_for, weaknesses
+from archmorph.graph import Graph
 from archmorph.mcp_server import server
 
 WISH = "Create an agent factory on Azure with a connection to our data centre"
@@ -331,3 +334,191 @@ def test_building_blocks_only_use_types_that_a_design_may_use(pattern: Any) -> N
     assert {item.type for item in pattern.parts} <= set(types_for([pattern.cloud]))
     assert {end for link in pattern.links for end in (link[0], link[2])} <= names
     assert all(q.default in q.options for q in pattern.questions)
+
+
+def graph(parts: dict[str, str], links: list[tuple[str, str, str]]) -> Graph:
+    def provider(kind: str) -> str:
+        if kind.startswith("archmorph_"):
+            return "other" if kind in {"archmorph_on_premises", "archmorph_external"} else "azure"
+        return {"aws": "aws", "azurerm": "azure", "google": "gcp"}[kind.split("_")[0]]
+
+    evidence = {"source": "test", "status": "proposed"}
+    nodes = [
+        {"id": key, "name": key.capitalize(), "kind": kind, "provider": provider(kind)}
+        | {"evidence": evidence}
+        for key, kind in parts.items()
+    ]
+    connections = [
+        {"id": f"{s}->{t} ({kind})", "source": s, "target": t, "kind": kind, "evidence": evidence}
+        for s, kind, t in links
+    ]
+    return Graph.model_validate({"nodes": nodes, "connections": connections})
+
+
+# Agents on Azure, an app and its database on AWS, and tools in the company's data centre.
+GOOD_PARTS = {
+    "agent": "azurerm_cognitive_account_project",
+    "gateway": "azurerm_api_management",
+    "vpn": "azurerm_virtual_network_gateway",
+    "erp": "archmorph_on_premises",
+    "app": "aws_lambda_function",
+    "orders": "aws_db_instance",
+    "users": "archmorph_external",
+    "logs": "azurerm_log_analytics_workspace",
+}
+GOOD_LINKS = [
+    ("agent", "sends_to", "gateway"),
+    ("gateway", "sends_to", "vpn"),
+    ("vpn", "sends_to", "erp"),
+    ("gateway", "sends_to", "app"),
+    ("users", "sends_to", "app"),
+    ("app", "sends_to", "orders"),
+    ("agent", "sends_to", "logs"),
+]
+
+
+def test_a_good_design_has_no_weaknesses() -> None:
+    assert weaknesses(graph(GOOD_PARTS, GOOD_LINKS)) == []
+
+
+@pytest.mark.parametrize(
+    ("parts", "links", "warning"),
+    [
+        (
+            GOOD_PARTS | {"cache": "google_redis_instance"},
+            GOOD_LINKS,
+            "Cache has no link to any other part.",
+        ),
+        (
+            GOOD_PARTS,
+            [*GOOD_LINKS, ("agent", "sends_to", "orders")],
+            "Agents send requests to the company's data centre or to a database without a "
+            "gateway for agents: Agent to Orders.",
+        ),
+        (
+            GOOD_PARTS,
+            [*GOOD_LINKS, ("agent", "needs", "vpn")],
+            "Agents send requests to the company's data centre or to a database without a "
+            "gateway for agents: Agent to Erp.",
+        ),
+        (
+            {key: kind for key, kind in GOOD_PARTS.items() if key != "vpn"},
+            [*(link for link in GOOD_LINKS if "vpn" not in link), ("gateway", "sends_to", "erp")],
+            "Erp is in the company's data centre, but nothing in the design connects the cloud "
+            "to it, such as a VPN or a private line.",
+        ),
+        (
+            GOOD_PARTS,
+            [*GOOD_LINKS, ("users", "sends_to", "orders")],
+            "People or systems outside the cloud send requests straight to a database: "
+            "Users to Orders.",
+        ),
+        (
+            GOOD_PARTS,
+            [*GOOD_LINKS, ("erp", "sends_to", "orders")],
+            "People or systems outside the cloud send requests straight to a database: "
+            "Erp to Orders.",
+        ),
+        (
+            GOOD_PARTS | {"chats": "azurerm_cosmosdb_account"},
+            [*GOOD_LINKS, ("agent", "sends_to", "chats"), ("users", "sends_to", "chats")],
+            "People or systems outside the cloud send requests straight to a database: "
+            "Users to Chats.",
+        ),
+        (
+            {key: kind for key, kind in GOOD_PARTS.items() if key != "logs"},
+            [link for link in GOOD_LINKS if "logs" not in link],
+            "No part collects logs; add one place for them, such as Amazon CloudWatch Logs log "
+            "group or Azure Monitor Log Analytics workspace.",
+        ),
+    ],
+)
+def test_each_rule_names_the_weak_parts(
+    parts: dict[str, str], links: list[tuple[str, str, str]], warning: str
+) -> None:
+    assert weaknesses(graph(parts, links)) == [warning]
+
+
+def test_a_link_of_unknown_meaning_never_leads_to_a_warning() -> None:
+    parts = GOOD_PARTS | {"cache": "google_redis_instance"}
+    links = [
+        *GOOD_LINKS,
+        ("cache", "unknown", "app"),
+        ("agent", "unknown", "orders"),
+        ("users", "unknown", "orders"),
+    ]
+    assert weaknesses(graph(parts, links)) == []
+
+
+def test_similar_weaknesses_are_put_together() -> None:
+    parts = {f"agent{i}": "aws_bedrockagentcore_agent_runtime" for i in range(3)}
+    parts |= {f"db{i}": "google_spanner_database" for i in range(3)}
+    parts |= {f"site{i}": "archmorph_on_premises" for i in range(2)}
+    parts |= {"partner": "archmorph_external", "spare": "aws_s3_bucket", "lone": "aws_sqs_queue"}
+    links = [(f"agent{i}", "sends_to", f"db{j}") for i in range(3) for j in range(3)]
+    links += [("agent0", "sends_to", "site0"), ("partner", "needs", "db0")]
+
+    found = weaknesses(graph(parts, links))
+
+    assert len(found) == 5
+    assert found[0] == "Site1, Spare and Lone have no link to any other part."
+    assert found[1].endswith(
+        ": Agent0 to Db0, Agent0 to Db1, Agent0 to Db2, Agent0 to Site0, Agent1 to Db0 and 5 more."
+    )
+    assert found[2].startswith("Site0 and Site1 are in the company's data centre")
+
+
+def test_the_check_is_fast_for_a_large_design() -> None:
+    kinds = ["aws_bedrockagentcore_agent_runtime", "azurerm_mssql_database", "aws_vpn_connection"]
+    parts = {f"p{i}": kinds[i % 3] for i in range(MAX_CURRENT)}
+    links = [
+        (f"p{i}", "sends_to", f"p{j}")
+        for i in range(MAX_CURRENT)
+        for j in range(i + 1, i + 9)
+        if j < MAX_CURRENT
+    ]
+    design = graph(parts, links)
+
+    timings = []
+    for _ in range(3):
+        start = time.perf_counter()
+        weaknesses(design)
+        timings.append(time.perf_counter() - start)
+    assert min(timings) < 0.05
+
+
+@pytest.mark.parametrize("pattern", PATTERNS, ids=lambda pattern: pattern.id)
+def test_building_blocks_do_not_break_the_agent_and_database_rules(pattern: Any) -> None:
+    ids = {item.name: component_id(item.name) for item in pattern.parts}
+    design = graph(
+        {ids[item.name]: item.type for item in pattern.parts},
+        [(ids[source], kind, ids[target]) for source, kind, target in pattern.links],
+    )
+    assert not [w for w in weaknesses(design) if w.startswith(("Agents", "People"))]
+
+
+def test_weaknesses_are_warnings_on_every_channel(
+    client: TestClient, calls: list[SimpleNamespace]
+) -> None:
+    from archmorph.a2a_server import _run_skill
+    from archmorph.agent_features import summarize_feature
+
+    warning = "Company tools is in the company's data centre, but nothing in the design connects"
+    body = client.post("/api/design", json={"text": WISH}).json()
+    # The design is not refused or changed.
+    assert [n["kind"] for n in body["nodes"]] == ["azurerm_api_management", "archmorph_on_premises"]
+    assert len(body["connections"]) == 1
+    assert [w for w in body["warnings"] if w.startswith(warning)]
+
+    output = _run_skill("design_system", {"text": WISH})
+    assert [w for w in output["warnings"] if w.startswith(warning)]
+    assert warning in summarize_feature("design_system", output)
+
+    async def exercise() -> None:
+        async with Client(server) as mcp:
+            result = await mcp.call_tool("design_system", {"text": WISH})
+            assert result.structured_content is not None
+            assert [w for w in result.structured_content["warnings"] if w.startswith(warning)]
+            assert warning in str(result.content)
+
+    anyio.run(exercise)
