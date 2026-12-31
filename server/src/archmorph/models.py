@@ -102,15 +102,16 @@ def read(
         settings = ROLES[role]
         budget = DailyUsage.configured()
         reserved = 0
-        if budget is not None:
-            reserved = _reservation_tokens(settings, instructions, content, schema)
-            day, daily = budget.reserve(reserved)
+        provider = token_provider()
         with OpenAI(
             base_url=endpoint,
-            api_key=token_provider(),
+            api_key=provider() if budget is not None else provider,
             timeout=settings.timeout,
             max_retries=0 if budget is not None else 1,
         ) as client:
+            if budget is not None:
+                reserved = _reservation_tokens(settings, instructions, content, schema)
+                day, daily = budget.reserve(reserved)
             response = client.responses.create(
                 model=settings.deployment,
                 store=False,

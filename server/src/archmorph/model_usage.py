@@ -128,16 +128,18 @@ class DailyUsage:
                 midnight = datetime.combine(day + timedelta(days=1), time(), UTC)
                 raise LimitReached(ceil((midnight - now).total_seconds()))
             if self._save(day, usage, etag):
-                return day, usage
+                if datetime.now(UTC).date() == day:
+                    return day, usage
+                self.reconcile(day, tokens, 0, sent=False)
         raise UsageUnavailable
 
-    def reconcile(self, day: date, reserved: int, actual: int) -> Usage:
+    def reconcile(self, day: date, reserved: int, actual: int, *, sent: bool = True) -> Usage:
         for _ in range(8):
             previous, etag = self._load(day)
             # A missing or reset ledger cannot safely be credited.
-            if etag is None or previous.tokens < reserved:
+            if etag is None or previous.tokens < reserved or not previous.calls:
                 raise UsageUnavailable
-            usage = Usage(previous.calls, previous.tokens - reserved + actual)
+            usage = Usage(previous.calls - (not sent), previous.tokens - reserved + actual)
             if self._save(day, usage, etag):
                 return usage
         raise UsageUnavailable

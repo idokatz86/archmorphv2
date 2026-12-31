@@ -158,6 +158,24 @@ def test_in_flight_call_settles_against_its_original_day(
     assert model.calls == 2
 
 
+def test_midnight_during_reservation_charges_the_new_day(
+    monkeypatch: pytest.MonkeyPatch, blobs: Blobs, model: SimpleNamespace
+) -> None:
+    original_save = DailyUsage._save
+    midnight = datetime(2027, 1, 1, tzinfo=UTC)
+
+    def save(budget: DailyUsage, day: date, usage: Usage, etag: str | None) -> bool:
+        saved = original_save(budget, day, usage, etag)
+        blobs.now = midnight
+        return saved
+
+    monkeypatch.setattr(DailyUsage, "_save", save)
+    assert read() == "ok"
+    assert blobs.usage(NOW.date()) == Usage(0, 0)
+    assert blobs.usage(midnight.date()) == Usage(1, 49)
+    assert model.calls == 1
+
+
 def test_concurrent_calls_cannot_both_reserve(blobs: Blobs, model: SimpleNamespace) -> None:
     blobs.race = Barrier(2)
 
