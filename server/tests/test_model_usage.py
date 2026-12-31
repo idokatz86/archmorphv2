@@ -2,6 +2,7 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
 from threading import Barrier, Lock
 from types import SimpleNamespace
 from typing import Any
@@ -231,6 +232,8 @@ def test_storage_uses_managed_identity_and_fails_closed_on_network_error(
             calls.append((host, timeout))
 
         def request(self, method: str, path: str, *, body: bytes, headers: dict[str, str]) -> None:
+            assert parsedate_to_datetime(headers["x-ms-date"]).tzinfo == UTC
+            assert headers["x-ms-version"] == "2023-11-03"
             calls.append((method, path, headers["Authorization"]))
             raise OSError("the storage connection was lost")
 

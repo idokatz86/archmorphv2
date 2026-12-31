@@ -4,6 +4,7 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from email.utils import formatdate
 from functools import cache
 from http.client import HTTPSConnection
 from math import ceil
@@ -69,6 +70,7 @@ class DailyUsage:
                 body=body,
                 headers={
                     "Authorization": "Bearer " + token,
+                    "x-ms-date": formatdate(usegmt=True),
                     "x-ms-version": "2023-11-03",
                     **headers,
                 },
