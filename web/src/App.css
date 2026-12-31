@@ -1133,6 +1133,50 @@ p {
 .about-design li {
   margin: 6px 0;
 }
+.design-changes .answer-sentence {
+  margin: 8px 0 0;
+  font-size: 1.125rem;
+}
+.design-change-group h4 {
+  margin: 12px 0 0;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+.about-design .design-change-group ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.about-design .design-change-group li {
+  margin: 0;
+  line-height: 2.75rem;
+}
+.design-change-removed summary.design-change-name {
+  display: list-item;
+  min-height: 44px;
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.about-design .design-change-removed p {
+  margin: 0;
+  line-height: 1.5;
+}
+.studio-step button.design-change-name {
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  color: var(--color-accent);
+  background: transparent;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: start;
+}
 
 @media (max-width: 700px) {
   /* With "Design" there are four buttons, which only fit without their icons. */

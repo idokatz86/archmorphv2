@@ -1256,3 +1256,126 @@ test("an Undo while newer files are shown goes back to the design it changes", a
     "false",
   );
 });
+
+test("a changed design says what changed, opens its parts and goes back step by step", async () => {
+  const part = (id: string, region: string | null = null) => ({
+    id,
+    name: id,
+    kind: "azurerm_linux_web_app",
+    provider: "azure",
+    region,
+    evidence: { source: "Proposed", status: "proposed" },
+  });
+  const notes = { title: "Shop", summary: "A shop.", assumptions: [], questions: [] };
+  const designs = [
+    [part("web"), part("db")],
+    [part("web"), part("db", "westeurope"), part("cache")],
+    [part("web"), part("db", "westeurope")],
+  ];
+  const compares: { before: { nodes: unknown[] }; after: { nodes: unknown[] } }[] = [];
+  let designCount = 0;
+  const ok = (data: unknown) => ({ ok: true, headers: new Headers(), json: async () => data });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/design") {
+        const nodes = designs[designCount++];
+        return ok({ nodes, connections: [], warnings: [], design: notes });
+      }
+      compares.push(JSON.parse(String(init?.body)));
+      if (compares.length === 2)
+        return { ok: false, status: 500, headers: new Headers(), json: async () => ({}) };
+      return ok({
+        nodes: {
+          added: [part("cache")],
+          removed: [],
+          changed: [{ id: "db", fields: { region: { before: null, after: "westeurope" } } }],
+        },
+        connections: { added: [], removed: [], changed: [] },
+        evidence_changes: [],
+      });
+    }),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "Build a shop" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Design it" }));
+  await screen.findByRole("heading", { name: "Shop" });
+  expect(screen.queryByRole("button", { name: /Go back/ })).toBeNull();
+
+  const wish = () => screen.getByRole("textbox", { name: "What should be different?" });
+  fireEvent.change(wish(), { target: { value: "Add a cache" } });
+  fireEvent.click(screen.getByRole("button", { name: "Change the design" }));
+  expect(await screen.findByText("1 part added, 1 changed.")).toBeTruthy();
+  expect(compares[0]?.before.nodes).toHaveLength(2);
+  expect(compares[0]?.after.nodes).toHaveLength(3);
+  const changes = screen.getByRole("region", { name: "What the change did" });
+  expect(within(changes).getByRole("button", { name: "Cache" })).toBeTruthy();
+  expect(screen.getByText("Undo: Add a cache")).toBeTruthy();
+
+  // When the comparison fails, the changed design stays.
+  fireEvent.change(wish(), { target: { value: "Remove the cache" } });
+  fireEvent.click(screen.getByRole("button", { name: "Change the design" }));
+  expect(
+    await screen.findByText("The design was changed, but the differences could not be shown."),
+  ).toBeTruthy();
+  expect(screen.getByText("Undo: Remove the cache")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Go back to the design before" }));
+  expect(await screen.findByText("Undo: Add a cache")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "What the change did" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Go back to the design before" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Go back/ })).toBeNull());
+  expect(compares).toHaveLength(2);
+});
+
+test("going back keeps the last 10 changes and drops the oldest", async () => {
+  const notes = { title: "Shop", summary: "A shop.", assumptions: [], questions: [] };
+  let designCount = 0;
+  const ok = (data: unknown) => ({ ok: true, headers: new Headers(), json: async () => data });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/design") {
+        const nodes = [
+          {
+            id: `part${designCount}`,
+            name: `part${designCount++}`,
+            kind: "azurerm_linux_web_app",
+            provider: "azure",
+            region: null,
+            evidence: { source: "Proposed", status: "proposed" },
+          },
+        ];
+        return ok({ nodes, connections: [], warnings: [], design: notes });
+      }
+      return ok({
+        nodes: { added: [], removed: [], changed: [] },
+        connections: { added: [], removed: [], changed: [] },
+        evidence_changes: [],
+      });
+    }),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "Build a shop" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Design it" }));
+  await screen.findByRole("heading", { name: "Shop" });
+
+  const wish = () => screen.getByRole("textbox", { name: "What should be different?" });
+  for (let step = 1; step <= 11; step++) {
+    fireEvent.change(wish(), { target: { value: `Change ${step}` } });
+    fireEvent.click(screen.getByRole("button", { name: "Change the design" }));
+    expect(await screen.findByText(`Undo: Change ${step}`)).toBeTruthy();
+  }
+  for (let step = 11; step >= 2; step--) {
+    expect(screen.getByText(`Undo: Change ${step}`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Go back to the design before" }));
+    if (step > 2) expect(await screen.findByText(`Undo: Change ${step - 1}`)).toBeTruthy();
+  }
+  // The first change fell out of the 10 steps, so the design after it stays.
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Go back/ })).toBeNull());
+  expect(screen.queryByText("Undo: Change 1")).toBeNull();
+});
