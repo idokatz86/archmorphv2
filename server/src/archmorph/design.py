@@ -99,7 +99,9 @@ DATABASE_TYPES = frozenset(
     }
 )
 # Parts that collect logs or traces, besides a log store.
-LOG_TYPES = frozenset({"archmorph_tracing_limits", "aws_cloudtrail", "azurerm_application_insights"})
+LOG_TYPES = frozenset(
+    {"archmorph_tracing_limits", "aws_cloudtrail", "azurerm_application_insights"}
+)
 _LOG_STORE = next(item for item in catalog.capabilities if item.name == "log_store")
 MAX_NAMES = 5
 

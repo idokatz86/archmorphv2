@@ -35,6 +35,7 @@ flowchart LR
 - **Building blocks are newer than the model.** `server/src/archmorph/patterns.json` has current reference designs for each cloud: parts, links, rules and sources. The model gets the blocks of the named clouds and must follow them. Their claims are proven by quotes in `evals/catalog/evidence.json` and checked online each month, like the comparisons.
 - **A block changes when a vendor changes.** Edit the block and its evidence, not the prompt.
 - Azure is used when the wish names no cloud, and the design says so.
+- **Code checks the answer.** `weaknesses` in `design.py` checks every design with fixed rules, without the model, and adds one sentence to `warnings` for each rule that it breaks, naming the parts. The design is never refused or changed because of them. The rules: a part without any link; an agent runtime that sends requests to the company's data centre or to a database without a gateway for agents (only straight or through a VPN or private line); a part in the company's data centre with nothing that connects the cloud to it; people or systems outside the cloud that send requests straight to a database; no part that collects logs in a design of more than five parts. A rule speaks only when it is sure: a link of kind `unknown` never leads to a warning, and a Cosmos DB account is no database here, because the agent platform of Azure keeps its own conversations in it.
 
 ## What a link means
 
