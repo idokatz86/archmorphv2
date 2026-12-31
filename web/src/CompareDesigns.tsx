@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cloudNames, namer, plural, readableName, settingWords } from "./answers";
 import {
   type Catalog,
+  evidenceWords,
   type GraphConnection,
   type GraphData,
   type GraphNode,
@@ -19,7 +20,7 @@ type Change = { id: string; fields: Record<string, FieldChange> };
 type SettingChange = { name: SettingName; before: Setting | null; after: Setting | null };
 type NodeChange = Change & { settings?: SettingChange[] };
 type Reason = { text: string; warning?: boolean };
-type Result = {
+export type Result = {
   nodes: { added: GraphNode[]; removed: GraphNode[]; changed: NodeChange[] };
   connections: { added: GraphConnection[]; removed: GraphConnection[]; changed: Change[] };
   evidence_changes: { item_type: string; id: string; before: unknown; after: unknown }[];
@@ -204,6 +205,63 @@ function sentence(newerFiles: boolean, added: number, removed: number, changed: 
   return `${subject} ${clauses.length ? `${clauses.join(", ")} and ${last}` : last}.`;
 }
 
+/** Asks the server what differs between two designs. An answer to an older pair is dropped. */
+export function useComparison(before: GraphData | null, after: GraphData | null) {
+  const [result, setResult] = useState<Result | null>(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState(false);
+  const [requestId, setRequestId] = useState("");
+  const sequence = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: compare again only when a design changes
+  useEffect(() => {
+    void compare();
+    return () => {
+      sequence.current += 1;
+    };
+  }, [before, after]);
+
+  async function compare() {
+    const current = ++sequence.current;
+    setResult(null);
+    setError(false);
+    setRequestId("");
+    setMessage(before && after ? "Comparing…" : "");
+    if (!before || !after) return;
+    try {
+      const response = await fetch("/api/compare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ before, after }),
+      });
+      const data = await response.json();
+      if (current !== sequence.current) return;
+      if (!response.ok) {
+        const requestId = data.request_id || response.headers.get("X-Request-ID");
+        setError(true);
+        setMessage(typeof data.detail === "string" ? data.detail : "The request failed.");
+        setRequestId(requestId || "");
+      } else {
+        setResult(data as Result);
+        setMessage("");
+      }
+    } catch {
+      if (current === sequence.current) {
+        setError(true);
+        setMessage("Could not reach the server. Check your connection, then try again.");
+      }
+    }
+  }
+
+  return { result, message, error, requestId, compare };
+}
+
+/** The parts that changed, including those whose source changed. */
+export function changedParts(result: Result) {
+  const ids = new Set(result.nodes.changed.map((change) => change.id));
+  for (const change of result.evidence_changes) if (change.item_type === "node") ids.add(change.id);
+  return [...ids];
+}
+
 export function CompareDesigns({
   original,
   variant,
@@ -218,18 +276,7 @@ export function CompareDesigns({
   newerFiles?: boolean;
   onSelect: (id: string, version: "original" | "variant") => void;
 }) {
-  const [result, setResult] = useState<Result | null>(null);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState(false);
-  const [requestId, setRequestId] = useState("");
-  const sequence = useRef(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: compare again only when a design changes
-  useEffect(() => {
-    void compare();
-    return () => {
-      sequence.current += 1;
-    };
-  }, [original, variant]);
+  const { result, message, error, requestId, compare } = useComparison(original, variant);
 
   const afterName = namer(variant);
   const beforeName = namer(original);
@@ -318,37 +365,6 @@ export function CompareDesigns({
       </ul>
     </section>
   );
-
-  async function compare() {
-    const current = ++sequence.current;
-    setResult(null);
-    setError(false);
-    setRequestId("");
-    setMessage("Comparing…");
-    try {
-      const response = await fetch("/api/compare", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ before: original, after: variant }),
-      });
-      const data = await response.json();
-      if (current !== sequence.current) return;
-      if (!response.ok) {
-        const requestId = data.request_id || response.headers.get("X-Request-ID");
-        setError(true);
-        setMessage(typeof data.detail === "string" ? data.detail : "The request failed.");
-        setRequestId(requestId || "");
-      } else {
-        setResult(data as Result);
-        setMessage("");
-      }
-    } catch {
-      if (current === sequence.current) {
-        setError(true);
-        setMessage("Could not reach the server. Check your connection, then try again.");
-      }
-    }
-  }
 
   return (
     <section className="comparison" aria-labelledby="compare-title">
@@ -465,6 +481,115 @@ export function CompareDesigns({
             </section>
           )}
         </div>
+      )}
+    </section>
+  );
+}
+
+/** In one sentence, what a change did to the parts of a design, such as "2 parts added, 1 removed." */
+export function changeSentence(added: number, removed: number, changed: number) {
+  const clauses = (
+    [
+      ["added", added],
+      ["removed", removed],
+      ["changed", changed],
+    ] as const
+  )
+    .filter(([, count]) => count)
+    .map(([verb, count], index) =>
+      index ? `${count} ${verb}` : `${count} ${plural(count, "part", "parts")} ${verb}`,
+    );
+  return clauses.length ? `${clauses.join(", ")}.` : "Nothing changed.";
+}
+
+/** What the last change did to a design, with the names of the parts that it touched. */
+export function DesignChanges({
+  before,
+  after,
+  comparison,
+  onOpen,
+}: {
+  before: GraphData;
+  after: GraphData;
+  comparison: ReturnType<typeof useComparison>;
+  onOpen: (id: string) => void;
+}) {
+  const { result, message, error, compare } = comparison;
+  const afterName = namer(after);
+  const beforeName = namer(before);
+  const changed = result ? changedParts(result) : [];
+  const removed = new Map(result?.nodes.removed.map((node) => [node.id, node]));
+  const groups = result
+    ? ([
+        ["Added", result.nodes.added.map((node) => node.id)],
+        ["Removed", [...removed.keys()]],
+        ["Changed", changed],
+      ] as const)
+    : [];
+  // A connection whose source alone changed has changed too.
+  const connections = result
+    ? result.connections.added.length +
+      result.connections.removed.length +
+      result.connections.changed.length +
+      result.evidence_changes.filter((change) => change.item_type === "connection").length
+    : 0;
+  return (
+    <section className="design-changes" aria-label="What the change did">
+      <div role={error ? "alert" : "status"}>
+        {error ? (
+          <p>The design was changed, but the differences could not be shown.</p>
+        ) : result ? (
+          <p className="answer-sentence">
+            {groups.some(([, ids]) => ids.length) || !connections
+              ? changeSentence(
+                  result.nodes.added.length,
+                  result.nodes.removed.length,
+                  changed.length,
+                )
+              : "No parts changed, only how they connect."}
+          </p>
+        ) : (
+          message && <p>{message}</p>
+        )}
+      </div>
+      {error && (
+        <button type="button" onClick={() => void compare()}>
+          Try comparison again
+        </button>
+      )}
+      {groups.map(
+        ([label, ids]) =>
+          ids.length > 0 && (
+            <div key={label} className="design-change-group">
+              <h4>{label}</h4>
+              <ul>
+                {ids.map((id) => {
+                  const node = removed.get(id);
+                  return (
+                    <li key={id}>
+                      {node ? (
+                        // A removed part is no longer on the canvas, so it opens here and cannot be changed.
+                        <details className="design-change-removed">
+                          <summary className="design-change-name">{beforeName(id)}</summary>
+                          <p>{readable(node.kind)}</p>
+                          <p>{node.evidence.source}</p>
+                          <p>{evidenceWords[node.evidence.status]}</p>
+                        </details>
+                      ) : (
+                        <button
+                          type="button"
+                          className="design-change-name"
+                          onClick={() => onOpen(id)}
+                        >
+                          {afterName(id)}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ),
       )}
     </section>
   );

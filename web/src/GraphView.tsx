@@ -1080,19 +1080,27 @@ export function GraphView({
           ))}
         {annotation?.verdict && (
           <div>
-            <h4>{annotation.verdict === "added" ? "Why it was added" : "When it moves"}</h4>
+            <h4>
+              {annotation.verdict === "added"
+                ? "Why it was added"
+                : annotation.verdict === "changed"
+                  ? "What changed"
+                  : "When it moves"}
+            </h4>
             <p>
-              {annotation.verdict === "unsupported"
-                ? "No matching service was found, so it stays as it is until you decide."
-                : annotation.verdict === "works with changes"
-                  ? `It becomes ${newService}, which works with these differences:`
-                  : annotation.verdict === "equivalent"
-                    ? `It becomes ${newService} and works the same way.`
-                    : annotation.verdict === "added"
-                      ? node.evidence.source
-                      : annotation.verdict === "goes along"
-                        ? "It needs no decision of its own."
-                        : "Nothing changes."}
+              {annotation.verdict === "changed"
+                ? "The last change of the design changed this part. Open Design to see the change."
+                : annotation.verdict === "unsupported"
+                  ? "No matching service was found, so it stays as it is until you decide."
+                  : annotation.verdict === "works with changes"
+                    ? `It becomes ${newService}, which works with these differences:`
+                    : annotation.verdict === "equivalent"
+                      ? `It becomes ${newService} and works the same way.`
+                      : annotation.verdict === "added"
+                        ? node.evidence.source
+                        : annotation.verdict === "goes along"
+                          ? "It needs no decision of its own."
+                          : "Nothing changes."}
             </p>
             {!!annotation.differences?.length && (
               <ul>
