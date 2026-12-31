@@ -1,3 +1,4 @@
+import itertools
 import re
 import time
 from html.parser import HTMLParser
@@ -505,6 +506,61 @@ def test_no_link_in_the_picture_crosses_a_part(areas: bool) -> None:
     paths = re.findall(r'<path d="([^"]+)"/>', svg)
     assert len(paths) == len(pairs)
     for path in paths:
+        for px, py in _points(path):
+            for x, y in cards:
+                assert not (x < px < x + 190 and y < py < y + 54), (path, (px, py))
+
+
+def _segments(path: str) -> list[tuple[str, float, float, float]]:
+    """The straight pieces of a path, as (direction, line, start, end)."""
+    pieces: list[tuple[str, float, float, float]] = []
+    x = y = 0.0
+    for command, numbers in re.findall(r"([MVHC])([-\d. ]+)", path):
+        values = [float(n) for n in numbers.split()]
+        if command == "V":
+            low, high = sorted((y, values[0]))
+            pieces.append(("V", x, low, high))
+            y = values[0]
+        elif command == "H":
+            low, high = sorted((x, values[0]))
+            pieces.append(("H", y, low, high))
+            x = values[0]
+        else:
+            x, y = values[-2], values[-1]
+    return pieces
+
+
+@pytest.mark.parametrize("areas", [False, True])
+def test_links_that_share_no_part_never_run_on_one_line(areas: bool) -> None:
+    pairs = [("a", "b"), ("b", "c"), ("c", "d"), ("d", "e"), ("e", "f"), ("f", "g")]
+    pairs += [("a", "c"), ("a", "d"), ("a", "e"), ("b", "d"), ("b", "e"), ("b", "f")]
+    pairs += [("c", "e"), ("c", "f"), ("c", "g"), ("d", "f"), ("d", "g"), ("e", "g")]
+    pairs += [("g", "a"), ("f", "b"), ("e", "c"), ("h", "i"), ("i", "j"), ("h", "j")]
+    names = sorted({end for pair in pairs for end in pair})
+    nodes = [part(n, **({"area": "One" if n < "e" else "Two"} if areas else {})) for n in names]
+    evidence = {"source": "main.tf:1", "status": "observed"}
+    links = [{"id": s + t, "source": s, "target": t, "evidence": evidence} for s, t in pairs]
+    html = write_report(
+        ReportRequest(graph=Graph.model_validate({"nodes": nodes, "connections": links}))
+    )
+    svg = html[html.index("<svg") : html.index("</svg>")]
+    paths = re.findall(r'<path d="([^"]+)"/>', svg)
+    assert len(paths) == len(pairs)
+    drawn = list(zip(sorted(pairs), paths, strict=True))
+    cards = [
+        tuple(float(n) for n in found)
+        for found in re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="190" height="54"', svg)
+    ]
+    for (one, first), (two, second) in itertools.combinations(drawn, 2):
+        if one[0] == two[0] or one[1] == two[1]:
+            continue
+        for a, line, start, end in _segments(first):
+            for b, other, low, high in _segments(second):
+                assert not (a == b and line == other and max(start, low) < min(end, high)), (
+                    one,
+                    two,
+                )
+    for _, path in drawn:
         for px, py in _points(path):
             for x, y in cards:
                 assert not (x < px < x + 190 and y < py < y + 54), (path, (px, py))

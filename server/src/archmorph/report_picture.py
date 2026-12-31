@@ -13,7 +13,7 @@ WIDTH, HEIGHT = 190, 54
 GAP_X, GAP_Y = 22, 44
 FLAG = 18
 AREA_HEAD, AREA_GAP = 26, 16
-LANE, LANES = 6, 6
+LANE = 6
 OTHER_AREA = "Other parts"
 
 
@@ -90,7 +90,7 @@ def picture(
     left = 14 if groups else 4
     rows: list[list[str]] = []
     tops: list[int] = []
-    frames: list[tuple[str, int, int]] = []
+    spans: list[tuple[str, int, int]] = []
     place: dict[str, tuple[int, float]] = {}
 
     def add(row: list[str], top: int) -> None:
@@ -102,12 +102,11 @@ def picture(
     if groups:
         top = 0
         for area, members in groups:
-            first = top + AREA_HEAD + FLAG
+            first, begin = top + AREA_HEAD + FLAG, len(rows)
             for start in range(0, len(members), PER_ROW):
                 add(members[start : start + PER_ROW], first + start // PER_ROW * (HEIGHT + GAP_Y))
-            bottom = tops[-1] + HEIGHT + 12
-            frames.append((area, top, bottom))
-            top = bottom + AREA_GAP
+            spans.append((area, begin, len(rows) - 1))
+            top = tops[-1] + HEIGHT + 12 + AREA_GAP
     else:
         for layer in range(max(layers.values()) + 1):
             members = [node_id for node_id in sorted(nodes) if layers[node_id] == layer]
@@ -117,25 +116,57 @@ def picture(
             for start in range(0, len(members), PER_ROW):
                 add(members[start : start + PER_ROW], FLAG + len(rows) * (HEIGHT + GAP_Y))
 
+    # A link that does not go to the next row leaves its part on a track of its own in the gap
+    # below, runs down a lane of its own on the right and reaches the other part on a track of
+    # its own in the gap above it, so that two links never share a line. A gap grows when its
+    # tracks need more room.
+    routed = [(s, t) for s, t in links if place[t][0] != place[s][0] + 1]
+    gaps: dict[int, list[tuple[str, str]]] = defaultdict(list)
+    for link in routed:
+        gaps[place[link[0]][0] + 1].append(link)
+    for link in routed:
+        gaps[place[link[1]][0]].append(link)
+    heads = {begin for _, begin, _ in spans}
+    natural, before, shift = tops[:], [], 0
+    for row in range(len(rows)):
+        if row in heads:
+            ceiling = natural[row] - FLAG
+        else:
+            ceiling = natural[row - 1] + HEIGHT + 6 if row else 4
+        before.append(shift)
+        shift += max(0, ceiling + LANE * (len(gaps[row]) - 1) - (natural[row] - 14))
+        tops[row] += shift
+    frames = [
+        (area, natural[begin] - AREA_HEAD - FLAG + before[begin], tops[end] + HEIGHT + 12)
+        for area, begin, end in spans
+    ]
+
+    def track(row: int, link: tuple[str, str]) -> int:
+        index, count = gaps[row].index(link), len(gaps[row])
+        if row == len(rows):
+            return tops[-1] + HEIGHT + 20 + LANE * index
+        return tops[row] - 14 - LANE * (count - 1 - index)
+
     def corner(node_id: str) -> tuple[int, int]:
         row, column = place[node_id]
         return left + round(column * (WIDTH + GAP_X)), tops[row]
 
     lines = []
     right = left + PER_ROW * (WIDTH + GAP_X) - GAP_X
-    lanes, lowest = 0, 0
+    lowest = 0
     for source, target in links:
         (x1, y1), (x2, y2) = corner(source), corner(target)
         x1, x2, half = x1 + WIDTH // 2, x2 + WIDTH // 2, GAP_Y // 2
-        if place[target][0] == place[source][0] + 1:
+        if (source, target) not in routed:
             y1, end = y1 + HEIGHT, y2 - 8
             lines.append(f'<path d="M{x1} {y1}C{x1} {y1 + half} {x2} {end - half} {x2} {end}"/>')
         else:
             # Any other link runs in the gaps between rows and down the right side, so that it
             # never crosses a part.
-            under, over = y1 + HEIGHT + 20, y2 - 16
-            side = right + 14 + LANE * (lanes % LANES)
-            lanes, lowest = lanes + 1, max(lowest, under)
+            under = track(place[source][0] + 1, (source, target))
+            over = track(place[target][0], (source, target))
+            side = right + 14 + LANE * routed.index((source, target))
+            lowest = max(lowest, under)
             lines.append(f'<path d="M{x1} {y1 + HEIGHT}V{under}H{side}V{over}H{x2}V{y2 - 8}"/>')
         lines.append(f'<path class="tip" d="M{x2} {y2 - 1}l-5 -9h10z"/>')
     boxes = []
@@ -156,7 +187,7 @@ def picture(
     if others:
         parts = "1 other part is" if others == 1 else f"{others:,} other parts are"
         note = f'<p class="small">{parts} not in the picture. The table has every part.</p>'
-    width = 2 * left + PER_ROW * (WIDTH + GAP_X) + LANE * min(lanes, LANES)
+    width = 2 * left + PER_ROW * (WIDTH + GAP_X) + LANE * len(routed)
     height = max(frames[-1][2] + 2 if frames else tops[-1] + HEIGHT + 4, lowest + 4)
     areas = "".join(
         f'<g class="area"><rect x="1" y="{top + 1}" width="{width - 2}" height="{bottom - top}" '
