@@ -285,8 +285,11 @@ def test_agent_ready_shortens_links_from_a_part_with_a_long_id(client: TestClien
         (
             {
                 "nodes": [
-                    node(f"r{i}", kind="archmorph_agent_runtime", provider="aws")
-                    for i in range(1_000)
+                    node("identity", kind="archmorph_agent_identity", provider="aws"),
+                    *(
+                        node(f"r{i}", kind="archmorph_agent_runtime", provider="aws")
+                        for i in range(1_000)
+                    ),
                 ]
             },
             "A design can have at most 5,000 links; this one has 5,001",

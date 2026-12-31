@@ -657,7 +657,7 @@ def test_links_that_were_there_before_are_named_and_can_be_changed() -> None:
 
 def test_an_agent_never_gets_the_role_of_another_agent() -> None:
     evidence = {"source": "design", "status": "observed"}
-    kinds = {key: "aws_bedrockagentcore_agent_runtime" for key in ("a", "b", "c")}
+    kinds = {key: "aws_bedrockagentcore_agent_runtime" for key in "abcd"}
     kinds |= {"role-a": "aws_iam_role", "role-b": "aws_iam_role"}
     data = {
         "nodes": [
@@ -673,9 +673,14 @@ def test_an_agent_never_gets_the_role_of_another_agent() -> None:
     roles = {node.id for node in result.graph.nodes if node.kind == "aws_iam_role"}
     used = {
         key: [e.target for e in result.graph.connections if e.source == key and e.target in roles]
-        for key in ("a", "b", "c")
+        for key in "abcd"
     }
-    assert used == {"a": ["role-a"], "b": ["role-b"], "c": ["aws_iam_role"]}
+    assert used == {
+        "a": ["role-a"],
+        "b": ["role-b"],
+        "c": ["aws_iam_role"],
+        "d": ["aws_iam_role_2"],
+    }
     assert morph(result.graph, "aws", []).graph == result.graph
 
 

@@ -449,15 +449,16 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     for runtime in runtimes:
         for part in PARTS[1:]:
             target = parts[part.kind].id
-            if part.kind == IDENTITY and target in owned and node_kinds.get(target) in SHARED:
-                if IDENTITY in has[runtime]:
-                    continue
+            if part.kind in has[runtime]:
+                continue
+            if part.kind == IDENTITY and target in owned and parts[IDENTITY].kind in SHARED:
                 product = next(item for item in NEW_PRODUCTS[cloud] if IDENTITY in item.provides)
                 own = add(product.kind, product.name, product.provides[IDENTITY], part)
                 roles[own.id] = product.provides
                 products.add(own.id)
                 target = own.id
-            if part.kind != APPROVAL and part.kind not in has[runtime] and target not in runtimes:
+            if part.kind != APPROVAL and target not in runtimes:
+                owned.add(target)
                 link: LinkKind = "needs" if part.kind == IDENTITY else "sends_to"
                 connect(runtime, target, link, part.reason)
     gateway = parts[GATEWAY].id
