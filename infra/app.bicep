@@ -25,6 +25,10 @@ param image string = 'mcr.microsoft.com/k8se/quickstart:latest'
 @description('Subject of the GitHub Actions token that may deploy.')
 param githubSubject string
 
+@description('Shared token budget for the preview per UTC day.')
+@minValue(1)
+param dailyTokens int = 600000
+
 var suffix = uniqueString(resourceGroup().id)
 var appName = 'archmorph'
 var host = '${appName}.${environment.properties.defaultDomain}'
@@ -46,7 +50,7 @@ resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   properties: { adminUserEnabled: false }
 }
 
-// What the running app may do: pull its image and call the model.
+// What the running app may do: pull its image, call the model and update the token ledger.
 resource appIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'archmorph-app'
   location: location
@@ -85,6 +89,81 @@ resource model 'Microsoft.CognitiveServices/accounts@2025-06-01' existing = {
   name: modelAccount
 }
 
+resource usageStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: 'archusage${suffix}'
+  location: appLocation
+  kind: 'StorageV2'
+  sku: { name: 'Standard_LRS' }
+  properties: {
+    allowBlobPublicAccess: false
+    allowSharedKeyAccess: false
+    supportsHttpsTrafficOnly: true
+    minimumTlsVersion: 'TLS1_2'
+  }
+}
+
+resource usageBlobs 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+  parent: usageStorage
+  name: 'default'
+}
+
+resource usageContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: usageBlobs
+  name: 'usage'
+  properties: { publicAccess: 'None' }
+}
+
+resource usageRetention 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = {
+  parent: usageStorage
+  name: 'default'
+  properties: {
+    policy: {
+      rules: [
+        {
+          name: 'delete-old-daily-ledgers'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: { blobTypes: ['blockBlob'], prefixMatch: ['${usageContainer.name}/daily-'] }
+            actions: { baseBlob: { delete: { daysAfterModificationGreaterThan: 30 } } }
+          }
+        }
+      ]
+    }
+  }
+}
+
+resource usageRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, 'archmorph-usage-blob-rw')
+  properties: {
+    roleName: 'Archmorph daily usage blob read/write (${suffix})'
+    description: 'Read and write the daily token ledger without deleting blobs or managing containers.'
+    type: 'CustomRole'
+    assignableScopes: [resourceGroup().id]
+    permissions: [
+      {
+        actions: []
+        notActions: []
+        dataActions: [
+          'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'
+          'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'
+        ]
+        notDataActions: []
+      }
+    ]
+  }
+}
+
+resource updateUsage 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: usageContainer
+  name: guid(usageContainer.id, appIdentity.id, usageRole.id)
+  properties: {
+    principalId: appIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: usageRole.id
+  }
+}
+
 resource app 'Microsoft.App/containerApps@2025-01-01' = {
   name: appName
   location: appLocation
@@ -111,6 +190,8 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
           resources: { cpu: json('0.5'), memory: '1Gi' }
           env: [
             { name: 'ARCHMORPH_MODEL_ENDPOINT', value: 'https://${modelAccount}.openai.azure.com/openai/v1/' }
+            { name: 'ARCHMORPH_DAILY_TOKENS', value: string(dailyTokens) }
+            { name: 'ARCHMORPH_USAGE_BLOB', value: '${usageStorage.properties.primaryEndpoints.blob}${usageContainer.name}/daily' }
             { name: 'AZURE_CLIENT_ID', value: appIdentity.properties.clientId }
             { name: 'MCP_ALLOWED_HOSTS', value: host }
             { name: 'A2A_PUBLIC_URL', value: 'https://${host}' }
@@ -121,7 +202,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
       scale: { minReplicas: 0, maxReplicas: 2 }
     }
   }
-  dependsOn: [pull]
+  dependsOn: [pull, updateUsage]
 }
 
 resource signIn 'Microsoft.App/containerApps/authConfigs@2025-01-01' = {
