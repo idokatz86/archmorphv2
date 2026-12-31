@@ -444,13 +444,14 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
     has = {runtime: set(roles[runtime]) for runtime in runtimes}
     owned: set[str] = set()
     for edge in graph.connections:
-        if edge.source in has:
+        if edge.source in has and edge.target not in has:
             has[edge.source] |= roles.get(edge.target, {}).keys()
             owned.add(edge.target)
     for runtime in runtimes:
         for part in PARTS[1:]:
             target = parts[part.kind].id
-            if part.kind in has[runtime]:
+            # Access is given at one gateway, so every runtime must get there.
+            if part.kind in has[runtime] and not (part.kind == GATEWAY and access):
                 continue
             if target in runtimes:
                 # Another runtime does this for its own agents only.

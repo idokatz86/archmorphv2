@@ -729,6 +729,14 @@ test("making it ready for AI agents explains each added part, and region failure
   await expect(page.locator(".react-flow__node").filter({ hasText: "Agent memory" })).toContainText(
     "Unknown location",
   );
+
+  // Another design starts in its own cloud, also when this kind of change is still chosen.
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Archmorph menu" }).click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("button", { name: "Claims system on Azure" }).click();
+  await tools(page).getByRole("button", { name: "Change" }).click();
+  await expect(page.getByLabel("Cloud for the new parts")).toHaveValue("azure");
 });
 
 test("the Studio workflow fits 320px", async ({ page }, testInfo) => {

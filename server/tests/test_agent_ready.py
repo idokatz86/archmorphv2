@@ -701,6 +701,11 @@ def test_an_agent_never_gets_the_memory_of_another_agent() -> None:
 def test_what_one_runtime_does_for_itself_is_added_for_another() -> None:
     data = product_design("gcp")
     data["nodes"].append(data["nodes"][0] | {"id": "custom", "kind": "archmorph_agent_runtime"})
+    # Asking another runtime for help does not give the own agents what that one has.
+    data["connections"].append(data["connections"][0] | {"id": "a", "source": "custom"})
+    data["connections"].append(
+        data["connections"][0] | {"id": "b", "source": "custom", "target": "runtime"}
+    )
     result = morph(Graph.model_validate(data), "gcp", [])
     kinds = {node.id: node.kind for node in result.graph.nodes}
     links = [(e.source, kinds[e.target]) for e in result.graph.connections]
@@ -708,6 +713,21 @@ def test_what_one_runtime_does_for_itself_is_added_for_another() -> None:
         assert ("custom", kind) in links
         assert ("runtime", kind) not in links
     assert morph(result.graph, "gcp", []).graph == result.graph
+
+
+def test_access_reaches_every_runtime_when_there_are_two_gateways() -> None:
+    data = product_design("aws")
+    data["nodes"] += [
+        data["nodes"][0] | {"id": "second"},
+        data["nodes"][1] | {"id": "second-gateway"},
+    ]
+    data["connections"].append(
+        data["connections"][0] | {"id": "own", "source": "second", "target": "second-gateway"}
+    )
+    graph = Graph.model_validate(data)
+    result = morph(graph, "aws", [Access(node_id="read-data", access="read")]).graph
+    assert reachable(result, "runtime", "read-data") and reachable(result, "second", "read-data")
+    assert not reachable(morph(graph, "aws", []).graph, "second", "gateway")
 
 
 def test_parts_behind_a_chosen_part_are_named() -> None:

@@ -326,6 +326,7 @@ export function App() {
       setDesignReplaced(false);
       dropNewer();
       setOriginal({ nodes: data.nodes, connections: data.connections });
+      cloudForAgents(data);
       resetCorrections();
       // On a phone the panel would cover the picture that the person waits for.
       setPanel(data.design && !window.matchMedia?.("(max-width: 700px)").matches ? "about" : null);
@@ -344,6 +345,11 @@ export function App() {
     });
   }
 
+  /** New agent parts belong next to the rest of a design, so they start in its cloud. */
+  function cloudForAgents(graph: GraphData) {
+    if (morphType === "agent-ready") setCloud(mainCloud(graph) ?? cloud);
+  }
+
   /** Shows another design in place of this one. Everything that was made from it goes. */
   function replaceDesign(next: Proposal, graph: GraphData, message: string) {
     invalidate("design", "morph", "stress", "ship");
@@ -351,6 +357,7 @@ export function App() {
     setProposal(next);
     setDesignReplaced(true);
     setOriginal(graph);
+    cloudForAgents(graph);
     resetCorrections();
     setVariant(null);
     setVersion("original");
