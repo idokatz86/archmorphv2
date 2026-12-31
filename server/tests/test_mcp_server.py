@@ -45,6 +45,7 @@ def test_tools_share_operations_and_return_structured_results() -> None:
                 "export_terraform",
                 "test_compromise",
                 "test_traffic",
+                "check_promises",
                 "capture_diagram",
                 "capture_description",
                 "design_system",
@@ -193,6 +194,17 @@ def test_all_tools_reject_unknown_arguments() -> None:
         "export_terraform": {"graph": GRAPH},
         "test_compromise": {"graph": GRAPH, "node_id": "vm"},
         "test_traffic": {"graph": GRAPH, "node_id": "vm", "multiplier": 2},
+        "check_promises": {
+            "graph": GRAPH,
+            "promises": [
+                {
+                    "id": "up",
+                    "kind": "keeps_working",
+                    "parts": ["vm"],
+                    "loss": {"type": "node", "value": "vm"},
+                }
+            ],
+        },
         "capture_diagram": {"name": "diagram.png", "data": "iVBORw0KGgo="},
         "capture_description": {"text": "An application."},
         "design_system": {"text": "An application."},

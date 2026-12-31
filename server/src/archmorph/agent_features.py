@@ -11,6 +11,7 @@ from archmorph.capture_model import (
 )
 from archmorph.compromise import CompromiseRequest, analyze_compromise
 from archmorph.design import DesignRequest, make_design
+from archmorph.promises import PromiseRequest, check_promises
 from archmorph.traffic import TrafficRequest, analyze_traffic
 
 EXAMPLE_GRAPH = {
@@ -36,6 +37,23 @@ FEATURES: dict[str, tuple[str, dict[str, Any]]] = {
         "Use when calculating the impact of traffic growth on a graph. "
         "Do not use as a capacity guarantee.",
         {"graph": EXAMPLE_GRAPH, "node_id": "app", "multiplier": 2},
+    ),
+    "check_promises": (
+        "Use when checking what must always be true for a graph: never_reaches, "
+        "only_with_approval, never_carries_out or keeps_working. Each answer is holds, broken "
+        "with the shortest way, or cannot_tell with the missing fact. "
+        "Do not use for permissions or network rules, which are not checked.",
+        {
+            "graph": EXAMPLE_GRAPH,
+            "promises": [
+                {
+                    "id": "up",
+                    "kind": "keeps_working",
+                    "parts": ["app"],
+                    "loss": {"type": "node", "value": "app"},
+                }
+            ],
+        },
     ),
     "capture_diagram": (
         "Use when reading a diagram into a graph. This uses an AI model; check the result. "
@@ -67,6 +85,8 @@ def run_feature(skill: str, data: object) -> dict[str, Any]:
             and str(exc) == "node_id does not match any node in the graph."
         ):
             raise
+        if skill == "check_promises":
+            raise
         if skill == "test_traffic" and str(exc) in {
             "node_id does not match any node",
             "multiplier must be greater than 1 and at most 1000",
@@ -84,6 +104,9 @@ def _run_feature(skill: str, data: object) -> dict[str, Any]:
         traffic = TrafficRequest.model_validate(data)
         result_traffic = analyze_traffic(traffic.graph, traffic.node_id, traffic.multiplier)
         return result_traffic.model_dump(mode="json")
+    if skill == "check_promises":
+        promises = PromiseRequest.model_validate(data)
+        return check_promises(promises.graph, promises.promises).model_dump(mode="json")
     if skill == "capture_diagram":
         output = read_diagram(DiagramRequest.model_validate(data))
     elif skill == "capture_description":
@@ -134,6 +157,14 @@ def summarize_feature(skill: str, output: dict[str, Any]) -> str:
                 output["assumption"],
                 *warnings,
             ]
+        )
+    if skill == "check_promises":
+        return " ".join(
+            f"{item['id']}: {item['answer'].replace('_', ' ')}"
+            + (f" by {' -> '.join(item['ways'][0]['path'])}" if item["ways"] else "")
+            + "".join(f" {missing['fact']}" for missing in item["missing"][:3])
+            + "."
+            for item in output["answers"]
         )
     if skill == "design_system":
         notes = output["design"]
