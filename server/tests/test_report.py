@@ -452,3 +452,59 @@ def test_the_picture_keeps_an_area_that_only_some_parts_name() -> None:
     assert ">Front</text></g>" in svg and ">Other parts</text></g>" in svg
     del data["graph"]["nodes"][0]["area"]
     assert '<g class="area">' not in write_report(ReportRequest.model_validate(data))
+
+
+def _points(path: str) -> list[tuple[float, float]]:
+    """Points along a path made of M, V, H and one C, as the picture draws them."""
+    points: list[tuple[float, float]] = []
+    for command, numbers in re.findall(r"([MVHC])([-\d. ]+)", path):
+        values = [float(n) for n in numbers.split()]
+        x, y = points[-1] if points else (0.0, 0.0)
+        if command == "M":
+            points.append((values[0], values[1]))
+            continue
+        if command == "C":
+            (ax, ay), (bx, by), (cx, cy) = zip(values[::2], values[1::2], strict=True)
+            ends = [
+                (
+                    (1 - t) ** 3 * x
+                    + 3 * (1 - t) ** 2 * t * ax
+                    + 3 * (1 - t) * t**2 * bx
+                    + t**3 * cx,
+                    (1 - t) ** 3 * y
+                    + 3 * (1 - t) ** 2 * t * ay
+                    + 3 * (1 - t) * t**2 * by
+                    + t**3 * cy,
+                )
+                for t in (i / 40 for i in range(1, 41))
+            ]
+        else:
+            end = (x, values[0]) if command == "V" else (values[0], y)
+            ends = [(x + (end[0] - x) * i / 40, y + (end[1] - y) * i / 40) for i in range(1, 41)]
+        points.extend(ends)
+    return points
+
+
+@pytest.mark.parametrize("areas", [False, True])
+def test_no_link_in_the_picture_crosses_a_part(areas: bool) -> None:
+    pairs = [("a", "b"), ("b", "c"), ("a", "c"), ("c", "a"), ("b", "d"), ("d", "e"), ("a", "e")]
+    pairs += [("a", "f"), ("f", "g"), ("g", "h"), ("h", "i"), ("i", "j"), ("a", "j")]
+    names = sorted({end for pair in pairs for end in pair})
+    nodes = [part(n, **({"area": "One" if n < "f" else "Two"} if areas else {})) for n in names]
+    evidence = {"source": "main.tf:1", "status": "observed"}
+    links = [{"id": s + t, "source": s, "target": t, "evidence": evidence} for s, t in pairs]
+    data = {"nodes": nodes, "connections": links}
+    html = write_report(ReportRequest(graph=Graph.model_validate(data)))
+    svg = html[html.index("<svg") : html.index("</svg>")]
+    assert ('<g class="area">' in svg) is areas
+    cards = [
+        tuple(float(n) for n in found)
+        for found in re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="190" height="54"', svg)
+    ]
+    assert len(cards) == len(names)
+    paths = re.findall(r'<path d="([^"]+)"/>', svg)
+    assert len(paths) == len(pairs)
+    for path in paths:
+        for px, py in _points(path):
+            for x, y in cards:
+                assert not (x < px < x + 190 and y < py < y + 54), (path, (px, py))

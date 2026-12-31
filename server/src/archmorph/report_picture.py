@@ -13,6 +13,7 @@ WIDTH, HEIGHT = 190, 54
 GAP_X, GAP_Y = 22, 44
 FLAG = 18
 AREA_HEAD, AREA_GAP = 26, 16
+LANE, LANES = 6, 6
 OTHER_AREA = "Other parts"
 
 
@@ -121,19 +122,22 @@ def picture(
         return left + round(column * (WIDTH + GAP_X)), tops[row]
 
     lines = []
+    right = left + PER_ROW * (WIDTH + GAP_X) - GAP_X
+    lanes, lowest = 0, 0
     for source, target in links:
         (x1, y1), (x2, y2) = corner(source), corner(target)
         x1, x2, half = x1 + WIDTH // 2, x2 + WIDTH // 2, GAP_Y // 2
-        if y2 > y1:
+        if place[target][0] == place[source][0] + 1:
             y1, end = y1 + HEIGHT, y2 - 8
             lines.append(f'<path d="M{x1} {y1}C{x1} {y1 + half} {x2} {end - half} {x2} {end}"/>')
-            lines.append(f'<path class="tip" d="M{x2} {y2 - 1}l-5 -9h10z"/>')
         else:
-            # Back up, or within one row: around the right side of both parts.
-            x1, x2 = x1 + WIDTH // 2, x2 + WIDTH // 2
-            y1, y2, far = y1 + HEIGHT // 2, y2 + HEIGHT // 2, max(x1, x2) + GAP_X
-            lines.append(f'<path d="M{x1} {y1}C{far} {y1} {far} {y2} {x2 + 8} {y2}"/>')
-            lines.append(f'<path class="tip" d="M{x2 + 1} {y2}l9 -5v10z"/>')
+            # Any other link runs in the gaps between rows and down the right side, so that it
+            # never crosses a part.
+            under, over = y1 + HEIGHT + 20, y2 - 16
+            side = right + 14 + LANE * (lanes % LANES)
+            lanes, lowest = lanes + 1, max(lowest, under)
+            lines.append(f'<path d="M{x1} {y1 + HEIGHT}V{under}H{side}V{over}H{x2}V{y2 - 8}"/>')
+        lines.append(f'<path class="tip" d="M{x2} {y2 - 1}l-5 -9h10z"/>')
     boxes = []
     for node_id, node in nodes.items():
         x, y = corner(node_id)
@@ -152,8 +156,8 @@ def picture(
     if others:
         parts = "1 other part is" if others == 1 else f"{others:,} other parts are"
         note = f'<p class="small">{parts} not in the picture. The table has every part.</p>'
-    width = 2 * left + PER_ROW * (WIDTH + GAP_X)
-    height = frames[-1][2] + 2 if frames else tops[-1] + HEIGHT + 4
+    width = 2 * left + PER_ROW * (WIDTH + GAP_X) + LANE * min(lanes, LANES)
+    height = max(frames[-1][2] + 2 if frames else tops[-1] + HEIGHT + 4, lowest + 4)
     areas = "".join(
         f'<g class="area"><rect x="1" y="{top + 1}" width="{width - 2}" height="{bottom - top}" '
         f'rx="12"/><text x="{left}" y="{top + 20}">{_short(area, 60)}</text></g>'
