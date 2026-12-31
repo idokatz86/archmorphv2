@@ -706,14 +706,19 @@ test("making it ready for AI agents explains each added part, and region failure
   await expect(runtime).toContainText("Added");
 
   // Agents reach nothing until the person says so.
-  await page.getByText("What may the agents use? Nothing yet").click();
+  await page.getByText("What may the agents use? Choose").click();
   await page.getByLabel("Orders", { exact: true }).selectOption("write");
   await page.getByRole("button", { name: "Save what agents may use" }).click();
-  await expect(page.getByText(/The agents can use 1 of your parts/)).toBeVisible();
+  await expect(page.getByText(/You let the agents use 1 of your parts/)).toBeVisible();
   await expect(page.getByLabel("Orders", { exact: true })).toHaveValue("write");
   await expect(
     page.getByRole("img", { name: /connection from Human approval to Orders/ }),
   ).toBeAttached();
+  // The choice belongs to this version, so it is not there for another kind of change.
+  await page.getByRole("button", { name: /^Move to another cloud/ }).click();
+  await expect(page.getByText(/What may the agents use/)).toBeHidden();
+  await page.getByRole("button", { name: /^Make it ready for AI agents/ }).click();
+  await expect(page.getByText(/What may the agents use/)).toBeVisible();
   await tools(page).getByRole("button", { name: "Test" }).click();
   await page.getByRole("button", { name: question.failure }).click();
   await expect(page.getByRole("list", { name: "Zones" })).toHaveCount(0);

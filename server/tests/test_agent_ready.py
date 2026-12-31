@@ -5,7 +5,7 @@ from typing import Any, Literal
 import pytest
 from fastapi.testclient import TestClient
 
-from archmorph.agent_ready import Access, MorphResult, assess, morph
+from archmorph.agent_ready import Access, MorphResult, assess, morph, summarize
 from archmorph.app import create_app
 from archmorph.compromise import analyze_compromise
 from archmorph.graph import Connection, Graph
@@ -632,6 +632,27 @@ def test_a_design_with_an_agent_platform_only_gets_what_is_missing() -> None:
     }
     # A database that no agent uses is not the memory of the agents, and can be given to them.
     assert result.can_use == ["platform", "orders", "carts"]
+    assert result.already_reached == []
+
+
+def test_links_that_were_there_before_are_named_and_can_be_changed() -> None:
+    data = product_design("aws")
+    data["connections"].append(
+        {"id": "old", "source": "gateway", "target": "write-data", "kind": "sends_to"}
+        | {"evidence": {"source": "design", "status": "stated"}}
+    )
+    graph = Graph.model_validate(data)
+
+    before = morph(graph, "aws", [])
+    # Agents reach the files around the gateway, so access through it cannot be given.
+    assert before.can_use == ["model", "read-data", "write-data"]
+    assert before.already_reached == ["files", "model", "write-data"]
+    assert "also let them reach: files, model, write-data." in summarize(before)
+
+    after = morph(graph, "aws", [Access(node_id="write-data", access="write")])
+    approval = provider_of(after, "archmorph_approval_step")
+    assert not reachable(after.graph, "runtime", "write-data", blocked=approval)
+    assert after.already_reached == ["files", "model"]
 
 
 def test_agents_send_their_traces_to_the_place_that_is_there() -> None:

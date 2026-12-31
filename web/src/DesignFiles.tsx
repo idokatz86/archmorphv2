@@ -35,6 +35,8 @@ export type MorphResult = {
   covered?: { part: string; name: string; node_id: string; reason: string }[];
   /** The parts that agents can be given access to. */
   can_use?: string[];
+  /** The parts that agents reach through links that were there before. */
+  already_reached?: string[];
   /** What the person let the agents do in this version. */
   access?: AgentAccess;
   /** The cloud chosen when this version was made. */
@@ -118,6 +120,7 @@ function isMorph(value: unknown): value is MorphResult {
     recordsOf(value.added, ["node_id", "risk", "control"]) &&
     recordsOf(value.covered, ["part", "name", "node_id", "reason"]) &&
     (value.can_use === undefined || strings(value.can_use)) &&
+    (value.already_reached === undefined || strings(value.already_reached)) &&
     (value.access === undefined ||
       (isRecord(value.access) &&
         Object.values(value.access).every((item) => item === "read" || item === "write")))

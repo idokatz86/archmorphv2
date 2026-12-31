@@ -714,7 +714,7 @@ export function changeSummary(
           id: item.node_id,
           key: item.part,
           name: item.name,
-          reason: item.reason,
+          reason: `Done by ${name(item.node_id)}. ${item.reason}`,
           notes: [],
           path: [item.node_id],
         })),

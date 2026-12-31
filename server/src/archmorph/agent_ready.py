@@ -284,9 +284,10 @@ class MorphResult(BaseModel):
         description="What agents need that no part of its own was added for, with the part that "
         "provides it."
     )
-    can_use: list[str] = Field(
-        description="IDs of the parts that agents can be given access to. Agents reach none of "
-        "them unless access names them."
+    can_use: list[str] = Field(description="IDs of the parts that access can be given to.")
+    already_reached: list[str] = Field(
+        description="IDs of the parts that agents reach through links that were there before, so "
+        "also when access does not name them."
     )
 
 
@@ -499,13 +500,17 @@ def morph(graph: Graph, cloud: Cloud, access: list[Access]) -> MorphResult:
         for part in PARTS
         if (parts[part.kind].id, part.kind) not in has_own_part
     ]
-    reached = {state[0] for state in seen}
-    can_use = [
-        node.id
-        for node in graph.nodes
-        if node.id in requested or (node.id not in reached and node.id not in roles)
-    ]
-    return MorphResult(graph=result, added=added, covered=covered, can_use=can_use)
+    ours = [node.id for node in graph.nodes if node.id not in roles]
+    reached = {state[0] for state in seen} - requested.keys()
+    # Access to a part that agents reach around the gateway would be refused.
+    around = {node_id for node_id, through_gateway, *_ in seen if not through_gateway}
+    return MorphResult(
+        graph=result,
+        added=added,
+        covered=covered,
+        can_use=[node_id for node_id in ours if node_id not in around],
+        already_reached=[node_id for node_id in ours if node_id in reached],
+    )
 
 
 def agent_ready(graph: Graph, cloud: Cloud, access: list[Access]) -> AgentReadyResponse:
@@ -517,11 +522,15 @@ def summarize(result: MorphResult) -> str:
     names = {node.id: node.name for node in result.graph.nodes}
     new = ", ".join(names[item.node_id] for item in result.added)
     covered = "; ".join(f"{item.name}: {names[item.node_id]}" for item in result.covered)
+    before = ", ".join(names[node_id] for node_id in result.already_reached[:10])
+    more = len(result.already_reached) - 10
     return " ".join(
         [
             f"Added {len(result.added)} parts: {new}." if new else "No parts were added.",
             *([f"Covered by another part: {covered}."] if covered else []),
-            "Agents reach only the parts that access names.",
+            "Agents can use what access names, through the gateway.",
+            *([f"Links that were there before also let them reach: {before}."] if before else []),
+            *([f"And {more} more."] if more > 0 else []),
         ]
     )
 

@@ -398,6 +398,7 @@ test("change: explains each part added for AI agents in one sentence", () => {
     ["code", "Isolated code"],
     ["memory", "Memory"],
   ]);
+  expect(summary.groups[1]?.lines[0]?.reason).toBe("Done by Agent runtime. In a sandbox.");
 });
 
 test("change: a part matched from the catalog says it was inferred", () => {

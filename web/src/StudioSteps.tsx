@@ -103,9 +103,9 @@ export function MorphStep({
       {summary && (
         <div className="change-summary">
           <h4 className="answer-sentence">{summary.sentence}</h4>
-          {variant?.can_use && (
+          {variant?.can_use && morphType === "agent-ready" && variant.cloud === cloud && (
             <AgentAccessForm
-              key={JSON.stringify(variant.access)}
+              key={JSON.stringify([variant.access, variant.can_use, variant.graph.nodes[0]])}
               variant={variant}
               catalog={catalog}
               onSave={onMorph}
@@ -164,11 +164,15 @@ function AgentAccessForm({
       canUse.has(node.id) &&
       ["runs", "data", "messages"].includes(productOf(catalog, node)?.capability ?? ""),
   );
+  const before = new Set(variant.already_reached);
+  const reached = variant.graph.nodes
+    .filter((node) => before.has(node.id))
+    .map((node) => readableName(node.name));
   if (!parts.length) return null;
   const count = Object.keys(saved).length;
   return (
     <details className="agent-access" open={count > 0}>
-      <summary>What may the agents use? {count ? `${count} of your parts` : "Nothing yet"}</summary>
+      <summary>What may the agents use? {count ? `${count} of your parts` : "Choose"}</summary>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -177,9 +181,15 @@ function AgentAccessForm({
       >
         <p>
           {count
-            ? `The agents can use ${count} of your parts, always through the agent gateway.`
-            : "The agents cannot use any part of your system yet. Choose what they need, and no more."}
+            ? `You let the agents use ${count} of your parts, through the agent gateway.`
+            : "You have not let the agents use anything yet. Choose what they need, and no more."}
         </p>
+        {reached.length > 0 && (
+          <p>
+            Links that were already there let them reach {reached.slice(0, 5).join(", ")}
+            {reached.length > 5 ? ` and ${reached.length - 5} more` : ""} too.
+          </p>
+        )}
         <ul className="answer-list">
           {parts.map((node) => (
             <li key={node.id} className="answer-line">

@@ -1026,7 +1026,7 @@ export function App() {
                     if (value !== morphType) invalidate("morph");
                     setMorphType(value);
                     // New agent parts belong next to the rest of the design.
-                    if (value === "agent-ready" && !variant)
+                    if (value === "agent-ready" && !variant?.added)
                       setCloud(mainCloud(corrected) ?? cloud);
                   }}
                   onCloud={(value) => {
