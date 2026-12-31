@@ -562,7 +562,7 @@ export function DesignChanges({
                 {ids.map((id) => (
                   <li key={id}>
                     {open ? (
-                      <button type="button" className="table-select" onClick={() => onOpen(id)}>
+                      <button type="button" className="design-change-name" onClick={() => onOpen(id)}>
                         {afterName(id)}
                       </button>
                     ) : (
