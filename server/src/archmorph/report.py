@@ -692,7 +692,7 @@ h2{font-size:1.35rem;line-height:1.3;margin:40px 0 12px}
 h3{font-size:1.05rem;margin:24px 0 8px}
 h4{font-size:1rem;margin:20px 0 4px}
 p,ul{margin:0 0 12px}ul{padding-left:22px}li{margin:4px 0}
-a{color:var(--accent)}bdi,li{overflow-wrap:anywhere}
+a{color:var(--accent)}h1,h3,.summary,bdi,li{overflow-wrap:anywhere}
 .small{color:var(--muted);font-size:.9rem}
 .cite{font-size:.8rem;text-decoration:none;white-space:nowrap}
 .cite:hover,.cite:focus{text-decoration:underline}

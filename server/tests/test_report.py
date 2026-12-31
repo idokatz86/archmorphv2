@@ -1,3 +1,4 @@
+import re
 import time
 from html.parser import HTMLParser
 from typing import Any
@@ -419,6 +420,13 @@ def test_hebrew_in_a_proposal_is_shown_from_right_to_left() -> None:
     ):
         assert element in html
     assert "היא מריצה את החנות." in html
+
+
+def test_long_words_in_a_proposal_wrap_inside_the_page() -> None:
+    html = write_report(ReportRequest.model_validate(proposal()))
+    rule = re.search(r"([^{}]*)\{overflow-wrap:anywhere\}", html)
+    assert rule is not None
+    assert {"h1", "h3", ".summary", "li"} <= set(rule.group(1).split(","))
 
 
 def test_the_picture_shows_the_areas_by_name() -> None:
