@@ -274,8 +274,37 @@ def test_keeps_working_cannot_tell_through_an_unknown_link() -> None:
     assert answer["answer"] == "cannot_tell"
     assert answer["missing"][0]["link_id"] == "ref"
 
+    # If the link carries requests, db is not reached once app is lost.
+    answer = one(graph, keeps(["db"], "region", "westeurope"))
+    assert answer["answer"] == "cannot_tell"
+    assert answer["missing"] == [
+        {
+            "link_id": "ref",
+            "fact": "What this link means is not known. If app sends requests to db, "
+            "db may not be reached.",
+        }
+    ]
+
+    # A sender that surely stays still reaches db.
+    graph["nodes"].append(part("web", region="eastus", provider="azure"))
+    graph["connections"].append(link("web", "db", "sends_to"))
     answer = one(graph, keeps(["db"], "region", "westeurope"))
     assert answer["answer"] == "holds"
+
+
+def test_keeps_working_way_follows_the_rules_of_a_queue() -> None:
+    # The queue keeps what it sends, so it stops through middle, not through worker.
+    graph = {
+        "nodes": [part("queue", "aws_sqs_queue"), part("middle"), part("worker")],
+        "connections": [
+            link("queue", "worker", "sends_to"),
+            link("queue", "middle"),
+            link("middle", "worker"),
+        ],
+    }
+    answer = one(graph, keeps(["queue"], "node", "worker"))
+    assert answer["answer"] == "broken"
+    assert answer["ways"] == [{"path": ["worker", "middle", "queue"]}]
 
 
 def test_any_zone_does_not_claim_to_test_azure_zones() -> None:
@@ -566,11 +595,17 @@ def test_a_part_with_a_long_id_can_be_lost() -> None:
 
 def _needs_oracle(links: list[tuple[str, str, str]], lost: str, target: str) -> str:
     """A part stops when it needs the lost part through certain needs, and may stop
-    through links of unknown meaning."""
+    through links of unknown meaning. It may also not be reached when links of unknown
+    meaning lead to it from a part that may stop, if they carry requests."""
     for p, certain in _ways([(s, t, k) for s, t, k in links if k != "sends_to"], target, set()):
         if p[-1] == lost and certain:
             return "broken"
-    if any(p[-1] == lost for p, _ in _ways(links, target, set())):
+    parts = {lost, target} | {s for s, _, _ in links} | {t for _, t, _ in links}
+    may_stop = {n for n in parts if any(p[-1] == lost for p, _ in _ways(links, n, set()))}
+    unknown = [(s, t, k) for s, t, k in links if k == "unknown"]
+    if target in may_stop or any(
+        p[-1] == target for n in may_stop for p, _ in _ways(unknown, n, set())
+    ):
         return "cannot_tell"
     return "holds"
 

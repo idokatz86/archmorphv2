@@ -15,7 +15,7 @@ from archmorph.graph import (
     path_shortened_field,
     region_of,
 )
-from archmorph.stress import Failure, _zones, analyze_failure
+from archmorph.stress import Failure, _zones, failure_causes
 
 router = APIRouter(prefix="/api/promises", tags=["promises"])
 
@@ -287,23 +287,28 @@ def _location_known(node: Node, loss: Failure) -> bool:
 # Statuses of the parts that a loss affects, by part ID.
 Statuses = dict[str, str]
 LOST = {"failed", "unreachable"}
+# The statuses of a run, and the part that each affected part is affected because of.
+Run = tuple[Statuses, dict[str, str | None]]
 
 
 class _Links:
     """The links of a design, indexed for the searches that explain a loss."""
 
     def __init__(self, graph: Graph) -> None:
-        self.dependents: dict[str, list[Connection]] = {}
+        self.incoming: dict[str, list[Connection]] = {}
         self.outgoing: dict[str, list[Connection]] = {}
         self.senders: dict[str, list[str]] = {}
-        self.sends: dict[str, list[str]] = {}
+        self.may_send: dict[str, list[str]] = {}
+        self.may_senders: dict[str, list[str]] = {}
         for link in sorted(graph.connections, key=lambda link: (link.source, link.id)):
-            self.dependents.setdefault(link.target, []).append(link)
+            self.incoming.setdefault(link.target, []).append(link)
             self.outgoing.setdefault(link.source, []).append(link)
             if link.kind == "sends_to":
                 self.senders.setdefault(link.target, []).append(link.source)
-                self.sends.setdefault(link.source, []).append(link.target)
-        # The worst case: a link of unknown meaning is a need.
+            if link.kind in {"sends_to", "unknown"}:
+                self.may_send.setdefault(link.source, []).append(link.target)
+                self.may_senders.setdefault(link.target, []).append(link.source)
+        # The worst case for failure: a link of unknown meaning is a need.
         self.worst = graph.model_copy(
             update={
                 "connections": [
@@ -312,29 +317,30 @@ class _Links:
                 ]
             }
         )
-        self.alone = graph.model_copy(update={"connections": []})
 
-    def witness(
-        self, roots: Collection[str], statuses: Statuses, worst: bool
-    ) -> dict[str, str | None]:
-        """Follow the shortest whole way from what was lost to each part that stops."""
-        parents: dict[str, str | None] = dict.fromkeys(sorted(roots))
-        pending = deque(parents)
+    def possible(self, worst: Statuses) -> Statuses:
+        """Add the worst case for reaching a part: a link of unknown meaning carries
+        requests. A part may not be reached when requests may come to it from a part that
+        may be lost, and every part that surely sends to it may be lost too."""
+        failed = {node_id for node_id, status in worst.items() if status == "failed"}
+        cut: set[str] = set()
+        pending = deque(sorted(failed))
         while pending:
-            current = pending.popleft()
-            ahead = []
-            if statuses.get(current) == "failed":
-                ahead = [
-                    link.source
-                    for link in self.dependents.get(current, [])
-                    if (worst or link.kind != "unknown") and statuses.get(link.source) == "failed"
-                ]
-            ahead += [n for n in self.sends.get(current, []) if statuses.get(n) == "unreachable"]
-            for node_id in ahead:
-                if node_id not in parents:
-                    parents[node_id] = current
-                    pending.append(node_id)
-        return parents
+            for target in self.may_send.get(pending.popleft(), []):
+                if target not in failed and target not in cut:
+                    cut.add(target)
+                    pending.append(target)
+        check = deque(sorted(cut))
+        while check:
+            node_id = check.popleft()
+            if node_id in cut and (
+                any(s not in failed and s not in cut for s in self.senders.get(node_id, []))
+                or not any(s in failed or s in cut for s in self.may_senders.get(node_id, []))
+            ):
+                cut.discard(node_id)
+                check.extend(t for t in self.may_send.get(node_id, []) if t in cut)
+        statuses = {n: status for n, status in worst.items() if status != "unreachable"}
+        return statuses | dict.fromkeys(cut, "unreachable")
 
     def causes(
         self, part: str, worst: Statuses, best: Statuses, lost: Collection[str]
@@ -357,7 +363,14 @@ class _Links:
                         found.append((current, link))
                     ahead.append(link.target)
             if worst.get(current) == "unreachable":
-                ahead += [n for n in self.senders.get(current, []) if worst.get(n) in LOST]
+                for link in self.incoming.get(current, []):
+                    if link.kind not in {"sends_to", "unknown"}:
+                        continue
+                    if worst.get(link.source) not in LOST:
+                        continue
+                    if link.kind == "unknown":
+                        found.append((current, link))
+                    ahead.append(link.source)
             for node_id in ahead:
                 if node_id not in seen and best.get(node_id) not in LOST:
                     seen.add(node_id)
@@ -366,7 +379,7 @@ class _Links:
 
 
 def _check_keeps_working(
-    graph: Graph, promise: KeepsWorking, links: _Links, cache: dict[tuple[str, ...], Statuses]
+    graph: Graph, promise: KeepsWorking, links: _Links, cache: dict[tuple[str, ...], Run]
 ) -> PromiseAnswer:
     nodes = {node.id: node for node in graph.nodes}
     extra: set[str] = set()
@@ -390,24 +403,20 @@ def _check_keeps_working(
             )
         losses = [Failure(type=promise.loss.type, value=value)]
 
-    def run(case: str, loss: Failure, design: Graph, also_lost: set[str]) -> Statuses:
+    def run(case: str, loss: Failure, design: Graph, also_lost: set[str]) -> Run:
         key = (case, loss.type, loss.value)
         if key not in cache:
-            result = analyze_failure(design, loss, paths=False, also_lost=also_lost)
-            cache[key] = {effect.node_id: effect.status for effect in result.affected}
+            result, causes = failure_causes(design, loss, also_lost=also_lost)
+            cache[key] = ({effect.node_id: effect.status for effect in result.affected}, causes)
         return cache[key]
 
     broken: tuple[int, Failure, list[str], Literal["failed", "unreachable"]] | None = None
     missing: dict[tuple[str | None, str | None], Missing] = {}
     weakened: set[str] = set()
     for loss in losses:
-        best = run("best", loss, graph, set())
-        roots = {
-            n for n, status in run("roots", loss, links.alone, set()).items() if status == "failed"
-        }
+        best, parents = run("best", loss, graph, set())
         hit = [part for part in promise.parts if best.get(part) in LOST]
         if hit:
-            parents = links.witness(roots, best, worst=False)
             for part in hit:
                 path = _full_path(part, parents)
                 if broken is None or len(path) < broken[0]:
@@ -419,11 +428,12 @@ def _check_keeps_working(
         if broken is not None:
             continue
         lost = {n.id for n in graph.nodes if not _location_known(n, loss)} | extra
-        worst = run("any_zone" if extra else "worst", loss, links.worst, lost)
+        worst = links.possible(run("any_zone" if extra else "worst", loss, links.worst, lost)[0])
         for part in promise.parts:
             if worst.get(part) in LOST:
                 for node_id, link in links.causes(part, worst, best, lost) or [(part, None)]:
-                    item = _doubt(node_id, link, loss, nodes, node_id in extra)
+                    sends = link is not None and worst.get(link.target) == "unreachable"
+                    item = _doubt(node_id, link, loss, nodes, node_id in extra, sends)
                     missing.setdefault((item.link_id, item.node_id), item)
             elif part in best:
                 weakened.add(part)
@@ -452,9 +462,20 @@ def _check_keeps_working(
 
 
 def _doubt(
-    part: str, link: Connection | None, loss: Failure, nodes: Mapping[str, Node], azure: bool
+    part: str,
+    link: Connection | None,
+    loss: Failure,
+    nodes: Mapping[str, Node],
+    azure: bool,
+    sends: bool,
 ) -> Missing:
     """Name the missing fact that leaves the fate of a part open."""
+    if link is not None and sends:
+        return Missing(
+            link_id=link.id,
+            fact=f"What this link means is not known. If {link.source} sends requests to "
+            f"{link.target}, {link.target} may not be reached.",
+        )
     if link is not None:
         return Missing(
             link_id=link.id,
@@ -499,7 +520,7 @@ def _check_ids(graph: Graph, promises: list[Promise]) -> None:
 def check_promises(graph: Graph, promises: list[Promise]) -> PromiseResult:
     """Answer each promise with holds, broken or cannot tell, by code only."""
     _check_ids(graph, promises)
-    cache: dict[tuple[str, ...], Statuses] = {}
+    cache: dict[tuple[str, ...], Run] = {}
     links: _Links | None = None
     answers = []
     for promise in promises:

@@ -87,6 +87,21 @@ def analyze_failure(
     each path is empty, which is much faster in a long chain. Parts in ``also_lost`` fail
     as well, such as the parts whose location is unknown, to find the worst case.
     """
+    return _analyze(graph, failure, paths, also_lost)[0]
+
+
+def failure_causes(
+    graph: Graph, failure: Failure, also_lost: Collection[str] = ()
+) -> tuple[FailureResult, dict[str, str | None]]:
+    """Calculate failure effects without paths, with the part that each affected part is
+    affected because of, by the same rules for queues, placements and several receivers.
+    Followed back, the causes give the whole way from what was lost to a part."""
+    return _analyze(graph, failure, False, also_lost)
+
+
+def _analyze(
+    graph: Graph, failure: Failure, paths: bool, also_lost: Collection[str]
+) -> tuple[FailureResult, dict[str, str | None]]:
     value = location_key(failure.value)
     if failure.type == "zone" and any(
         node.provider == "azure" and value in _zones(node) for node in graph.nodes
@@ -126,7 +141,7 @@ def analyze_failure(
 
 def _spread(
     graph: Graph, failed: set[str], degraded: set[str], unknown: set[str], with_paths: bool
-) -> FailureResult:
+) -> tuple[FailureResult, dict[str, str | None]]:
     """Follow the links from the parts hit first, by the rules in "What a link means".
 
     Failure spreads first, then weakening, then "we cannot tell", and reachability last,
@@ -269,13 +284,16 @@ def _spread(
         for node_id in sorted(statuses)
     ]
     unknown = unknown | (cannot_tell - statuses.keys())
-    return FailureResult(
+    # A part that cannot be reached goes back along the requests to a failed part, and on.
+    because = parents | {node_id: requests[node_id] for node_id in requests.keys() - hit}
+    result = FailureResult(
         affected=affected,
         unknown=sorted(unknown),
         total=len(graph.nodes),
         affected_count=len(affected),
         unaffected_count=len(graph.nodes) - len(statuses.keys() | unknown),
     )
+    return result, because
 
 
 @router.post("/failure")
