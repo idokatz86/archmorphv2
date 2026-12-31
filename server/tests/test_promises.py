@@ -586,6 +586,39 @@ def test_keeps_working_ways_are_whole_and_shortened_once() -> None:
     assert answer["ways"] == [{"path": ["db", "app", "worker"]}]
 
 
+def test_unreachable_way_is_shortest_from_what_was_lost() -> None:
+    # "far" fails three steps from the loss and sends straight to "t"; the requests from
+    # the lost part reach "t" in three steps, which is the shorter whole way.
+    graph = {
+        "nodes": [part(n) for n in ["lost", "d", "c", "far", "m1", "m2", "t"]],
+        "connections": [
+            link("far", "c"),
+            link("c", "d"),
+            link("d", "lost"),
+            link("far", "t", "sends_to"),
+            link("lost", "m1", "sends_to"),
+            link("m1", "m2", "sends_to"),
+            link("m2", "t", "sends_to"),
+        ],
+    }
+    answer = one(graph, keeps(["t"], "node", "lost"))
+    assert answer["status"] == "unreachable"
+    assert answer["ways"] == [{"path": ["lost", "m1", "m2", "t"]}]
+
+
+def test_azure_zone_aliases_count_as_one_zone() -> None:
+    graph = {
+        "nodes": [
+            part("app", "azurerm_linux_web_app", "azure", region="westeurope", zones=["1", " 1"]),
+            part("vm", zones=["us-east-1a", "us-east-1b"]),
+        ],
+        "connections": [],
+    }
+    answer = one(graph, keeps(["app"], "any_zone"))
+    assert answer["answer"] == "cannot_tell"
+    assert "Azure zone" in answer["missing"][0]["fact"]
+
+
 def test_a_part_with_a_long_id_can_be_lost() -> None:
     long_id = "n" * 200
     graph = {"nodes": [part(long_id), part("app")], "connections": [link("app", long_id)]}

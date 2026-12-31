@@ -249,10 +249,11 @@ def _spread(
             cut.discard(node_id)
             queue.extend(target for target in sends_to[node_id] if target in cut)
 
-    # These paths begin at a failed part and follow the requests.
+    # These paths begin at a failed part and follow the requests. The failed part is the
+    # one nearest to what was lost, counted along the whole way.
     requests: dict[str, str | None] = dict.fromkeys(hit)
-    steps = dict.fromkeys(hit, 0)
-    reach = [(1, n, s) for s in hit for n in sends_to[s] if n in cut]
+    steps = {s: depths[s] for s in hit}
+    reach = [(depths[s] + 1, n, s) for s in hit for n in sends_to[s] if n in cut]
     heapq.heapify(reach)
     while reach:
         depth, node_id, parent = heapq.heappop(reach)

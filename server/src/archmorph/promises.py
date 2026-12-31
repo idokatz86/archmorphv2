@@ -394,7 +394,7 @@ def _check_keeps_working(
             )
         losses = [Failure(type="zone", value=zone) for zone in zones]
         # One Azure zone can be named only with its region, so it is not lost here.
-        extra = {n.id for n in graph.nodes if n.provider == "azure" and len(set(n.zones)) == 1}
+        extra = {n.id for n in graph.nodes if n.provider == "azure" and len(_zones(n)) == 1}
     else:
         value = promise.loss.value or ""
         if promise.loss.type == "node" and value not in nodes:
