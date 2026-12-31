@@ -436,7 +436,7 @@ def _real_way(path: list[str], links: list[tuple[str, str, str]], stop: set[str]
 @pytest.mark.parametrize("seed", range(10))
 def test_second_opinion_on_random_small_designs(seed: int) -> None:
     rng = random.Random(seed)  # noqa: S311
-    for _ in range(60):
+    for _ in range(100):
         size = rng.randint(2, 8)
         ids = [f"p{i}" for i in range(size)]
         nodes = [
@@ -575,10 +575,10 @@ def _needs_oracle(links: list[tuple[str, str, str]], lost: str, target: str) -> 
     return "holds"
 
 
-@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("seed", range(10))
 def test_second_opinion_on_keeps_working(seed: int) -> None:
     rng = random.Random(100 + seed)  # noqa: S311
-    for _ in range(60):
+    for _ in range(100):
         size = rng.randint(2, 7)
         ids = [f"p{i}" for i in range(size)]
         links = [
