@@ -422,3 +422,10 @@ test("newer files are named as the ones that make the change", async () => {
   expect(await screen.findByText("The newer files add 2 parts.")).toBeTruthy();
   expect(screen.queryByText(/The new version/)).toBeNull();
 });
+
+test("the sentence about a change counts added, removed and changed parts", async () => {
+  const { changeSentence } = await import("./CompareDesigns");
+  expect(changeSentence(3, 1, 2)).toBe("3 parts added, 1 removed, 2 changed.");
+  expect(changeSentence(0, 1, 0)).toBe("1 part removed.");
+  expect(changeSentence(0, 0, 0)).toBe("Nothing changed.");
+});

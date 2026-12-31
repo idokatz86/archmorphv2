@@ -364,7 +364,6 @@ test("compares, saves and reopens a design without storing it", async ({ page },
   await expect(
     page.getByRole("heading", { name: "The new version changes 6 parts." }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "What changed" })).toHaveCount(0);
   const shopChange = changed.locator(".answer-line").filter({ hasText: "Shop" });
   const shopButton = shopChange.getByRole("button", { name: /^Shop\b/ });
   await expect(shopButton).toHaveClass(/\banswer-item\b/);
@@ -2032,9 +2031,20 @@ for (const width of [1280, 390]) {
     if (width === 1280) await expect(about).toBeFocused();
     expect(requests[1]?.change).toBe("Which link? ExpressRoute");
     expect(requests[1]?.current?.nodes).toHaveLength(4);
+    // The panel says what the change did, and the canvas marks it with a word as well.
     if (width === 390) await tools.getByRole("button", { name: "Design" }).click();
+    const changes = page.getByRole("region", { name: "What the change did" });
+    await expect(changes).toContainText("1 part added, 1 removed.");
+    await expect(changes.getByText("VPN")).toBeVisible();
+    await expect(card("ExpressRoute")).toContainText("Added");
+    await expect(page.getByText("Undo: Which link? ExpressRoute")).toBeVisible();
+    await changes.getByRole("button", { name: "ExpressRoute" }).click();
+    await expect(page.getByRole("heading", { name: "Why it was added" })).toBeVisible();
+    await tools.getByRole("button", { name: "Design" }).click();
     await page.getByRole("button", { name: "Go back to the design before" }).click();
     await expect(card("VPN")).toHaveCount(1);
+    await expect(card("VPN")).not.toContainText("Added");
+    await expect(changes).toHaveCount(0);
 
     // A late answer never replaces what the person did in the meantime.
     if (width === 390) return;
