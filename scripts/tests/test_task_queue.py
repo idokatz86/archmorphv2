@@ -194,7 +194,7 @@ def test_a_task_that_needs_protected_files_keeps_them(monkeypatch: pytest.Monkey
         given = {"issues": [issue(body=body)], "notes": [note("t1")], "tasks": [task()]}
         return World(monkeypatch, **given, pulls=[pull])
 
-    broken = world(mergeable="CONFLICTING")
+    broken = world(mergeable="CONFLICTING", reviewed_heads=set(), pushed_at=NOW)
     broken.run()
     prompt = broken.started[0]["prompt"]
     assert "keep them" in prompt

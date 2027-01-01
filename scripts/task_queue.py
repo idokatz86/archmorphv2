@@ -358,7 +358,7 @@ class TaskQueue:
 
         allowed = ALLOWED in body.lower()
         pause = waiting(pr, self.github.protected)
-        if allowed and not pause:
+        if allowed and not pause and pr.mergeable != "CONFLICTING":
             pause = review_pending(pr)
         times = [
             pr.pushed_at,
