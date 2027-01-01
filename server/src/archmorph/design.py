@@ -97,7 +97,8 @@ What a good design is:
   part, without a second part for its server, namespace or table. An AI agent is the exception:
   always show its own identity. Show one part for things that repeat, such as "Private
   endpoints". Leave out alerts, tags, route tables, address ranges, public addresses and role
-  assignments.
+  assignments. What the person asks for always wins: when they want an alert, an email or any
+  other thing of this list, show a part for it, also in a change of the current design.
 - Honest about a vague request: when it does not say what the system must do, do not guess a whole
   system. Show at most 3 parts, say in the summary that this is only a start, and ask what people
   want to do with it, who uses it and which data it keeps.

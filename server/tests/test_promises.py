@@ -875,6 +875,11 @@ def test_a_link_to_a_data_centre_carries_requests_both_ways() -> None:
     graph["connections"][1]["kind"] = "unknown"
     assert one(graph, reach("never_reaches", ["agent"], ["company"]))["answer"] == "cannot_tell"
     graph["connections"][1]["kind"] = "needs"
+    # A link of unknown meaning that is there is the missing fact, not the way back beside it.
+    graph["connections"].append(link("vpn", "tunnel", "unknown", "why"))
+    known = one(graph, reach("never_reaches", ["agent"], ["company"]))
+    assert [item.get("link_id") for item in known["missing"]] == ["why"]
+    graph["connections"].pop()
     # A load balancer beside the tunnel is not blamed for the way back through it.
     graph["nodes"].append(part("lb", "aws_lb"))
     graph["connections"].append(link("vpn", "lb", "sends_to"))

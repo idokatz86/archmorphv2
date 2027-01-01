@@ -208,6 +208,7 @@ def _with_receivers(graph: Graph) -> Graph:
         and match[0].name in POSSIBLE_RECEIVER_CAPABILITIES
     }
     tunnels = {node.id for node in graph.nodes if node.kind in HYBRID_LINKS}
+    known = {(link.source, link.target) for link in graph.connections if link.kind != "placed_in"}
     receivers = [
         link.model_copy(
             update={
@@ -221,7 +222,11 @@ def _with_receivers(graph: Graph) -> Graph:
         )
         for link in graph.connections
         if (link.kind == "needs" and link.target in silent)
-        or (link.kind != "placed_in" and tunnels & {link.source, link.target})
+        or (
+            link.kind != "placed_in"
+            and tunnels & {link.source, link.target}
+            and (link.target, link.source) not in known
+        )
     ]
     if not receivers:
         return graph

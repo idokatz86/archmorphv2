@@ -47,8 +47,9 @@ The wishes did not show this, because they allow 28 parts. The exam is right to 
 | 30 Dec 2026, designs name the database engine, and a change keeps the kind of a link | 2 | 16 of 18 |
 | 30 Dec 2026, instructions say that a design has no other settings; a logic app counts too | 1 | 9 of 9 |
 | 1 Jan 2027, smaller designs, and questions first for a vague request | 1 | 14 of 19 |
+| 1 Jan 2027, requests go the whole way to a data centre, and what the person asks for wins | 1 | 13 of 19 |
 
-The last row includes the nine requests, and one change, that had failed the exam: 5 of those 10 now pass, and all nine older steps do. Three rounds while the instructions were written passed 14, 13 and 15 of 19, so one round is not exact. Both vague requests now get 2 or 3 parts and questions. What fails in the last round:
+The last two rows include the nine requests, and one change, that had failed the exam: in both rounds 5 of those 10 pass. All nine older steps passed in the first round and eight in the second, in which `mysql-shop` once had no entry for the customers. Four extra rounds of `agents-azure` all added the email. Three rounds while the instructions were written passed 14, 13 and 15 of 19, so one round is not exact. Both vague requests now get 2 or 3 parts and questions. What fails in both rounds:
 
 - `donation-webhooks-azure` has 10 parts, and 8 are allowed.
 - `regional-meter-sql-gcp` shows the sender and the analysts as parts outside the cloud, and has 8 parts of 7.
