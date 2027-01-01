@@ -57,6 +57,10 @@ class Effect(BaseModel):
     path_shortened: bool = path_shortened_field()
 
 
+class NothingLostError(ValueError):
+    """No part is known to be in the place that is lost."""
+
+
 class FailureResult(BaseModel):
     """Paths run from the directly impacted node to the affected node, along the links.
 
@@ -83,6 +87,17 @@ def _zones(node: Node) -> set[str]:
     return zones
 
 
+def home_region(node: Node) -> str | None:
+    """Return the region of a part, also when only its AWS or Google Cloud zones are known."""
+    if node.region:
+        return region_of(node.provider, node.region)
+    if node.provider not in {"aws", "gcp"}:
+        return None
+    regions = {region_of(node.provider, zone) for zone in _zones(node)}
+    region = regions.pop() if len(regions) == 1 else None
+    return None if region in _zones(node) else region
+
+
 def azure_zones(graph: Graph) -> set[tuple[str | None, str]]:
     """Return the region and number of each Azure zone; the region is None when not known."""
     return {
@@ -93,7 +108,7 @@ def azure_zones(graph: Graph) -> set[tuple[str | None, str]]:
     }
 
 
-def _azure_region(graph: Graph, failure: Failure, value: str) -> str | None:
+def azure_region(graph: Graph, failure: Failure, value: str) -> str | None:
     """Return the region of an Azure zone that fails, or None when the zone is not in Azure."""
     zones = azure_zones(graph)
     if not any(zone == value for _, zone in zones):
@@ -136,7 +151,7 @@ def _analyze(
     graph: Graph, failure: Failure, paths: bool, also_lost: Collection[str]
 ) -> tuple[FailureResult, dict[str, str | None]]:
     value = location_key(failure.value)
-    azure_region = _azure_region(graph, failure, value) if failure.type == "zone" else None
+    lost_region = azure_region(graph, failure, value) if failure.type == "zone" else None
 
     failed: set[str] = set()
     degraded: set[str] = set()
@@ -147,7 +162,7 @@ def _analyze(
             if node.id == failure.value:
                 failed.add(node.id)
         elif failure.type == "region":
-            region = region_of(node.provider, node.region) if node.region else None
+            region = home_region(node)
             if region is None:
                 unknown.add(node.id)
             elif value in {region, location_key(node.region or "")}:
@@ -155,9 +170,9 @@ def _analyze(
         elif not (zones := _zones(node)):
             unknown.add(node.id)
         elif value in zones:
-            if azure_region and node.provider == "azure":
+            if lost_region and node.provider == "azure":
                 region = region_of("azure", node.region) if node.region else None
-                if region != azure_region:
+                if region != lost_region:
                     if region is None:
                         unknown.add(node.id)
                     continue
@@ -167,7 +182,7 @@ def _analyze(
                 degraded.add(node.id)
 
     if not failed and not degraded and not also_lost:
-        raise ValueError("failure does not match any node")
+        raise NothingLostError("failure does not match any node")
     failed |= set(also_lost)
     degraded -= failed
     unknown -= failed

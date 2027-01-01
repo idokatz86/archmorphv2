@@ -20,7 +20,15 @@ from archmorph.graph import (
     path_shortened_field,
     region_of,
 )
-from archmorph.stress import Failure, _zones, azure_zones, failure_causes
+from archmorph.stress import (
+    Failure,
+    NothingLostError,
+    _zones,
+    azure_region,
+    azure_zones,
+    failure_causes,
+    home_region,
+)
 from archmorph.traffic import POSSIBLE_RECEIVER_CAPABILITIES
 
 router = APIRouter(prefix="/api/promises", tags=["promises"])
@@ -333,14 +341,26 @@ def _check_carries_out(graph: Graph, promise: NeverCarriesOut, facts: list[str])
     return answer
 
 
+def _in_another_region(node: Node, loss: Failure) -> bool:
+    """A part without a known zone cannot be in a zone of a region that it is not in."""
+    home = home_region(node)
+    if node.provider == "azure":
+        lost = region_of("azure", loss.region) if loss.region else None
+    else:
+        lost = region_of(node.provider, loss.value)
+        if lost == location_key(loss.value):  # Not the name of a zone in this cloud.
+            return False
+    return home is not None and lost is not None and home != lost
+
+
 def _location_known(node: Node, loss: Failure) -> bool:
     if loss.type == "zone":
         zones = _zones(node)
         if node.provider == "azure" and not node.region and zones == {location_key(loss.value)}:
             return False
-        return bool(zones)
+        return bool(zones) or _in_another_region(node, loss)
     if loss.type == "region":
-        return node.region is not None and region_of(node.provider, node.region) is not None
+        return home_region(node) is not None
     return True
 
 
@@ -563,7 +583,10 @@ def _check_keeps_working(
             raise ValueError(
                 f"Promise {promise.id}: part {promise.loss.value} is not in the design."
             )
-        losses = [Failure(type=promise.loss.type, value=value, region=promise.loss.region)]
+        loss = Failure(type=promise.loss.type, value=value, region=promise.loss.region)
+        if loss.type == "zone" and loss.region is None:
+            loss.region = azure_region(graph, loss, location_key(value))
+        losses = [loss]
 
     def run(case: str, loss: Failure, also_lost: set[str]) -> Run:
         key = (case, loss.type, loss.value, loss.region or "")
@@ -581,7 +604,18 @@ def _check_keeps_working(
     missing: dict[tuple[str | None, str | None], Missing] = {}
     weakened: set[str] = set()
     for loss in losses:
-        best, parents = ({}, {}) if loss is _NO_ZONE else run("plain", loss, set())
+        nowhere: NothingLostError | None = None
+        best: Statuses = {}
+        parents: Mapping[str, str | None] = {}
+        if loss is not _NO_ZONE:
+            try:
+                best, parents = run("plain", loss, set())
+            except NothingLostError as error:
+                # Parts with an unknown region may still be there. If that changes nothing,
+                # the region is refused, because it may be a typing error.
+                if loss.type != "region":
+                    raise
+                nowhere = error
         # Help only saves parts, so without a loss here nothing is lost for certain.
         if links.unknown and any(best.get(part) in LOST for part in promise.parts):
             best, parents = run("best", loss, set())
@@ -598,6 +632,8 @@ def _check_keeps_working(
         if broken is not None:
             continue
         lost = {n.id for n in graph.nodes if not _location_known(n, loss)} | extra
+        if nowhere and not lost:
+            raise nowhere
         if loss is _NO_ZONE and not lost:
             continue
         worst = links.possible(run("any_zone" if extra else "worst", loss, lost)[0])
@@ -610,6 +646,8 @@ def _check_keeps_working(
                     missing.setdefault((item.link_id, item.node_id), item)
             elif part in best:
                 weakened.add(part)
+        if nowhere and not missing:
+            raise nowhere
 
     answer = PromiseAnswer(id=promise.id, kind=promise.kind, answer="holds")
     if broken is not None:
