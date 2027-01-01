@@ -12,7 +12,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from archmorph.graph import Connection, Evidence, Graph, Id, Node, region_of
+from archmorph.graph import Connection, Evidence, Graph, Id, Node, check_size, region_of
 from archmorph.promises import (
     APPROVAL,
     Promise,
@@ -100,7 +100,7 @@ def _candidates(graph: Graph) -> list[_Candidate]:
         )
     for node in graph.nodes:
         zones = sorted(_zones(node))
-        if len(node.zones) != 1 or len(zones) != 1:
+        if len(zones) != 1:
             continue
         for zone in _same_region_zones(graph, node, zones[0]):
             found.append(
@@ -146,10 +146,10 @@ def _same_region_zones(graph: Graph, node: Node, zone: str) -> list[str]:
         other_zone
         for other in same
         if other.id != node.id
-        for other_zone in other.zones
+        for other_zone in _zones(other)
         if node.provider == "azure" or region_of(node.provider, other_zone) == region
     }
-    return sorted(used - set(node.zones) - {zone})
+    return sorted(used - {zone})
 
 
 def _apply(graph: Graph, candidates: tuple[_Candidate, ...], prefix: str) -> Graph:
@@ -160,7 +160,7 @@ def _apply(graph: Graph, candidates: tuple[_Candidate, ...], prefix: str) -> Gra
         change = candidate.change
         if change.type == "second_zone":
             nodes = [
-                node.model_copy(update={"zones": [*node.zones, change.zone]})
+                node.model_copy(update={"zones": [*(node.zones or _zones(node)), change.zone]})
                 if node.id == change.node_id
                 else node
                 for node in nodes
@@ -177,7 +177,7 @@ def _apply(graph: Graph, candidates: tuple[_Candidate, ...], prefix: str) -> Gra
                 id=new_id,
                 name="Approval by a person" if change.type == "approval" else "Gateway for agents",
                 kind=APPROVAL if change.type == "approval" else GATEWAY,
-                provider="other",
+                provider=source.provider,
                 region=source.region,
                 zones=list(source.zones),
                 evidence=PROPOSED,
@@ -208,6 +208,7 @@ def _joined(sentences: list[str]) -> str:
 
 def _answer(graph: Graph, promises: list[Promise]) -> list[PromiseAnswer] | None:
     try:
+        check_size(graph)
         return check_promises(graph, promises).answers
     except ValueError:
         return None

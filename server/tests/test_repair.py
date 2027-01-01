@@ -112,6 +112,46 @@ def test_a_second_zone_keeps_a_part_working() -> None:
     assert result["repairs"][0]["action"] == "Give app a second zone, us-east-1b."
 
 
+def test_a_second_zone_for_a_zone_given_as_location() -> None:
+    graph = {
+        "nodes": [
+            part("app", region="us-east-1a"),
+            part("db", zones=["US-EAST-1A", "US-EAST-1B"], region="us-east-1"),
+        ],
+        "connections": [link("app", "db")],
+    }
+    result = repair(graph, [{"id": "p", **keeps(["app"], "zone", "us-east-1a")}])
+    first = result["repairs"][0]
+    assert first["changes"] == [{"type": "second_zone", "node_id": "app", "zone": "us-east-1b"}]
+    app = next(n for n in first["graph"]["nodes"] if n["id"] == "app")
+    assert app["zones"] == ["us-east-1a", "us-east-1b"]
+    assert [a["answer"] for a in first["answers"]] == ["holds"]
+
+
+def test_a_new_part_keeps_the_cloud_of_the_part_before_it() -> None:
+    graph = {
+        "nodes": [
+            part("agent", "azurerm_linux_web_app", "azure", region="westeurope", zones=["1"]),
+            part("mail", "azurerm_linux_web_app", "azure", region="westeurope", zones=["1"]),
+        ],
+        "connections": [link("agent", "mail", "sends_to")],
+    }
+    result = repair(graph, [{"id": "p", **reach("only_with_approval", ["agent"], ["mail"])}])
+    first = result["repairs"][0]
+    assert first["changes"] == [{"type": "approval", "link_id": "agent>mail"}]
+    (added,) = [n for n in first["graph"]["nodes"] if n["id"] not in {"agent", "mail"}]
+    assert (added["provider"], added["region"], added["zones"]) == ("azure", "westeurope", ["1"])
+
+
+def test_a_repair_larger_than_a_design_may_be_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("archmorph.graph.MAX_NODES", 2)
+    graph = {"nodes": [part("a"), part("b")], "connections": [link("a", "b", "sends_to")]}
+    result = repair(graph, [{"id": "p", **reach("only_with_approval", ["a"], ["b"])}])
+    assert [r["changes"] for r in result["repairs"]] == [
+        [{"type": "remove_link", "link_id": "a>b"}]
+    ]
+
+
 def test_two_changes_that_only_work_together_and_order() -> None:
     graph = {
         "nodes": [part(n) for n in ("a", "b", "c", "d")],
