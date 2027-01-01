@@ -339,6 +339,14 @@ def _parts(group: list[str] | MarkRef) -> list[str]:
 def _check_reach(
     graph: Graph, promise: NeverReaches | OnlyWithApproval, facts: list[str]
 ) -> PromiseAnswer:
+    return _reach_answer(graph, promise, facts)[0]
+
+
+def _reach_answer(
+    graph: Graph, promise: NeverReaches | OnlyWithApproval, facts: list[str]
+) -> tuple[PromiseAnswer, int]:
+    """Return the answer and, when it is broken, the full length of the way before
+    ``_way`` shortens it."""
     avoid: set[str] = set()
     if promise.kind == "only_with_approval":
         avoid = {node.id for node in graph.nodes if node.kind == APPROVAL}
@@ -347,14 +355,14 @@ def _check_reach(
     if (hit := reach.nearest(_parts(promise.targets))) is not None:
         answer.answer = "broken"
         answer.ways = [_way(reach.path(hit))]
-        return answer
+        return answer, reach.depth[hit]
     if missing := reach.missing(_parts(promise.targets)):
         answer.answer = "cannot_tell"
         answer.missing = missing
-        return answer
+        return answer, 0
     answer.checked_parts, answer.checked_ways = reach.counts()
     answer.relies_on = facts
-    return answer
+    return answer, 0
 
 
 def _check_each_source(graph: Graph, promise: NeverReaches, facts: list[str]) -> PromiseAnswer:
@@ -363,15 +371,17 @@ def _check_each_source(graph: Graph, promise: NeverReaches, facts: list[str]) ->
     targets = _parts(promise.targets)
     if not set(targets) & set(promise.sources):
         return _check_reach(graph, promise, facts)
-    answers = [
-        _check_reach(
+    checked = [
+        _reach_answer(
             graph, promise.model_copy(update={"sources": [source], "targets": others}), facts
         )
         for source in sorted(set(promise.sources))
         if (others := [target for target in targets if target != source])
     ]
-    if broken := [answer for answer in answers if answer.answer == "broken"]:
-        return min(broken, key=lambda answer: len(answer.ways[0].path))
+    answers = [answer for answer, _ in checked]
+    # Compare the full ways: the shown ones are shortened to the same length when long.
+    if broken := [(depth, answer) for answer, depth in checked if answer.answer == "broken"]:
+        return min(broken, key=lambda item: item[0])[1]
     if unknown := [answer for answer in answers if answer.answer == "cannot_tell"]:
         missing = {
             (item.link_id, item.node_id, item.fact): item

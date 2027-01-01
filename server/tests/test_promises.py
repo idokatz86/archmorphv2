@@ -1033,3 +1033,28 @@ def test_marks_answer_the_same_on_rest() -> None:
     )
     assert response.status_code == 200
     assert response.json()["answers"] == check(graph, promise)
+
+
+def test_the_shortest_witness_is_chosen_by_its_full_length() -> None:
+    # Both ways are longer than an answer shows, so only their full lengths tell them apart.
+    long = [f"a{index}" for index in range(30)]
+    short = [f"b{index}" for index in range(20)]
+    graph = {
+        "nodes": [
+            part("a", marks=marks("sensitive")),
+            part("b", marks=marks("sensitive")),
+            *[part(node_id) for node_id in [*long, *short]],
+            part("x", marks=marks("sensitive")),
+            part("y", marks=marks("sensitive")),
+        ],
+        "connections": [
+            link(source, target, "sends_to")
+            for chain in (["a", *long, "x"], ["b", *short, "y"])
+            for source, target in pairwise(chain)
+        ],
+    }
+    promise = {"kind": "never_reaches", "sources": ["a", "b"], "targets": {"mark": "sensitive"}}
+    answer = one(graph, promise)
+    assert answer["answer"] == "broken"
+    assert answer["ways"][0]["path"][0] == "b"
+    assert answer["ways"][0]["path"][-1] == "y"
