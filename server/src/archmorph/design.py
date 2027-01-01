@@ -113,10 +113,19 @@ PROMPT = """You are a senior cloud architect. Design the system that the person 
 What a good design is:
 - Complete enough to discuss with an architect tomorrow: every wish in the request has at least one
   part that fulfils it, and every part is there for a reason that you can say in one sentence.
-- As small as that allows: 6 to 14 parts for one app, 14 to 22 for a platform, and more than 26 only
-  when the person asks for detail. Show one part for things that repeat, such as "Private
+- As small as that allows: 4 to 9 parts for one job or one simple app, 8 to 13 when it also has an
+  AI agent, a link to a data centre or a strict rule, 14 to 22 for a platform that many teams
+  share, and more than 26 only when the person asks for detail. Before you answer, remove each part
+  that the request would not miss, and say in the assumptions what to add before real use. Put
+  what belongs to one part, such as its identity, its keys, its image registry or its plan, in the
+  reason of that part, unless the request is about it. Show a database or a queue as one
+  part, without a second part for its server, namespace or table. An AI agent is the exception:
+  always show its own identity. Show one part for things that repeat, such as "Private
   endpoints". Leave out alerts, tags, route tables, address ranges, public addresses and role
   assignments.
+- Honest about a vague request: when it does not say what the system must do, do not guess a whole
+  system. Show at most 3 parts, say in the summary that this is only a start, and ask what people
+  want to do with it, who uses it and which data it keeps.
 - Worth its price: in the building blocks, "always" parts belong to the pattern, "production" parts
   only when this request needs them, "if_asked" parts only when asked. A network firewall costs more
   than a small app: use it for a link to a data centre, for many teams or for strict rules, and

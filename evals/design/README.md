@@ -46,7 +46,17 @@ The wishes did not show this, because they allow 28 parts. The exam is right to 
 | 30 Dec 2026 | 3 | 26 of 27 |
 | 30 Dec 2026, designs name the database engine, and a change keeps the kind of a link | 2 | 16 of 18 |
 | 30 Dec 2026, instructions say that a design has no other settings; a logic app counts too | 1 | 9 of 9 |
+| 1 Jan 2027, smaller designs, and questions first for a vague request | 1 | 15 of 19 |
 
-All failures are the same change: "Send an email to the owner when an agent fails" did not get the alert or email product that the check expects. Once it got a mail service outside the cloud, once a Standard logic app, and once it was not recorded. A logic app is a fair answer that the check had missed, so it counts from the last round on. One more round is left out, because the network failed halfway; in it, a changed design came back without questions once.
+The last row includes the nine requests, and one change, that had failed the exam: 6 of those 10 now pass, and all nine older steps do. Two earlier rounds while the instructions were written passed 14 and 13 of 19, so one round is not exact. Both vague requests now get 2 or 3 parts and questions. What still fails:
+
+- `donation-webhooks-azure` has 10 parts, and 8 are allowed.
+- `regional-meter-sql-gcp` shows the sender and the analysts as parts outside the cloud, and has 8 parts of 7.
+- `handbook-agent-aws` has 11 parts of 10. It shows the identity of the agent, but not with one of the types that the check accepts.
+- `warehouse-export-azure` keeps the files in a storage account. The check wants a container or a file share.
+
+The instructions now know these requests, so this is no proof for new ones. That needs a new exam.
+
+All failures in December are the same change: "Send an email to the owner when an agent fails" did not get the alert or email product that the check expects. Once it got a mail service outside the cloud, once a Standard logic app, and once it was not recorded. A logic app is a fair answer that the check had missed, so it counts from the last round on. One more round is left out, because the network failed halfway; in it, a changed design came back without questions once.
 
 **Read this with care.** The AI lead wrote the wishes and the checks after the instructions, and did not change the instructions to pass them. Later rounds have small changes that a code review asked for. Only `agents-azure` was used while writing the instructions. The first round also showed that the catalog had no product for alerts and email on Azure; they were added, and the check for changes became stricter, before these rounds. The checks find missing and lost parts. They do not say whether an architect would agree with the design.
