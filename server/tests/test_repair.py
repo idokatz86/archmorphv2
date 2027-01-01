@@ -80,7 +80,7 @@ def test_removing_a_link_and_a_refused_repair() -> None:
     result = repair(graph, promises)
     (only,) = result["repairs"]
     assert only["changes"] == [{"type": "remove_link", "link_id": "agent>mail"}]
-    assert only["cost"] == "Then Support agent no longer talks to Email."
+    assert only["cost"] == "Then Support agent no longer talks to Email directly."
 
     # The agent must still reach the mail, so the only repair is refused.
     promises.append({"id": "work", **reach("still_reaches", ["agent"], ["mail"])})
@@ -92,6 +92,26 @@ def test_removing_a_link_and_a_refused_repair() -> None:
     assert f"among {result['tried']} of {result['combinations']}" in note
     assert "may still work" in note
     assert "contradict" not in note and "no repair exists" not in note.lower()
+
+
+def test_the_cost_of_removing_a_link_names_only_that_link() -> None:
+    graph = {
+        "nodes": [part("agent"), part("mail")],
+        "connections": [
+            link("agent", "mail", "sends_to", "first"),
+            link("agent", "mail", "needs", "second"),
+        ],
+    }
+    promises = [{"id": "p", **reach("never_reaches", ["agent"], ["mail"])}]
+    (both,) = repair(graph, promises)["repairs"]
+    assert [c["link_id"] for c in both["changes"]] == ["first", "second"]
+    assert both["cost"] == "Then agent no longer talks to mail directly."
+    costs = {
+        c.change.link_id: c.cost
+        for c in repair_module._candidates(Graph.model_validate(graph))
+        if c.change.type == "remove_link"
+    }
+    assert costs["first"] == "Then agent talks to mail directly over 1 link only."
 
 
 def test_a_second_zone_keeps_a_part_working() -> None:
@@ -189,7 +209,9 @@ def test_two_changes_that_only_work_together_and_order() -> None:
     (both,) = result["repairs"]
     assert [c["link_id"] for c in both["changes"]] == ["b>d", "c>d"]
     assert both["action"] == "Remove the link from b to d, and remove the link from c to d."
-    assert both["cost"] == "Then b no longer talks to d, and c no longer talks to d."
+    assert both["cost"] == (
+        "Then b no longer talks to d directly, and c no longer talks to d directly."
+    )
     assert result["complete"] is True
 
 

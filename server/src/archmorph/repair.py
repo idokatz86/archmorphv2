@@ -4,6 +4,7 @@ Each repair is checked with ``check_promises`` on the whole changed design. Code
 never a model.
 """
 
+from collections import Counter
 from collections.abc import Iterator
 from itertools import combinations_with_replacement, count
 from time import perf_counter
@@ -72,6 +73,11 @@ class _Candidate:
         self.touches = touches
         self.action = action
         self.cost = cost
+        # For a removed link: its source, target and whether it places, the names of its
+        # ends, and how many such links the design has.
+        self.ends: tuple[str, str, bool] | None = None
+        self.names = ("", "")
+        self.links = 0
 
 
 def _candidates(graph: Graph) -> list[_Candidate]:
@@ -111,19 +117,42 @@ def _candidates(graph: Graph) -> list[_Candidate]:
                     f"Then {node.name} must run in two zones, which costs more.",
                 )
             )
+    pairs = Counter(
+        (link.source, link.target, link.kind == "placed_in") for link in graph.connections
+    )
     for link in graph.connections:
         source, target = names[link.source], names[link.target]
-        found.append(
-            _Candidate(
-                Change(type="remove_link", link_id=link.id),
-                frozenset({f"link:{link.id}"}),
-                f"Remove the link from {source} to {target}.",
-                f"Then {source} no longer talks to {target}."
-                if link.kind != "placed_in"
-                else f"Then {source} is no longer placed in {target}.",
-            )
+        ends = (link.source, link.target, link.kind == "placed_in")
+        candidate = _Candidate(
+            Change(type="remove_link", link_id=link.id),
+            frozenset({f"link:{link.id}"}),
+            f"Remove the link from {source} to {target}.",
+            _removal_cost(source, target, ends[2], pairs[ends] - 1),
         )
+        candidate.ends = ends
+        candidate.names = (source, target)
+        candidate.links = pairs[ends]
+        found.append(candidate)
     return found
+
+
+def _removal_cost(source: str, target: str, placed: bool, left: int) -> str:
+    """Describe only the removed links: another way between the parts may remain."""
+    if placed:
+        if left:
+            return f"Then {source} is placed in {target} by {left} link{'s' * (left > 1)} only."
+        return f"Then {source} is no longer placed in {target}."
+    if left:
+        return f"Then {source} talks to {target} directly over {left} link{'s' * (left > 1)} only."
+    return f"Then {source} no longer talks to {target} directly."
+
+
+def _cost(chosen: tuple[_Candidate, ...]) -> str:
+    first = chosen[0]
+    if len(chosen) == 2 and first.ends is not None and first.ends == chosen[1].ends:
+        # Two links between the same parts are removed: say once what is left.
+        return _removal_cost(*first.names, first.ends[2], first.links - 2)
+    return _joined([c.cost for c in chosen])
 
 
 def _same_region_zones(graph: Graph, node: Node, zone: str) -> list[str]:
@@ -289,7 +318,7 @@ def repair_promise(graph: Graph, promises: list[Promise], promise_id: str) -> Re
                 graph=changed,
                 changes=[c.change for c in chosen],
                 action=_joined([c.action for c in chosen]),
-                cost=_joined([c.cost for c in chosen]),
+                cost=_cost(chosen),
                 answers=after,
             )
         )
