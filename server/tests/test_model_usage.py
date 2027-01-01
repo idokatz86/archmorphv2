@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from mcp import Client
 from mcp.types import TextContent
+from openai.types.responses import ResponseInputContentParam
 
 from archmorph import model_usage, models
 from archmorph.app import create_app
@@ -26,7 +27,8 @@ LIMIT_MESSAGE = (
     "Reading Terraform and all tests still work."
 )
 PROMPT = "private model input"
-RESERVED = models._reservation_tokens(models.ROLES["capture"], PROMPT, [], {})
+TEXT_BASE = 31 + 4096  # Serialized prompt and empty content/schema, plus framing.
+RESERVED = TEXT_BASE + 16000
 
 
 class Blobs:
@@ -122,15 +124,16 @@ def read() -> str:
     return models.read("capture", PROMPT, [], {})
 
 
-@pytest.mark.parametrize("role", ["capture", "design"])
+@pytest.mark.parametrize(("role", "output_limit"), [("capture", 16000), ("design", 32000)])
 def test_exact_reservation_fits_and_actual_usage_is_saved(
     role: str,
+    output_limit: int,
     monkeypatch: pytest.MonkeyPatch,
     blobs: Blobs,
     model: SimpleNamespace,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    reserved = models._reservation_tokens(models.ROLES[role], PROMPT, [], {})
+    reserved = TEXT_BASE + output_limit
     monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", str(reserved))
 
     def check_reservation() -> None:
@@ -147,6 +150,48 @@ def test_exact_reservation_fits_and_actual_usage_is_saved(
         models.read(role, PROMPT, [], {})
     assert error.value.status == 429
     assert error.value.retry_after == 18
+    assert model.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("instructions", "content", "schema", "extra_tokens"),
+    [
+        pytest.param(PROMPT + " extra", [], {}, 6, id="instructions"),
+        pytest.param(PROMPT, [{"type": "input_text", "text": "diagram"}], {}, 41, id="text"),
+        pytest.param(PROMPT, [], {"type": "object"}, 16, id="schema"),
+        pytest.param(
+            PROMPT,
+            [{"type": "input_image", "detail": "auto", "image_url": "data:image/png;base64,AA=="}],
+            {},
+            64000,
+            id="image",
+        ),
+    ],
+)
+def test_dispatch_requires_budget_for_each_input_cost(
+    instructions: str,
+    content: list[ResponseInputContentParam],
+    schema: dict[str, Any],
+    extra_tokens: int,
+    monkeypatch: pytest.MonkeyPatch,
+    blobs: Blobs,
+    model: SimpleNamespace,
+) -> None:
+    required = RESERVED + extra_tokens
+    monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", str(required - 1))
+    with pytest.raises(models.ModelError, match=LIMIT_MESSAGE) as error:
+        models.read("capture", instructions, content, schema)
+    assert error.value.status == 429
+    assert model.calls == 0
+    assert not blobs.data
+
+    def check_reservation() -> None:
+        assert blobs.usage() == Usage(1, required)
+
+    model.on_call = check_reservation
+    monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", str(required))
+    assert models.read("capture", instructions, content, schema) == "ok"
+    assert blobs.usage() == Usage(1, 49)
     assert model.calls == 1
 
 
