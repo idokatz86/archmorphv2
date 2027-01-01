@@ -91,7 +91,7 @@ def blobs(monkeypatch: pytest.MonkeyPatch) -> Blobs:
 def model(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setenv("ARCHMORPH_MODEL_ENDPOINT", "https://example.test")
     monkeypatch.setattr(models, "token_provider", lambda: lambda: "test")
-    state = SimpleNamespace(calls=0, retries=[], on_call=lambda: None, error=None)
+    state = SimpleNamespace(calls=0, output_limits=[], retries=[], on_call=lambda: None, error=None)
 
     class Model:
         def __init__(self, **kwargs: Any) -> None:
@@ -104,8 +104,9 @@ def model(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         def __exit__(self, *_: Any) -> None:
             pass
 
-        def create(self, **_: Any) -> SimpleNamespace:
+        def create(self, **kwargs: Any) -> SimpleNamespace:
             state.calls += 1
+            state.output_limits.append(kwargs.get("max_output_tokens"))
             state.on_call()
             if state.error is not None:
                 raise state.error
@@ -145,6 +146,7 @@ def test_exact_reservation_fits_and_actual_usage_is_saved(
     assert blobs.usage() == Usage(1, 49)
     assert "calls=1 tokens=49" in caplog.text
     assert PROMPT not in caplog.text
+    assert model.output_limits == [output_limit]
     assert model.retries == [0]
     with pytest.raises(models.ModelError, match=LIMIT_MESSAGE) as error:
         models.read(role, PROMPT, [], {})
@@ -161,10 +163,24 @@ def test_exact_reservation_fits_and_actual_usage_is_saved(
         pytest.param(PROMPT, [], {"type": "object"}, 16, id="schema"),
         pytest.param(
             PROMPT,
-            [{"type": "input_image", "detail": "auto", "image_url": "data:image/png;base64,AA=="}],
+            [{"type": "input_image", "detail": "high", "image_url": "data:image/png;base64,AA=="}],
             {},
             64000,
             id="image",
+        ),
+        pytest.param(
+            PROMPT + " extra",
+            [
+                {"type": "input_text", "text": "diagram"},
+                {
+                    "type": "input_image",
+                    "detail": "high",
+                    "image_url": "data:image/png;base64,AA==",
+                },
+            ],
+            {"type": "object"},
+            6 + 41 + 16 + 64000,
+            id="combined",
         ),
     ],
 )
