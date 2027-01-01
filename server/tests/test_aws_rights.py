@@ -280,15 +280,134 @@ def test_hostile_policies_fail_safely(policy: str) -> None:
     assert all(link.rights is None for link in graph.connections)
 
 
-def test_role_missing_from_files_warns_and_variable_role_stays_as_before() -> None:
+def test_role_missing_from_files_is_unknown_and_variable_role_stays_as_before() -> None:
     parts = 'resource "aws_s3_bucket" "docs" {}\n'
     missing = 'resource "aws_lambda_function" "a" {\n  role = aws_iam_role.gone.arn\n}\n'
     graph, warnings = capture_terraform_with_warnings({"main.tf": parts + missing})
     assert [w.split(": ")[0] for w in warnings] == ["main.tf:3"]
     assert "aws_iam_role.gone is not in the files" in warnings[0]
-    assert graph.connections == []
+    [link] = graph.connections
+    assert (link.target, link.kind, link.rights) == ("aws_s3_bucket.docs", "unknown", None)
 
     variable = 'resource "aws_lambda_function" "a" {\n  role = var.role_arn\n}\n'
     graph, warnings = capture_terraform_with_warnings({"main.tf": parts + variable})
     assert warnings == []
     assert graph.connections == []
+
+
+def _unknown(policy: str, extra: str = "") -> tuple[dict[str, Connection], list[str]]:
+    graph, warnings = _capture(policy, extra)
+    return _links(graph), warnings
+
+
+@pytest.mark.parametrize(
+    "resource",
+    [
+        'replace(aws_s3_bucket.docs.arn, "docs", "logs")',
+        '"${aws_s3_bucket.docs.arn}-copy"',
+        '"prefix-${aws_s3_bucket.docs.arn}"',
+        "aws_s3_bucket.docs.id",
+    ],
+)
+def test_transformed_resource_is_not_known(resource: str) -> None:
+    links, warnings = _unknown(
+        f"""resource "aws_iam_role_policy" "p" {{
+  role = aws_iam_role.agent.id
+  policy = jsonencode({{
+    Statement = [{{ Effect = "Allow", Action = "s3:GetObject", Resource = {resource} }}]
+  }})
+}}
+"""
+    )
+    assert links["aws_s3_bucket.docs"].kind == "unknown"
+    assert links["aws_s3_bucket.logs"].kind == "unknown"
+    assert any("a resource is not known" in warning for warning in warnings)
+
+
+@pytest.mark.parametrize(
+    "role",
+    ['var.flag ? aws_iam_role.agent.id : "other"', '"agent"', "var.role"],
+)
+def test_policy_with_an_unresolved_role_is_unknown(role: str) -> None:
+    links, warnings = _unknown(
+        f"""resource "aws_iam_role_policy" "p" {{
+  role = {role}
+  policy = jsonencode({{
+    Statement = [{{ Effect = "Allow", Action = "s3:GetObject", Resource = aws_s3_bucket.docs.arn }}]
+  }})
+}}
+"""
+    )
+    assert links["aws_s3_bucket.docs"].kind == "unknown"
+    assert links["aws_s3_bucket.docs"].rights is None
+    assert any("the role of aws_iam_role_policy.p is not known" in w for w in warnings)
+
+
+def test_statement_without_effect_is_unknown() -> None:
+    links, warnings = _unknown(
+        """resource "aws_iam_role_policy" "p" {
+  role = aws_iam_role.agent.id
+  policy = jsonencode({
+    Statement = [{ Action = "s3:GetObject", Resource = aws_s3_bucket.docs.arn }]
+  })
+}
+"""
+    )
+    assert links["aws_s3_bucket.docs"].kind == "unknown"
+    assert any("its effect is not known" in warning for warning in warnings)
+
+
+def test_dynamic_inline_policy_is_unknown() -> None:
+    graph, warnings = capture_terraform_with_warnings(
+        {
+            "main.tf": PARTS.replace(
+                'resource "aws_iam_role" "agent" {}',
+                """resource "aws_iam_role" "agent" {
+  dynamic "inline_policy" {
+    for_each = var.policies
+    content {
+      name   = inline_policy.key
+      policy = inline_policy.value
+    }
+  }
+}""",
+            )
+        }
+    )
+    links = _links(graph)
+    assert links["aws_s3_bucket.docs"].kind == "unknown"
+    assert any("a dynamic inline_policy" in warning for warning in warnings)
+
+
+def test_deeply_nested_json_policy_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Python's decoder raises RecursionError, not ValueError, when JSON nests too deeply.
+    def too_deep(text: str) -> object:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr("archmorph.aws_rights.json.loads", too_deep)
+    links, warnings = _unknown(
+        """resource "aws_iam_role_policy" "p" {
+  role   = aws_iam_role.agent.id
+  policy = "[[[[]]]]"
+}
+"""
+    )
+    assert links["aws_s3_bucket.docs"].kind == "unknown"
+    assert any("not plain JSON" in warning for warning in warnings)
+
+
+def test_rights_may_not_give_more_links_than_a_design_holds() -> None:
+    agents = "".join(
+        f'resource "aws_lambda_function" "a{i}" {{\n  role = aws_iam_role.agent.arn\n}}\n'
+        for i in range(60)
+    )
+    buckets = "".join(f'resource "aws_s3_bucket" "b{i}" {{}}\n' for i in range(100))
+    with pytest.raises(CaptureError, match="at most"):
+        _capture(
+            """resource "aws_iam_role_policy" "p" {
+  role = aws_iam_role.agent.id
+  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = "s3:*", Resource = "*" }] })
+}
+""",
+            agents + buckets,
+        )

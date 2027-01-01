@@ -74,7 +74,9 @@ Decided in issue #155. For an `aws_bedrockagentcore_agent_runtime` and an `aws_l
 - `*` as a resource gives the right to every part of that service in the design, with a warning that says so.
 - A variable, a condition, `NotAction`, `NotResource`, an action that the table does not know, a policy managed by AWS, a permissions boundary, a policy or document that is not in the files, and every `Deny` give a warning and a link of kind `unknown` without rights, to the parts that the statement may touch. A `Deny` never makes anything hold.
 - `only_with_approval` skips only links whose rights are known and are all `read`.
-- An agent whose role is named but not in the files gets a warning and no links. A role given as a variable or an ARN gives no warning and no links, the same answer as a design without rights. Actions of services that the table does not know are reported and not linked.
+- An agent whose role is named as `aws_iam_role.x` but is not in the files gets unknown links to the parts that the table knows. A role given as a variable or an ARN gives no warning and no links, the same answer as a design without rights. Actions of services that the table does not know are reported and not linked.
+- A resource is a part only when it is the part's `arn`, alone or followed by a path such as `/*`; anything made from it in another way is not known. A role or policy is named only as `type.name.arn`, `.id` or `.name`. A role policy or attachment whose role cannot be named this way makes the rights of every role unknown. A statement without `Effect`, a `dynamic` block in a role and JSON that cannot be read are unknown too.
+- More rights than a design may hold links is an error, as for other links.
 
 ## Promises
 

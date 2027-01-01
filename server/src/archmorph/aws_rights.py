@@ -13,7 +13,7 @@ from typing import Any
 from lark import Tree
 
 from archmorph import capture
-from archmorph.graph import Connection, Evidence, Node, Right, RightName, link_id
+from archmorph.graph import MAX_CONNECTIONS, Connection, Evidence, Node, Right, RightName, link_id
 
 AGENTS = {
     "aws_bedrockagentcore_agent_runtime": "role_arn",
@@ -170,19 +170,49 @@ class Reader:
         return values
 
     def _parts(self, tree: Tree[Any], filename: str) -> list[_Resource]:
-        """The resources in a list: "*", IDs of parts, or None for one that is not known."""
+        """The resources in a list: "*", IDs of parts, or None for one that is not known.
+
+        Only the ARN of a part as it is, or followed by a path such as ``/*``, names the part.
+        Anything made from it in another way may name something else, so it is not known."""
         found: list[_Resource] = []
         for item in self._items(tree):
             value = capture._literal_string(item)
             if value is not None:
                 found.append("*" if value == "*" else None)
                 continue
-            references = [ref for ref, _ in capture._reference_lines(item, filename)]
-            known = [ref for ref in references if ref in self.resources]
-            if not known or len(known) != len(references):
-                found.append(None)
-            found.extend(known)
+            address = self._reference(item, ("arn",), path=True)
+            found.append(address if address in self.resources else None)
         return found
+
+    def _reference(
+        self, tree: Tree[Any], attributes: tuple[str, ...], path: bool = False
+    ) -> str | None:
+        """The address of a resource that a value names directly, as ``type.name.attribute``,
+        or in a template alone, followed by a path when ``path`` is true."""
+        tree = self._single(tree)
+        if tree.data == "string":
+            parts = [child for child in tree.children if isinstance(child, Tree)]
+            if len(tree.children) != len(parts) or not parts or len(parts) > 2:
+                return None
+            first = parts[0].children
+            if (
+                len(first) != 1
+                or not isinstance(first[0], Tree)
+                or first[0].data != "interpolation"
+            ):
+                return None
+            if len(parts) == 2:
+                rest = parts[1].children
+                if not path or len(rest) != 1 or isinstance(rest[0], Tree):
+                    return None
+                if not str(rest[0]).startswith("/"):
+                    return None
+            inner = [child for child in first[0].children if isinstance(child, Tree)]
+            return self._reference(inner[0], attributes) if len(inner) == 1 else None
+        dotted = self._dotted(tree)
+        if len(dotted) != 3 or dotted[2] not in attributes:
+            return None
+        return f"{dotted[0]}.{dotted[1]}"
 
     def _dotted(self, tree: Tree[Any]) -> list[str]:
         tree = self._single(tree)
@@ -202,18 +232,24 @@ class Reader:
     def _value(self, attribute: Tree[Any]) -> Tree[Any]:
         return capture._value(attribute)
 
-    def _targets(self, tree: Tree[Any], filename: str, prefix: str) -> list[str] | None:
-        """The parts of a type that a value names, or None when it names something else."""
-        references = [ref for ref, _ in capture._reference_lines(tree, filename)]
-        known = [ref for ref in references if ref.startswith(prefix) and ref in self.resources]
-        return known if known and len(known) == len(references) else None
+    def _targets(self, tree: Tree[Any], prefix: str) -> list[str] | None:
+        """The parts of a type that a value names directly, or None when it names anything
+        else, such as a variable, a literal or a part that is not in the files."""
+        attributes = ("arn",) if prefix == "aws_iam_policy." else ("arn", "id", "name")
+        found = []
+        for item in self._items(tree):
+            address = self._reference(item, attributes)
+            if address is None or not address.startswith(prefix) or address not in self.resources:
+                return None
+            found.append(address)
+        return found or None
 
     # Reading policies.
 
     def _json_statements(self, text: str, source: str) -> list[_Statement]:
         try:
             document = json.loads(text)
-        except ValueError:
+        except ValueError, RecursionError:
             return [self._unclear(source, "the policy is not plain JSON")]
         raw = document.get("Statement") if isinstance(document, dict) else None
         if isinstance(raw, dict):
@@ -258,8 +294,11 @@ class Reader:
                 statements.append(self._unclear(source, "a statement cannot be read"))
                 continue
             statement = _Statement(source)
-            if "Effect" in fields:
-                statement.effect = capture._literal_string(self._single(fields["Effect"]))
+            statement.effect = (
+                capture._literal_string(self._single(fields["Effect"]))
+                if "Effect" in fields
+                else None
+            )
             statement.actions = self._strings(fields["Action"]) if "Action" in fields else []
             statement.resources = (
                 self._parts(fields["Resource"], filename) if "Resource" in fields else [None]
@@ -363,39 +402,47 @@ class Reader:
                 line = f"{filename}:{attributes[key].meta.line}"
                 if key == "managed_policy_arns":
                     value = self._value(attributes[key])
-                    policies = self._targets(value, filename, "aws_iam_policy.")
+                    policies = self._targets(value, "aws_iam_policy.")
                     if policies is not None and len(policies) == len(self._items(value)):
                         for policy in policies:
                             statements.extend(self._named_policy(policy))
                         continue
                 statements.append(self._unclear(line, reason))
         for block in _children(body, "block"):
-            if str(_children(block, "identifier")[0].children[0]) == "inline_policy":
+            label = str(_children(block, "identifier")[0].children[0])
+            if label == "dynamic":
+                line = f"{filename}:{block.meta.line}"
+                statements.append(self._unclear(line, "a dynamic inline_policy"))
+            elif label == "inline_policy":
                 inner = self._attributes(_children(block, "body")[0])
                 if "policy" in inner:
                     statements.extend(self._policy(inner["policy"], filename))
         for address, (other_file, other) in self.attachers:
             kind = address.split(".", 1)[0]
             fields = self._attributes(other)
-            if kind == "aws_iam_role_policy" and "role" in fields:
-                if role in (
-                    self._targets(self._value(fields["role"]), other_file, "aws_iam_role.") or []
-                ):
-                    if "policy" in fields:
-                        statements.extend(self._policy(fields["policy"], other_file))
-            elif kind in ("aws_iam_role_policy_attachment", "aws_iam_policy_attachment"):
-                key = "role" if kind == "aws_iam_role_policy_attachment" else "roles"
-                if key not in fields or role not in (
-                    self._targets(self._value(fields[key]), other_file, "aws_iam_role.") or []
-                ):
-                    continue
+            key = "roles" if kind == "aws_iam_policy_attachment" else "role"
+            bound = (
+                self._targets(self._value(fields[key]), "aws_iam_role.") if key in fields else None
+            )
+            if bound is None:
+                # It may give its policy to this role, so what it gives is not known.
+                statements.append(
+                    self._unclear(self.places[address], f"the role of {address} is not known")
+                )
+                continue
+            if role not in bound:
+                continue
+            if kind == "aws_iam_role_policy":
+                if "policy" in fields:
+                    statements.extend(self._policy(fields["policy"], other_file))
+            else:
                 line = self.places[address]
                 if "policy_arn" not in fields:
                     statements.append(self._unclear(line, "the attached policy is not named"))
                     continue
                 value = self._value(fields["policy_arn"])
                 arn = capture._literal_string(self._single(value))
-                policies = self._targets(value, other_file, "aws_iam_policy.")
+                policies = self._targets(value, "aws_iam_policy.")
                 if arn is not None and arn.startswith("arn:aws:iam::aws:policy/"):
                     statements.append(self._unclear(line, f"the policy {arn} is managed by AWS"))
                 elif policies is None:
@@ -445,28 +492,21 @@ class Reader:
             fields = self._attributes(body)
             key = AGENTS[node.kind]
             roles = (
-                self._targets(self._value(fields[key]), filename, "aws_iam_role.")
-                if key in fields
-                else None
+                self._targets(self._value(fields[key]), "aws_iam_role.") if key in fields else None
             )
             if not roles or len(roles) != 1:
-                # Without its role nothing is read, as before: permissions count as not read.
-                # Only a role that is named but missing from the files is reported; a role
-                # given as a variable or an ARN gets the same answer as a design without rights.
-                missing = (
-                    [
-                        ref
-                        for ref, _ in capture._reference_lines(self._value(fields[key]), filename)
-                        if ref.startswith("aws_iam_role.") and ref not in self.resources
-                    ]
+                # A role that is named but not in the files may give any right, so the parts
+                # that the table knows become unknown. A role given in another way, such as a
+                # variable, is not read, as before, so a design without IAM keeps its answers.
+                named = (
+                    self._reference(self._value(fields[key]), ("arn", "id", "name"))
                     if key in fields
-                    else []
+                    else None
                 )
-                if missing:
-                    self.warnings.append(
-                        f"{filename}:{fields[key].meta.line}: the rights of {node.id} were not "
-                        f"read, because its role {missing[0]} is not in the files"
-                    )
+                if named is not None and named.startswith("aws_iam_role."):
+                    place = f"{filename}:{fields[key].meta.line}"
+                    reason = f"its role {named} is not in the files"
+                    self._apply(node.id, self._unclear(place, reason), certain, unclear)
                 continue
             if roles[0] not in self.by_role:
                 self.by_role[roles[0]] = self._role_statements(roles[0])
@@ -523,6 +563,11 @@ class Reader:
             elif _SERVICE_OF.get(self._type(resource) or "") in covered:
                 targets.add(resource)
         targets.discard(agent)
+        pairs = certain.keys() | unclear.keys()
+        if len(pairs | {(agent, target) for target in targets}) > MAX_CONNECTIONS:
+            raise capture.CaptureError(
+                f"A design can have at most {MAX_CONNECTIONS:,} links; its rights give more"
+            )
         if not targets:
             if reasons:
                 self.warnings.append(
