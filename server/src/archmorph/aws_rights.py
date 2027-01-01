@@ -451,13 +451,22 @@ class Reader:
             )
             if not roles or len(roles) != 1:
                 # Without its role nothing is read, as before: permissions count as not read.
-                place = (
-                    f"{filename}:{fields[key].meta.line}" if key in fields else node.evidence.source
+                # Only a role that is named but missing from the files is reported; a role
+                # given as a variable or an ARN gets the same answer as a design without rights.
+                missing = (
+                    [
+                        ref
+                        for ref, _ in capture._reference_lines(self._value(fields[key]), filename)
+                        if ref.startswith("aws_iam_role.") and ref not in self.resources
+                    ]
+                    if key in fields
+                    else []
                 )
-                self.warnings.append(
-                    f"{place}: the rights of {node.id} were not read, because its "
-                    "role is not in the files"
-                )
+                if missing:
+                    self.warnings.append(
+                        f"{filename}:{fields[key].meta.line}: the rights of {node.id} were not "
+                        f"read, because its role {missing[0]} is not in the files"
+                    )
                 continue
             if roles[0] not in self.by_role:
                 self.by_role[roles[0]] = self._role_statements(roles[0])

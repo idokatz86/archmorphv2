@@ -278,3 +278,17 @@ def test_hostile_policies_fail_safely(policy: str) -> None:
     except CaptureError:
         return
     assert all(link.rights is None for link in graph.connections)
+
+
+def test_role_missing_from_files_warns_and_variable_role_stays_as_before() -> None:
+    parts = 'resource "aws_s3_bucket" "docs" {}\n'
+    missing = 'resource "aws_lambda_function" "a" {\n  role = aws_iam_role.gone.arn\n}\n'
+    graph, warnings = capture_terraform_with_warnings({"main.tf": parts + missing})
+    assert [w.split(": ")[0] for w in warnings] == ["main.tf:3"]
+    assert "aws_iam_role.gone is not in the files" in warnings[0]
+    assert graph.connections == []
+
+    variable = 'resource "aws_lambda_function" "a" {\n  role = var.role_arn\n}\n'
+    graph, warnings = capture_terraform_with_warnings({"main.tf": parts + variable})
+    assert warnings == []
+    assert graph.connections == []
