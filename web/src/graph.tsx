@@ -866,8 +866,25 @@ export function applyCorrections(
   if (Object.keys(links).length)
     graph = { ...graph, connections: correctLinks(graph.connections, links) };
   if (!Object.keys(corrections).length) return graph;
+  // Rights were read for the type and cloud of both ends, so they go when either changes.
+  const changed = new Set(
+    graph.nodes
+      .filter((node) => {
+        const correction = Object.hasOwn(corrections, node.id) ? corrections[node.id] : undefined;
+        return (
+          correction && (correction.kind !== node.kind || correction.provider !== node.provider)
+        );
+      })
+      .map((node) => node.id),
+  );
   return {
     ...graph,
+    connections: graph.connections.map((connection) => {
+      if (!connection.rights || !(changed.has(connection.source) || changed.has(connection.target)))
+        return connection;
+      const { rights: _, ...rest } = connection;
+      return rest;
+    }),
     nodes: graph.nodes.map((node) => {
       const correction = Object.hasOwn(corrections, node.id) ? corrections[node.id] : undefined;
       return correction

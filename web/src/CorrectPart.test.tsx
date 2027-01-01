@@ -305,6 +305,13 @@ test("a link keeps its rights only while its ends stay the same", () => {
   expect(kept.connections[0]?.rights).toEqual([{ name: "read", evidence }]);
   const turned = applyCorrections(graph, {}, { l: { source: b, target: a, kind: "needs" } });
   expect(turned.connections[0]).not.toHaveProperty("rights");
+  const same = { name: "B", kind: "azurerm_windows_virtual_machine", provider: "azure" } as const;
+  const renamed = applyCorrections(graph, { b: same });
+  expect(renamed.connections[0]?.rights).toEqual([{ name: "read", evidence }]);
+  const retyped = applyCorrections(graph, { b: { ...same, kind: "custom_thing" } });
+  expect(retyped.connections[0]).not.toHaveProperty("rights");
+  const moved = applyCorrections(graph, { b: { ...same, provider: "gcp" } });
+  expect(moved.connections[0]).not.toHaveProperty("rights");
 });
 
 test("saved marks must be known names, each once", () => {
