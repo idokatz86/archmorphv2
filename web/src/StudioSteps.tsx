@@ -1,5 +1,5 @@
 import { Bot, Download, ImageDown, Shuffle } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { changeSummary, cloudNames, readableName } from "./answers";
 import type { AgentAccess, MorphResult } from "./DesignFiles";
 import { type Catalog, type GraphData, PartProduct, productOf } from "./graph";
@@ -342,15 +342,31 @@ export function ReportStep({
 }
 
 /** A PNG of the version that is shown, for a slide. It is made in the browser. */
-export function PictureStep({ ready, name }: { ready: boolean; name: string }) {
+export function PictureStep({
+  graph,
+  name,
+  open,
+}: {
+  graph: GraphData | null;
+  name: string;
+  /** Whether Export is open, so that every part is shown. */
+  open: boolean;
+}) {
   const [request, setRequest] = useState<RequestState>({ loading: false, message: "" });
+  const pending = useRef<AbortController | null>(null);
+  // A picture that is still being made is of what was shown when it started. When the version or
+  // the panel changes, a search may hide parts again, so it stops.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: stop when the graph or panel changes
+  useEffect(() => () => pending.current?.abort(), [graph, open]);
 
   async function makePicture() {
+    const controller = new AbortController();
+    pending.current = controller;
     setRequest({ loading: true, message: "Making the picture…" });
     try {
       const canvas = document.querySelector(".graph-canvas");
       if (!canvas) throw new PictureError("The system is not shown yet.");
-      const { blob, size } = await graphPicture(canvas);
+      const { blob, size } = await graphPicture(canvas, controller.signal);
       const file = pictureName(name);
       download(file, blob);
       // The name is isolated, so that a Hebrew name does not move ".png" in the sentence.
@@ -363,6 +379,14 @@ export function PictureStep({ ready, name }: { ready: boolean; name: string }) {
           : `${shown} was downloaded, ${pixels}.`,
       });
     } catch (error) {
+      if (controller.signal.aborted) {
+        setRequest({
+          loading: false,
+          message:
+            "The picture was stopped because what is shown changed. Nothing was downloaded; open Export and try again.",
+        });
+        return;
+      }
       const reason =
         error instanceof PictureError ? error.message : "The browser could not make the picture.";
       setRequest({
@@ -383,7 +407,7 @@ export function PictureStep({ ready, name }: { ready: boolean; name: string }) {
       <button
         className="primary-action"
         type="button"
-        disabled={!ready || request.loading}
+        disabled={!graph?.nodes.length || request.loading}
         onClick={() => void makePicture()}
       >
         <ImageDown size={18} aria-hidden="true" /> Download the picture

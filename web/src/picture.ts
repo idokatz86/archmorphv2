@@ -8,6 +8,8 @@
 export const pictureWidth = 2400;
 /** No side is longer, so that browsers can still draw and open it. */
 export const pictureLimit = 8000;
+/** No more pixels than Safari on a phone can draw on a canvas. */
+export const pictureArea = 16_777_216;
 /** A small system is not blown up beyond four times its size. */
 const maxScale = 4;
 const minScale = 2;
@@ -22,8 +24,9 @@ export type PictureSize = { width: number; height: number; scale: number; reduce
 export function pictureSize(width: number, height: number): PictureSize {
   const longest = Math.max(width, height, 1);
   let scale = Math.min(maxScale, Math.max(minScale, pictureWidth / Math.max(width, 1)));
-  const reduced = longest * scale > pictureLimit;
-  if (reduced) scale = pictureLimit / longest;
+  const area = Math.max(width, 1) * Math.max(height, 1);
+  const reduced = longest * scale > pictureLimit || area * scale * scale > pictureArea;
+  if (reduced) scale = Math.min(pictureLimit / longest, Math.sqrt(pictureArea / area));
   return {
     width: Math.min(pictureLimit, Math.max(1, Math.floor(width * scale))),
     height: Math.min(pictureLimit, Math.max(1, Math.floor(height * scale))),
@@ -50,6 +53,11 @@ export function pictureName(name: string) {
 
 export class PictureError extends Error {}
 
+/** Text that XML can hold: characters it forbids, which HTML shows, are replaced. */
+export function xmlSafe(text: string) {
+  return text.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "\uFFFD");
+}
+
 function readAsDataUrl(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -68,7 +76,8 @@ function dataUrl(url: string) {
   if (address.origin !== window.location.origin) return Promise.resolve("");
   let result = inlined.get(address.href);
   if (!result) {
-    result = fetch(address.href)
+    // A redirect to another website is refused before anything is sent there.
+    result = fetch(address.href, { mode: "same-origin" })
       .then((response) => {
         if (!response.ok) throw new PictureError(`${address.pathname} could not be read.`);
         return response.blob();
@@ -152,15 +161,21 @@ function boundsOf(viewport: HTMLElement) {
  * The picture of the graph in `canvas`: every part, line, area and icon, also those outside the
  * window, in the light theme, without controls or selection.
  */
-export async function graphPicture(canvas: Element): Promise<{ blob: Blob; size: PictureSize }> {
-  // The icons of the parts come with the catalog, so the picture waits for it.
+export async function graphPicture(
+  canvas: Element,
+  signal?: AbortSignal,
+): Promise<{ blob: Blob; size: PictureSize }> {
+  // The icons of the parts come with the catalog, so the picture waits for it. What is shown may
+  // change while it waits, so the picture stops then.
   const view = canvas.closest(".graph-view");
   for (let waited = 0; view?.querySelector(".catalog-status[data-loading]"); waited += 100) {
+    signal?.throwIfAborted();
     if (waited >= catalogWait) {
       throw new PictureError("The icons of the parts are still loading. Wait a moment.");
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  signal?.throwIfAborted();
   const viewport = canvas.querySelector<HTMLElement>(".react-flow__viewport");
   const bounds = viewport && boundsOf(viewport);
   if (!viewport || !bounds) throw new PictureError("The system is not shown yet.");
@@ -215,7 +230,7 @@ export async function graphPicture(canvas: Element): Promise<{ blob: Blob; size:
   style.textContent = `${await pageStyles()}\n* { animation: none !important; transition: none !important; }`;
   page.append(style, content);
 
-  const xhtml = new XMLSerializer().serializeToString(page);
+  const xhtml = xmlSafe(new XMLSerializer().serializeToString(page));
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size.width}" height="${size.height}" viewBox="0 0 ${bounds.width} ${bounds.height}"><foreignObject x="0" y="0" width="${bounds.width}" height="${bounds.height}">${xhtml}</foreignObject></svg>`;
   const image = new Image(size.width, size.height);
   image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -233,5 +248,6 @@ export async function graphPicture(canvas: Element): Promise<{ blob: Blob; size:
   context.drawImage(image, 0, 0, size.width, size.height);
   const blob = await new Promise<Blob | null>((resolve) => paper.toBlob(resolve, "image/png"));
   if (!blob) throw new PictureError("The picture is too large for this browser.");
+  signal?.throwIfAborted();
   return { blob, size };
 }
