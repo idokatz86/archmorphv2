@@ -12,7 +12,7 @@ uv run python ../evals/design/run.py
 
 ## Held-out exam
 
-Twelve requests and two changes were written by someone who did not write the instructions. Nine requests failed and moved to `wishes.json`, so `exam.json` holds three. **That is too few for another exam: add new independent requests first.** Run the exam separately from the wishes:
+Twelve requests and two changes were written by someone who did not write the instructions. Nine requests failed and moved to `wishes.json`, so `exam.json` holds three. **That is too few for another exam: add new independent requests first,** and report the result of the new requests apart from these three, which are known to have passed once. Run the exam separately from the wishes:
 
 ```bash
 uv run python ../evals/design/run.py --exam
@@ -29,9 +29,11 @@ The same runner checks both sets. The `why` field gives the vendor-backed reason
 |---|---|---|
 | 1 Jan 2027 | 1 | 4 of 14 |
 
+Model: `gpt-6.2-sol`, version 2026-11-17, medium reasoning, with the code of commit `6a31eb0` and the checks as they were written in #146. Passed: `hybrid-dns-aws`, `nightly-csv-aws` and its change, `sensor-replay-aws`. After the run a code review asked for fairer checks: some more products count, and hybrid DNS also needs a forwarding rule. The result above was not calculated again.
+
 - **Too large: 9 of the 10 failures.** A design had 11 to 14 parts where the exam allows 7 to 13. In all of these every needed part was there. One also had a part outside the cloud that the request ruled out.
 - **Too vague to design: 2 of those 9.** "Boss says we need something in the cloud" got 11 parts, and "need gcp for the team by friday" got 7. The exam expects questions and at most 3 parts.
-- **Missing: 1.** A nightly export from a SQL Server in the company's own data centre had no product that the check accepts for the scheduled pull.
+- **Missing: 1.** A nightly export from a SQL Server in the company's own data centre had no product that the check accepted for the scheduled pull. The check then missed two kinds of function app, so this one may be the fault of the check.
 
 The wishes did not show this, because they allow 28 parts. The exam is right to be stricter: a design that is larger than needed costs money and hides what matters.
 

@@ -63,6 +63,8 @@ def main() -> int:
     args = parser.parse_args()
     source = "exam.json" if args.exam else "wishes.json"
     cases = json.loads((HERE / source).read_text(encoding="utf-8"))
+    if not cases:
+        parser.error(f"{source} has no cases")
     unknown = set(args.names) - cases.keys()
     if unknown:
         parser.error(f"unknown cases in {source}: {', '.join(sorted(unknown))}")

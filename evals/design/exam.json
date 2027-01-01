@@ -12,6 +12,9 @@
       ],
       "data centre network": [
         "archmorph_on_premises"
+      ],
+      "rule that forwards data centre names": [
+        "aws_route53_resolver_rule"
       ]
     },
     "avoid": [
@@ -32,7 +35,8 @@
       "on-demand compute": [
         "aws_lambda_function",
         "aws_glue_job",
-        "aws_batch_job_definition"
+        "aws_batch_job_definition",
+        "aws_athena_workgroup"
       ],
       "CSV storage": [
         "aws_s3_bucket"
@@ -55,7 +59,8 @@
             "aws_ses_domain_identity",
             "aws_sesv2_email_identity"
           ]
-        }
+        },
+        "check_by_hand": "A failed job reaches an email address of finance. A sender identity alone, or a subscription that is not email, does not."
       }
     ]
   },
