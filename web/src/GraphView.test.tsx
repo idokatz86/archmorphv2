@@ -295,6 +295,28 @@ test("an open part stays shown when a correction renames it away from the search
   expect(container.querySelector('.react-flow__node[data-id="shop"]')).toBeNull();
 });
 
+test("the whole system is shown for its picture, and the search is kept for later", () => {
+  const part = (id: string, name: string) => ({
+    id,
+    name,
+    kind: "service",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf", status: "observed" },
+  });
+  const graph = { nodes: [part("shop", "Shop"), part("mail", "Mail")], connections: [] };
+  const { rerender, container } = render(<GraphView graph={graph} panelMode="search" />);
+  fireEvent.change(screen.getByLabelText("Search by name or kind"), {
+    target: { value: "shop" },
+  });
+  expect(container.querySelector('.react-flow__node[data-id="mail"]')).toBeNull();
+  rerender(<GraphView graph={graph} panelMode="none" whole />);
+  expect(container.querySelector('.react-flow__node[data-id="mail"]')).toBeTruthy();
+  rerender(<GraphView graph={graph} panelMode="search" />);
+  expect(container.querySelector('.react-flow__node[data-id="mail"]')).toBeNull();
+  expect(screen.getByLabelText("Search by name or kind")).toHaveProperty("value", "shop");
+});
+
 test("updates annotations without recomputing graph layout", () => {
   const layout = vi.spyOn(dagre, "layout");
   const graph = {

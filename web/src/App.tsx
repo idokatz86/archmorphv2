@@ -1225,7 +1225,10 @@ export function App() {
                   onReport={runReport}
                   request={requests.report}
                 />
-                <PictureStep ready={!!graph?.nodes.length} name={systemName} />
+                <PictureStep
+                  ready={!!graph?.nodes.length}
+                  name={systemName.trim() || proposal?.notes.title || ""}
+                />
                 <ShipStep graph={graph} result={ship} onShip={runShip} request={requests.ship} />
               </div>
               {panel === "warnings" && (
@@ -1402,6 +1405,7 @@ export function App() {
                       : undefined
                   }
                   onCorrectLink={shown === "original" ? correctLink : undefined}
+                  whole={panel === "export"}
                 />
               </Suspense>
             </CanvasBoundary>

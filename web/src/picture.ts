@@ -75,12 +75,26 @@ function dataUrl(url: string) {
   return result;
 }
 
+/**
+ * The rules that apply in this window. A media query in the picture would ask about the size of
+ * the picture, not of the window the system was laid out in, so it is decided here.
+ */
+function applying(rules: CSSRuleList, into: string[]) {
+  for (const rule of Array.from(rules)) {
+    if (rule instanceof CSSMediaRule) {
+      if (window.matchMedia(rule.media.mediaText).matches) applying(rule.cssRules, into);
+    } else {
+      into.push(rule.cssText);
+    }
+  }
+}
+
 /** The page's styles, with its fonts inside, so that the picture looks like the page. */
 async function pageStyles() {
   const rules: string[] = [];
   for (const sheet of Array.from(document.styleSheets)) {
     try {
-      for (const rule of Array.from(sheet.cssRules)) rules.push(rule.cssText);
+      applying(sheet.cssRules, rules);
     } catch {
       // A style sheet from another website cannot be read, and is not needed.
     }
@@ -134,6 +148,9 @@ function boundsOf(viewport: HTMLElement) {
  * window, in the light theme, without controls or selection.
  */
 export async function graphPicture(canvas: Element): Promise<{ blob: Blob; size: PictureSize }> {
+  if (canvas.closest(".graph-view")?.querySelector(".catalog-status[data-loading]")) {
+    throw new PictureError("The icons of the parts are still loading. Wait a moment.");
+  }
   const viewport = canvas.querySelector<HTMLElement>(".react-flow__viewport");
   const bounds = viewport && boundsOf(viewport);
   if (!viewport || !bounds) throw new PictureError("The system is not shown yet.");

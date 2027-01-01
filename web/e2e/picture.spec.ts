@@ -48,13 +48,25 @@ test("downloads the picture of a system that is larger than the window", async (
   await page.getByRole("textbox", { name: "Terraform" }).fill("Create a large system on Azure");
   await page.getByRole("button", { name: "Design it", exact: true }).click();
   await expect(page.locator(".react-flow__node").filter({ hasText: "Part 40" })).toHaveCount(1);
+  // A search that hides parts does not hide them in the picture, and it is kept.
+  await page
+    .getByRole("navigation", { name: "System tools" })
+    .getByRole("button", { name: "Search" })
+    .click();
+  await page.getByLabel("Search by name or kind").fill("Part 1");
+  await expect(page.locator(".react-flow__node").filter({ hasText: "Part 40" })).toHaveCount(0);
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  await page.getByLabel("Name of the system").fill("מערכת הזמנות");
+  await expect(page.locator(".react-flow__node")).toHaveCount(40);
+  await expect(page.getByText("Loading service categories…")).toHaveCount(0);
+  // As close as it goes, so that many cards are outside the window.
+  const zoomIn = page.getByRole("button", { name: "Zoom in" });
+  while (await zoomIn.isEnabled()) await zoomIn.click();
 
-  const downloading = page.waitForEvent("download");
+  // Without a name, the file is named after the title of the design.
+  let downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download the picture" }).click();
-  const download = await downloading;
-  expect(download.suggestedFilename()).toBe("מערכת הזמנות.png");
+  let download = await downloading;
+  expect(download.suggestedFilename()).toBe("Large system.png");
   await expect(page.getByRole("status").filter({ hasText: "was downloaded" })).toBeVisible();
 
   const file = await readFile(await download.path());
@@ -64,31 +76,88 @@ test("downloads the picture of a system that is larger than the window", async (
   expect(width).toBeGreaterThanOrEqual(2400);
   expect(Math.max(width, height)).toBeLessThanOrEqual(8000);
 
-  // The picture holds more than the window, and much of it is drawn, not blank.
-  const drawn = await page.evaluate(async (data) => {
-    const image = new Image();
-    image.src = `data:image/png;base64,${data}`;
-    await image.decode();
-    const canvas = document.createElement("canvas");
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const context = canvas.getContext("2d");
-    context?.drawImage(image, 0, 0);
-    const pixels = context?.getImageData(0, 0, image.width, image.height).data ?? [];
-    let marked = 0;
-    for (let index = 0; index < pixels.length; index += 4) {
-      if ((pixels[index] ?? 255) < 100) marked += 1;
-    }
-    return marked / (image.width * image.height);
-  }, file.toString("base64"));
-  expect(drawn).toBeGreaterThan(0.002);
-  const nodes = await page.locator(".react-flow__node").count();
-  const inView = await page.locator(".react-flow__node").evaluateAll(
-    (cards) =>
-      cards.filter((card) => {
-        const box = card.getBoundingClientRect();
-        return box.right > 0 && box.left < innerWidth && box.bottom > 0 && box.top < innerHeight;
-      }).length,
+  // Each card outside the window is drawn where it is in the system, not left blank. The place
+  // of a card in the picture is measured as the picture measures it: every part, area, line and
+  // label, with a margin.
+  const outside = await page.locator(".react-flow__viewport").evaluate((viewport) => {
+    const zoom = new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a || 1;
+    const origin = viewport.getBoundingClientRect();
+    const box = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: (rect.left - origin.left) / zoom,
+        top: (rect.top - origin.top) / zoom,
+        right: (rect.right - origin.left) / zoom,
+        bottom: (rect.bottom - origin.top) / zoom,
+        width: rect.width,
+        height: rect.height,
+        inView:
+          rect.right > 0 && rect.left < innerWidth && rect.bottom > 0 && rect.top < innerHeight,
+      };
+    };
+    const all = Array.from(
+      viewport.querySelectorAll(
+        ".react-flow__node, .graph-area, .react-flow__edge path, .react-flow__edgelabel-renderer > *",
+      ),
+      box,
+    ).filter((part) => part.width || part.height);
+    const left = Math.floor(Math.min(...all.map((part) => part.left)) - 32);
+    const top = Math.floor(Math.min(...all.map((part) => part.top)) - 32);
+    const right = Math.ceil(Math.max(...all.map((part) => part.right)) + 32);
+    const bottom = Math.ceil(Math.max(...all.map((part) => part.bottom)) + 32);
+    return Array.from(viewport.querySelectorAll(".react-flow__node"), box)
+      .filter((card) => !card.inView)
+      .map((card) => ({
+        left: (card.left - left) / (right - left),
+        top: (card.top - top) / (bottom - top),
+        right: (card.right - left) / (right - left),
+        bottom: (card.bottom - top) / (bottom - top),
+      }));
+  });
+  expect(outside.length).toBeGreaterThan(0);
+
+  const drawn = await page.evaluate(
+    async ({ data, cards }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext("2d");
+      context?.drawImage(image, 0, 0);
+      const marked = (left: number, top: number, right: number, bottom: number) => {
+        const x = Math.floor(left * image.width);
+        const y = Math.floor(top * image.height);
+        const w = Math.max(1, Math.floor((right - left) * image.width));
+        const h = Math.max(1, Math.floor((bottom - top) * image.height));
+        const pixels = context?.getImageData(x, y, w, h).data ?? [];
+        let count = 0;
+        for (let index = 0; index < pixels.length; index += 4) {
+          if ((pixels[index] ?? 255) < 100) count += 1;
+        }
+        return count / (w * h);
+      };
+      return {
+        whole: marked(0, 0, 1, 1),
+        cards: cards.map((card) => marked(card.left, card.top, card.right, card.bottom)),
+      };
+    },
+    { data: file.toString("base64"), cards: outside },
   );
-  expect(inView).toBeLessThan(nodes);
+  expect(drawn.whole).toBeGreaterThan(0.002);
+  for (const card of drawn.cards) expect(card).toBeGreaterThan(0.01);
+
+  await page.getByLabel("Name of the system").fill("מערכת הזמנות");
+  downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download the picture" }).click();
+  download = await downloading;
+  expect(download.suggestedFilename()).toBe("מערכת הזמנות.png");
+
+  await page
+    .getByRole("navigation", { name: "System tools" })
+    .getByRole("button", { name: "Search" })
+    .click();
+  await expect(page.getByLabel("Search by name or kind")).toHaveValue("Part 1");
+  await expect(page.locator(".react-flow__node").filter({ hasText: "Part 40" })).toHaveCount(0);
 });
