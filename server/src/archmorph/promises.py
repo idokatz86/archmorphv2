@@ -21,6 +21,7 @@ from archmorph.graph import (
     marked,
     parent_path,
     path_shortened_field,
+    read_only,
     region_of,
 )
 from archmorph.stress import (
@@ -239,6 +240,7 @@ def _with_receivers(graph: Graph) -> Graph:
                 "source": link.target,
                 "target": link.source,
                 "kind": "unknown",
+                "rights": None,
             }
         )
         for link in graph.connections
@@ -350,6 +352,10 @@ def _reach_answer(
     avoid: set[str] = set()
     if promise.kind == "only_with_approval":
         avoid = {node.id for node in graph.nodes if node.kind == APPROVAL}
+        # A link that may only read changes nothing, so it needs no approval.
+        graph = graph.model_copy(
+            update={"connections": [link for link in graph.connections if not read_only(link)]}
+        )
     reach = _Reach(graph, promise.sources, avoid)
     answer = PromiseAnswer(id=promise.id, kind=promise.kind, answer="holds")
     if (hit := reach.nearest(_parts(promise.targets))) is not None:

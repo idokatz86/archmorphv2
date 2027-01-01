@@ -119,8 +119,14 @@ export type GraphConnection = {
   target: string;
   kind?: ConnectionKind;
   kind_status?: EvidenceStatus;
+  /** What the source may do to the target, read from its permissions. Left out when unknown. */
+  rights?: Right[];
   evidence: Evidence;
 };
+
+export type RightName = "read" | "write" | "send";
+const rightNames: RightName[] = ["read", "write", "send"];
+export type Right = { name: RightName; evidence: Evidence };
 
 export type GraphData = {
   nodes: GraphNode[];
@@ -435,6 +441,24 @@ function isMarks(value: unknown): value is Mark[] {
   return new Set(value.map((mark) => mark.name)).size === value.length;
 }
 
+/** Rights as the server allows them: at least one, known names, each once. */
+function isRights(value: unknown): value is Right[] {
+  if (value === undefined) return true;
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    !value.every(
+      (right) =>
+        isRecord(right) &&
+        hasOnlyKeys(right, ["name", "evidence"]) &&
+        rightNames.includes(right.name as RightName) &&
+        isEvidence(right.evidence),
+    )
+  )
+    return false;
+  return new Set(value.map((right) => right.name)).size === value.length;
+}
+
 /** The server's limit on settings for one part. */
 const maxSettings = 200;
 
@@ -529,7 +553,8 @@ export function isGraph(value: unknown): value is GraphData {
   for (const item of value.connections) {
     if (
       !isRecord(item) ||
-      !hasOnlyKeys(item, ["id", "source", "target", "kind", "kind_status", "evidence"]) ||
+      !hasOnlyKeys(item, ["id", "source", "target", "kind", "kind_status", "rights", "evidence"]) ||
+      !isRights(item.rights) ||
       !(item.kind === undefined || connectionKinds.includes(item.kind as ConnectionKind)) ||
       !(item.kind_status === undefined || statuses.includes(item.kind_status as EvidenceStatus)) ||
       typeof item.id !== "string" ||
@@ -812,8 +837,18 @@ function correctLinks(connections: GraphConnection[], links: LinkCorrections) {
       const link = Object.hasOwn(links, connection.id) ? links[connection.id] : undefined;
       if (!link) return [connection];
       if (link.removed) return [];
+      // Rights belong to the two ends they were read for, so a link with new ends loses them.
+      const { rights, ...rest } = connection;
+      const sameEnds = link.source === connection.source && link.target === connection.target;
       return [
-        { ...connection, source: link.source, target: link.target, kind: link.kind, ...stated },
+        {
+          ...rest,
+          ...(sameEnds && rights ? { rights } : {}),
+          source: link.source,
+          target: link.target,
+          kind: link.kind,
+          ...stated,
+        },
       ];
     }),
     ...Object.entries(links)
@@ -831,8 +866,25 @@ export function applyCorrections(
   if (Object.keys(links).length)
     graph = { ...graph, connections: correctLinks(graph.connections, links) };
   if (!Object.keys(corrections).length) return graph;
+  // Rights were read for the type and cloud of both ends, so they go when either changes.
+  const changed = new Set(
+    graph.nodes
+      .filter((node) => {
+        const correction = Object.hasOwn(corrections, node.id) ? corrections[node.id] : undefined;
+        return (
+          correction && (correction.kind !== node.kind || correction.provider !== node.provider)
+        );
+      })
+      .map((node) => node.id),
+  );
   return {
     ...graph,
+    connections: graph.connections.map((connection) => {
+      if (!connection.rights || !(changed.has(connection.source) || changed.has(connection.target)))
+        return connection;
+      const { rights: _, ...rest } = connection;
+      return rest;
+    }),
     nodes: graph.nodes.map((node) => {
       const correction = Object.hasOwn(corrections, node.id) ? corrections[node.id] : undefined;
       return correction

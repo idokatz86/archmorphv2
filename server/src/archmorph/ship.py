@@ -157,6 +157,10 @@ def ship_graph(graph: Graph) -> ShipResult:
         source = json.dumps(connection.source, ensure_ascii=True)
         target = json.dumps(connection.target, ensure_ascii=True)
         main.append(f"# {source} depends on {target}")
+        if connection.rights is not None:
+            for right in connection.rights:
+                evidence = json.dumps(right.evidence.source, ensure_ascii=True)
+                main.append(f"#   may {right.name}, from {evidence}")
         decisions.append(
             f"- Connection {_markdown(connection.id)}: {_markdown(connection.source)} "
             f"depends on {_markdown(connection.target)}. Evidence: "

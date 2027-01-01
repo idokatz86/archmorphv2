@@ -65,6 +65,20 @@ A person can turn a link around, remove it, add one and say what it means, in th
 
 Identity and permissions have no kind yet. They need an analysis of their own. Until then a link to them is `needs`, marked as inferred, as in a design without kinds.
 
+### What an agent on AWS may do
+
+Decided in issue #155. For an `aws_bedrockagentcore_agent_runtime` and an `aws_lambda_function`, `server/src/archmorph/aws_rights.py` reads the role and its policies in the files: `aws_iam_role_policy`, `aws_iam_policy` with `aws_iam_role_policy_attachment` or `aws_iam_policy_attachment`, `inline_policy`, `managed_policy_arns` and `data "aws_iam_policy_document"`. Only code decides.
+
+- A right links the agent to the part that the policy names, with `rights` (`read`, `write`, `send`) and the file and line of the statement as evidence. A new link is `needs`, marked as inferred. A link that exists gets the rights and is not doubled.
+- One small table says what an action means, for Amazon S3, DynamoDB, SQS, SNS, SES, Secrets Manager, Lambda and the RDS Data API, with the address of the AWS Service Authorization Reference next to each service. An action that reads and writes is `write`. An action with `*` gets every right that the table has for its service.
+- `*` as a resource gives the right to every part of that service in the design, with a warning that says so.
+- A variable, a condition, `NotAction`, `NotResource`, an action that the table does not know, a policy managed by AWS, a permissions boundary, a policy or document that is not in the files, and every `Deny` give a warning and a link of kind `unknown` without rights, to the parts that the statement may touch. A `Deny` never makes anything hold.
+- `only_with_approval` skips only links whose rights are known and are all `read`.
+- An agent whose role is named as `aws_iam_role.x` but is not in the files gets unknown links to the parts that the table knows. A role given as a variable or an ARN gives no warning and no links, the same answer as a design without rights. Actions of services that the table does not know are reported and not linked.
+- A resource is a part only when it is the part's `arn`, alone or followed by a path such as `/*`; anything made from it in another way is not known. A role or policy is named only as `type.name.arn`, `.id` or `.name`. A role policy or attachment whose role cannot be named this way makes the rights of every role unknown. A statement without `Effect`, a `dynamic` block in a role, `inline_policy` written as an argument, `override_json` and the other ways to merge documents, and JSON that cannot be read are unknown too. An `aws_iam_policy_attachment` without `roles` gives nothing to a role.
+- More links than a design may hold, counting the links that were read, is an error, as for other links.
+- A link loses its rights in the web app when a person gives it new ends, or changes the type or cloud of either end.
+
 ## Promises
 
 `POST /api/promises/check`, and `check_promises` over MCP and A2A, take a graph and 1 to 20 promises: what must always be true. Code answers, never a model. Decided on 31 December 2026 in issue #150.

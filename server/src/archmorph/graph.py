@@ -309,6 +309,14 @@ class Node(_GraphModel):
 
 
 LinkKind = Literal["needs", "sends_to", "placed_in", "unknown"]
+RightName = Literal["read", "write", "send"]
+
+
+class Right(_GraphModel):
+    """What the source may do to the target, such as read, as a permission gives it."""
+
+    name: RightName
+    evidence: Evidence
 
 
 class Connection(_GraphModel):
@@ -323,6 +331,28 @@ class Connection(_GraphModel):
     evidence: Evidence
     kind: LinkKind = "needs"
     kind_status: Literal["observed", "inferred", "stated", "proposed"] = "inferred"
+    rights: list[Right] | None = Field(
+        default=None,
+        exclude_if=lambda rights: rights is None,
+        description="What the source may do to the target, read from its permissions. Left out "
+        "when the rights are not known, which means it may do anything.",
+    )
+
+    @field_validator("rights")
+    @classmethod
+    def one_of_each_right(cls, value: list[Right] | None) -> list[Right] | None:
+        if value is None:
+            return value
+        if not value:
+            raise ValueError("a link with known rights has at least one")
+        if len({right.name for right in value}) != len(value):
+            raise ValueError("a link can have each right only once")
+        return value
+
+
+def read_only(link: Connection) -> bool:
+    """True only when the rights of a link are known and allow nothing but reading."""
+    return link.rights is not None and all(right.name == "read" for right in link.rights)
 
 
 class Graph(_GraphModel):

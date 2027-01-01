@@ -260,6 +260,60 @@ test("a person adds and removes marks; an added mark is stated, a kept guess sta
   expect(JSON.parse(JSON.stringify(none)).nodes[0]).not.toHaveProperty("marks");
 });
 
+test("saved rights must be known names, each once", () => {
+  const evidence = { source: "iam.tf:3", status: "observed" };
+  const linked = (rights: unknown) => ({
+    nodes: [reading.nodes[0], { ...(reading.nodes[0] as GraphNode), id: "other" }],
+    connections: [
+      { id: "l", source: (reading.nodes[0] as GraphNode).id, target: "other", evidence, rights },
+    ],
+  });
+  expect(isGraph(linked(undefined))).toBe(true);
+  expect(isGraph(linked([{ name: "read", evidence }]))).toBe(true);
+  expect(isGraph(linked([]))).toBe(false);
+  expect(isGraph(linked([{ name: "admin", evidence }]))).toBe(false);
+  expect(
+    isGraph(
+      linked([
+        { name: "read", evidence },
+        { name: "read", evidence },
+      ]),
+    ),
+  ).toBe(false);
+});
+
+test("a link keeps its rights only while its ends stay the same", () => {
+  const evidence = { source: "iam.tf:3", status: "observed" } as const;
+  const [a, b] = ["a", "b"];
+  const graph: GraphData = {
+    nodes: [
+      { ...(reading.nodes[0] as GraphNode), id: a },
+      { ...(reading.nodes[0] as GraphNode), id: b },
+    ],
+    connections: [
+      {
+        id: "l",
+        source: a,
+        target: b,
+        kind: "needs",
+        rights: [{ name: "read", evidence }],
+        evidence,
+      },
+    ],
+  };
+  const kept = applyCorrections(graph, {}, { l: { source: a, target: b, kind: "sends_to" } });
+  expect(kept.connections[0]?.rights).toEqual([{ name: "read", evidence }]);
+  const turned = applyCorrections(graph, {}, { l: { source: b, target: a, kind: "needs" } });
+  expect(turned.connections[0]).not.toHaveProperty("rights");
+  const same = { name: "B", kind: "azurerm_windows_virtual_machine", provider: "azure" } as const;
+  const renamed = applyCorrections(graph, { b: same });
+  expect(renamed.connections[0]?.rights).toEqual([{ name: "read", evidence }]);
+  const retyped = applyCorrections(graph, { b: { ...same, kind: "custom_thing" } });
+  expect(retyped.connections[0]).not.toHaveProperty("rights");
+  const moved = applyCorrections(graph, { b: { ...same, provider: "gcp" } });
+  expect(moved.connections[0]).not.toHaveProperty("rights");
+});
+
 test("saved marks must be known names, each once", () => {
   const ok = { name: "jobs", kind: "unknown", provider: "azure" };
   expect(isCorrections({ vm: { ...ok, marks: [] } }, reading)).toBe(true);
