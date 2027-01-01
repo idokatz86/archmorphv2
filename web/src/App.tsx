@@ -807,10 +807,14 @@ export function App() {
   const edits: Edits = { parts: corrections, links: linkCorrections };
 
   function correct(id: string, correction: Correction | null) {
+    // Marks left out were not changed, so the marks of the earlier correction stay.
+    const earlier = Object.hasOwn(corrections, id) ? corrections[id]?.marks : undefined;
+    const kept =
+      correction && !correction.marks && earlier ? { ...correction, marks: earlier } : correction;
     // Built from entries, so an ID such as "__proto__" stays a correction of its own.
     const next: Corrections = Object.fromEntries([
       ...Object.entries(corrections).filter(([key]) => key !== id),
-      ...(correction ? [[id, correction] as const] : []),
+      ...(kept ? [[id, kept] as const] : []),
     ]);
     const before = original?.nodes.find((node) => node.id === id);
     setHistory({ past: [...history.past, edits], future: [] });

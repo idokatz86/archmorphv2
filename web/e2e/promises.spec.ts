@@ -133,3 +133,53 @@ for (const width of [320, 1440]) {
     await expect(page.getByRole("alert")).toContainText("invalid data");
   });
 }
+
+for (const width of [390, 1440]) {
+  test(`a part marked sensitive stands in a promise at ${width} pixels`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    page.on("dialog", (dialog) => dialog.accept());
+    await page.goto("/");
+    await open(page, design);
+    const card = page.locator('.react-flow__node[data-id="data"]');
+    await card.evaluate((node: HTMLElement) => node.focus());
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Correct this" }).click();
+    await page.getByRole("checkbox", { name: "Sensitive" }).check();
+    await page.getByRole("button", { name: "Save correction" }).click();
+    await expect(card.locator(".part-marks")).toHaveText("Sensitive");
+    await page.screenshot({ path: testInfo.outputPath("marked.png") });
+
+    // A mark is undone and redone like any other correction.
+    await page.keyboard.press("Control+z");
+    await expect(card.locator(".part-marks")).toHaveCount(0);
+    await page.keyboard.press("Control+Shift+z");
+    await expect(card.locator(".part-marks")).toHaveText("Sensitive");
+
+    await page.keyboard.press("Escape");
+    await showPromises(page);
+    await page.getByRole("button", { name: "… can never reach …" }).click();
+    await page
+      .getByRole("list", { name: "Parts" })
+      .getByRole("button", { name: "Support agent" })
+      .click();
+    await page.getByRole("button", { name: /^Next/ }).click();
+    await page.getByRole("button", { name: /^Something sensitive/ }).click();
+    await page.getByRole("button", { name: "Check this promise" }).click();
+    const list = page.getByRole("list", { name: "Your promises" });
+    await expect(list.getByRole("button", { name: /^Broken/ })).toBeVisible();
+    await expect(list).toContainText("Support agent can never reach something sensitive");
+    await page.screenshot({ path: testInfo.outputPath("promise.png") });
+
+    const download = page.waitForEvent("download");
+    await page.keyboard.press("Escape");
+    if (width < 700) await page.getByRole("button", { name: "Archmorph menu" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const saved = JSON.parse(
+      (await readFile((await (await download).path()) as string)).toString(),
+    );
+    expect(saved.corrections.data.marks).toEqual(["sensitive"]);
+    expect(saved.promises[0].targets).toEqual({ mark: "sensitive" });
+  });
+}

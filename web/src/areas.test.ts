@@ -56,6 +56,26 @@ test.each([
   if (phone) expect(new Set(boxes.map((box) => box.x)).size).toBe(1);
 });
 
+test("leaves room below each card for marks on a second line", () => {
+  const below = 12;
+  for (const phone of [false, true]) {
+    const tight = layoutAreas(nodes, links, card, 3, phone);
+    const { positions, boxes } = layoutAreas(nodes, links, card, 3, phone, below);
+    const cards = [...positions.values()];
+    for (const [index, a] of cards.entries())
+      for (const b of cards.slice(index + 1))
+        if (Math.abs(a.x - b.x) < card.width)
+          expect(Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(card.height + 24 + below);
+    for (const part of nodes) {
+      const at = positions.get(part.id);
+      const box = boxes.find((item) => item.name === (part.area ?? otherArea));
+      if (!at || !box) throw new Error("missing");
+      expect(box.y + box.height - (at.y + card.height)).toBeGreaterThanOrEqual(20 + below);
+    }
+    expect(boxes.map((box) => box.height)).not.toEqual(tight.boxes.map((box) => box.height));
+  }
+});
+
 /** A design of `parts` parts in `groups` areas with `links` links, the same on every run. */
 function design(parts: number, groups: number, links: number) {
   let seed = parts * 7919 + links;

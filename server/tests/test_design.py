@@ -205,6 +205,26 @@ def test_a_change_keeps_what_is_known_about_the_parts_that_stay(
     assert "Seven days of backups" in calls[0].text and '"Which access?": "Read"' in calls[0].text
 
 
+def test_a_new_type_keeps_the_marks_that_were_not_guessed(
+    client: TestClient, calls: list[SimpleNamespace], answer: dict[str, Any]
+) -> None:
+    def mark(name: str, status: str) -> dict[str, Any]:
+        return {"name": name, "evidence": {"source": "a person", "status": status}}
+
+    evidence = {"source": "main.tf:3", "status": "stated"}
+    vault = {"id": "v", "name": "Vault", "kind": "azurerm_key_vault", "provider": "azure"}
+    marks = [mark("sensitive", "inferred"), mark("open_to_outsiders", "stated")]
+    current = {"nodes": [vault | {"evidence": evidence, "marks": marks}], "connections": []}
+    answer["parts"] = [part("v", "azurerm_communication_service", name="Vault")]
+    answer["links"] = []
+    body = {"text": "A vault on Azure", "change": "Send mail instead", "current": current}
+
+    result = client.post("/api/design", json=body).json()
+
+    found = [(item["name"], item["evidence"]["status"]) for item in result["nodes"][0]["marks"]]
+    assert found == [("open_to_outsiders", "stated"), ("way_out", "inferred")]
+
+
 @pytest.mark.parametrize(
     ("parts", "status"),
     [

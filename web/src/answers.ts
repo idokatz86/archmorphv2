@@ -14,7 +14,7 @@ import {
   TriangleAlert,
   Unlink,
 } from "lucide-react";
-import type { GraphData } from "./graph";
+import { type GraphData, isMarkName, type MarkName } from "./graph";
 
 export type Question = "failure" | "compromise" | "traffic";
 export type FailureType = "node" | "zone" | "region";
@@ -33,6 +33,8 @@ export type Reach = {
   sensitivity: string;
   crosses_tool_gateway: boolean;
   crosses_approval_step: boolean;
+  /** The marks of the part, left out when it has none. */
+  marks?: string[];
 };
 export type CompromiseData = { reachable: Reach[]; possible: string[]; limits: string[] };
 export type TrafficEffect = {
@@ -131,6 +133,8 @@ export type Line = {
   sources?: string[];
   tag?: TagKind;
   path: string[];
+  /** The marks of the part, in the attack test. */
+  marks?: MarkName[];
 };
 export type Group = { title: string; lines: Line[] };
 export type Summary = {
@@ -412,6 +416,8 @@ export function compromiseSummary(graph: GraphData, start: string, data: Comprom
               ? "unknownType"
               : "reachable",
       path: entry.path,
+      // Names this screen does not know are left out rather than shown as they came.
+      ...(entry.marks?.some(isMarkName) ? { marks: entry.marks.filter(isMarkName) } : {}),
     };
   };
   const n = others.length;

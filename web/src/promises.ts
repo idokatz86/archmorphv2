@@ -4,8 +4,10 @@ import {
   type GraphData,
   type GraphNode,
   type HighlightPath,
+  isMarkName,
   isRecord,
   linkKind,
+  type MarkName,
   productOf,
 } from "./graph";
 
@@ -24,21 +26,43 @@ export type Loss = {
   value?: string;
   region?: string;
 };
+/** All parts with this mark. */
+export type MarkFill = { mark: MarkName };
+/** What stands in a blank for parts: some parts, or all parts with a mark. */
+export type Fill = string[] | MarkFill;
 /** Something that must always be true, as the server takes it. */
 export type PromiseItem = { id: string } & (
-  | { kind: "never_reaches" | "only_with_approval"; sources: string[]; targets: string[] }
-  | { kind: "never_carries_out"; sources: string[]; data: string[]; exits: string[] }
+  | { kind: "never_reaches"; sources: string[]; targets: Fill }
+  | { kind: "only_with_approval"; sources: string[]; targets: string[] }
+  | { kind: "never_carries_out"; sources: string[]; data: Fill; exits: Fill }
   | { kind: "keeps_working"; parts: string[]; loss: Loss }
 );
 export type PromiseKind = PromiseItem["kind"];
 export type PartBlank = "sources" | "targets" | "data" | "exits" | "parts";
 export type Blank = PartBlank | "loss";
+
+/** Whether a blank may be filled with a mark instead of parts. */
+export function canMark(kind: PromiseKind, blank: Blank) {
+  return kind === "never_reaches"
+    ? blank === "targets"
+    : kind === "never_carries_out" && (blank === "data" || blank === "exits");
+}
+/** The parts that stand in a blank. A mark names no part by itself. */
+export const idsOf = (fill: Fill | undefined): string[] => (Array.isArray(fill) ? fill : []);
+export const markOf = (fill: Fill | undefined): MarkName | undefined =>
+  fill && !Array.isArray(fill) ? fill.mark : undefined;
+/** A mark as it stands in a sentence. */
+export const markPhrases: Record<MarkName, string> = {
+  sensitive: "something sensitive",
+  open_to_outsiders: "a part open to outsiders",
+  way_out: "a way out",
+};
 /** A promise that is being written. Every blank may still be empty. */
 export type Draft = {
   /** The promise that is changed, or null for a new one. */
   id: string | null;
   kind: PromiseKind;
-  lists: Partial<Record<PartBlank, string[]>>;
+  lists: Partial<Record<PartBlank, Fill>>;
   loss: Loss | null;
   /** The blank that the person fills in now. */
   blank: Blank | null;
@@ -84,14 +108,16 @@ export function blanksOf(kind: PromiseKind): Blank[] {
   return sentences[kind].flatMap((piece) => (typeof piece === "string" ? [] : [piece[0]]));
 }
 
-function listOf(promise: PromiseItem, blank: PartBlank): string[] {
-  return (promise as unknown as Record<PartBlank, string[] | undefined>)[blank] ?? [];
+function listOf(promise: PromiseItem, blank: PartBlank): Fill {
+  return (promise as unknown as Record<PartBlank, Fill | undefined>)[blank] ?? [];
 }
 
 function partsOf(promise: PromiseItem): string[] {
   const lost = promise.kind === "keeps_working" && promise.loss.type === "node";
   return [
-    ...blanksOf(promise.kind).flatMap((blank) => (blank === "loss" ? [] : listOf(promise, blank))),
+    ...blanksOf(promise.kind).flatMap((blank) =>
+      blank === "loss" ? [] : idsOf(listOf(promise, blank)),
+    ),
     ...(lost && promise.loss.value ? [promise.loss.value] : []),
   ];
 }
@@ -111,18 +137,21 @@ function listWords(names: string[], word: "and" | "or") {
 
 /** What stands in a blank, or an empty text. */
 export function blankWords(
-  value: { lists: Partial<Record<PartBlank, string[]>>; loss: Loss | null },
+  value: { lists: Partial<Record<PartBlank, Fill>>; loss: Loss | null },
   blank: Blank,
   name: (id: string) => string,
 ) {
   if (blank === "loss") return value.loss ? lossWords(value.loss, name) : "";
+  const mark = markOf(value.lists[blank]);
+  if (mark) return blank === "exits" && mark === "way_out" ? "out" : markPhrases[mark];
   // One of the parts is enough to break a promise, so all of them must keep working.
-  return listWords((value.lists[blank] ?? []).map(name), blank === "parts" ? "and" : "or");
+  return listWords(idsOf(value.lists[blank]).map(name), blank === "parts" ? "and" : "or");
 }
 
-/** The words between the blanks, for one part or for several. */
+/** The words between the blanks, for one part or for several, or for a way out. */
 export function wordsBetween(piece: string, value: { lists: Draft["lists"] }) {
-  return (value.lists.parts?.length ?? 0) > 1 ? piece.replace("keeps", "keep") : piece;
+  if (markOf(value.lists.exits) === "way_out") return piece.replace(/ to $/, " ");
+  return idsOf(value.lists.parts).length > 1 ? piece.replace("keeps", "keep") : piece;
 }
 
 export function draftOf(promise: PromiseItem): Draft {
@@ -149,23 +178,32 @@ export function takenParts(draft: Draft, blank: PartBlank): Set<string> {
   const others = blank === "sources" ? blanksOf(draft.kind) : ["sources"];
   return new Set(
     others.flatMap((other) =>
-      other === blank || other === "loss" ? [] : (draft.lists[other as PartBlank] ?? []),
+      other === blank || other === "loss" ? [] : idsOf(draft.lists[other as PartBlank]),
     ),
   );
 }
 
+/** A part that is chosen takes the place of a mark. */
 export function togglePart(draft: Draft, blank: PartBlank, id: string): Draft {
-  const list = draft.lists[blank] ?? [];
+  const list = idsOf(draft.lists[blank]);
   if (!list.includes(id) && (takenParts(draft, blank).has(id) || list.length >= maxPromiseParts))
     return draft;
   const next = list.includes(id) ? list.filter((other) => other !== id) : [...list, id];
   return { ...draft, lists: { ...draft.lists, [blank]: next } };
 }
 
+/** Fills a blank with all parts that have a mark, in place of the parts chosen before. */
+export function chooseMark(draft: Draft, blank: PartBlank, mark: MarkName): Draft {
+  if (!canMark(draft.kind, blank)) return draft;
+  return { ...draft, lists: { ...draft.lists, [blank]: { mark } }, blank: null };
+}
+
 export function emptyBlank(draft: Draft): Blank | null {
   return (
     blanksOf(draft.kind).find((blank) =>
-      blank === "loss" ? !draft.loss : !draft.lists[blank]?.length,
+      blank === "loss"
+        ? !draft.loss
+        : !markOf(draft.lists[blank]) && !idsOf(draft.lists[blank]).length,
     ) ?? null
   );
 }
@@ -195,13 +233,15 @@ export function newPromiseId(promises: PromiseItem[]) {
 
 const sameSet = (a: string[], b: string[]) =>
   a.length === b.length && a.every((item) => b.includes(item));
+const sameFill = (a: Fill, b: Fill) =>
+  Array.isArray(a) && Array.isArray(b) ? sameSet(a, b) : markOf(a) === markOf(b);
 
 export function samePromise(a: PromiseItem, b: PromiseItem) {
   if (a.kind !== b.kind) return false;
   return blanksOf(a.kind).every((blank) =>
     blank === "loss"
       ? JSON.stringify(draftOf(a).loss) === JSON.stringify(draftOf(b).loss)
-      : sameSet(listOf(a, blank), listOf(b, blank)),
+      : sameFill(listOf(a, blank), listOf(b, blank)),
   );
 }
 
@@ -283,8 +323,14 @@ export function suggestPromises(
   const found: PromiseItem[] = [];
   const add = (promise: Omit<PromiseItem, "id"> & Record<string, unknown>) =>
     found.push({ ...promise, id: `suggestion-${found.length + 1}` } as PromiseItem);
-  if (agent && data && outside)
-    add({ kind: "never_carries_out", sources: [agent], data: [data], exits: [outside] });
+  // All sensitive parts and all ways out, so that parts marked later are covered too.
+  if (agent)
+    add({
+      kind: "never_carries_out",
+      sources: [agent],
+      data: { mark: "sensitive" },
+      exits: { mark: "way_out" },
+    });
   const precious = company ?? data;
   if (agent && precious) add({ kind: "only_with_approval", sources: [agent], targets: [precious] });
   const main = app ?? agent;
@@ -378,7 +424,15 @@ export function gapsOf(graph: GraphData, promise: PromiseItem, answer: PromiseAn
         text: `We do not know what the link from ${name(link.source)} to ${name(link.target)} means.`,
         help: `Open ${name(link.source)} and say what the link means.`,
       };
-    const id = item.node_id ?? "";
+    // A fact about the whole design, such as a mark that no part has.
+    if (!item.node_id)
+      return {
+        key: `fact ${item.fact}`,
+        part: "",
+        text: item.fact,
+        help: "Open a part, choose Correct this and add the mark, if a part has it.",
+      };
+    const id = item.node_id;
     const node = nodes.get(id);
     const key = `part ${id}`;
     if (promise.kind !== "keeps_working")
@@ -493,7 +547,15 @@ export function isPromises(value: unknown): value is PromiseItem[] {
       const blanks = blanksOf(item.kind as PromiseKind);
       if (Object.keys(item).some((key) => !["id", "kind", ...blanks].includes(key))) return false;
       return blanks.every((blank) => {
-        if (blank !== "loss") return isIds(item[blank]);
+        const fill = item[blank];
+        if (blank !== "loss")
+          return (
+            isIds(fill) ||
+            (canMark(item.kind as PromiseKind, blank) &&
+              isRecord(fill) &&
+              Object.keys(fill).length === 1 &&
+              isMarkName(fill.mark))
+          );
         const loss = item.loss;
         if (!isRecord(loss)) return false;
         if (Object.keys(loss).some((key) => !["type", "value", "region"].includes(key)))

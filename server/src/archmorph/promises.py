@@ -14,9 +14,11 @@ from archmorph.graph import (
     Graph,
     Id,
     LinkKind,
+    MarkName,
     Node,
     follow_requests,
     location_key,
+    marked,
     parent_path,
     path_shortened_field,
     region_of,
@@ -49,6 +51,21 @@ APPROVAL = "archmorph_approval_step"
 PartIds = Annotated[list[Id], Field(min_length=1, max_length=MAX_PROMISE_PARTS)]
 
 
+class MarkRef(BaseModel):
+    """All the parts that have this mark, instead of a list of parts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mark: MarkName
+
+
+MARK_WORDS: dict[str, str] = {
+    "sensitive": "sensitive",
+    "open_to_outsiders": "open to outsiders",
+    "way_out": "a way out",
+}
+
+
 class _Promise(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -60,7 +77,7 @@ class NeverReaches(_Promise):
 
     kind: Literal["never_reaches"]
     sources: PartIds
-    targets: PartIds
+    targets: PartIds | MarkRef
 
 
 class OnlyWithApproval(_Promise):
@@ -76,8 +93,8 @@ class NeverCarriesOut(_Promise):
 
     kind: Literal["never_carries_out"]
     sources: PartIds
-    data: PartIds
-    exits: PartIds
+    data: PartIds | MarkRef
+    exits: PartIds | MarkRef
 
 
 class Loss(BaseModel):
@@ -180,8 +197,12 @@ def _full_path(node_id: str, parents: Mapping[str, str | None]) -> list[str]:
 
 
 def _relies_on(graph: Graph) -> list[str]:
-    facts = len(graph.nodes) + 2 * len(graph.connections)
-    guessed = sum(node.evidence.status == "inferred" for node in graph.nodes) + sum(
+    facts = sum(1 + len(node.marks) for node in graph.nodes) + 2 * len(graph.connections)
+    guessed = sum(
+        (node.evidence.status == "inferred")
+        + sum(mark.evidence.status == "inferred" for mark in node.marks)
+        for node in graph.nodes
+    ) + sum(
         (link.evidence.status == "inferred") + (link.kind_status == "inferred")
         for link in graph.connections
     )
@@ -308,25 +329,72 @@ class _Reach:
         return found
 
 
+def _parts(group: list[str] | MarkRef) -> list[str]:
+    """The parts of a group after ``_resolve_marks`` has put parts in place of a mark."""
+    if isinstance(group, MarkRef):
+        raise AssertionError("a mark is resolved before a promise is checked")
+    return group
+
+
 def _check_reach(
     graph: Graph, promise: NeverReaches | OnlyWithApproval, facts: list[str]
 ) -> PromiseAnswer:
+    return _reach_answer(graph, promise, facts)[0]
+
+
+def _reach_answer(
+    graph: Graph, promise: NeverReaches | OnlyWithApproval, facts: list[str]
+) -> tuple[PromiseAnswer, int]:
+    """Return the answer and, when it is broken, the full length of the way before
+    ``_way`` shortens it."""
     avoid: set[str] = set()
     if promise.kind == "only_with_approval":
         avoid = {node.id for node in graph.nodes if node.kind == APPROVAL}
     reach = _Reach(graph, promise.sources, avoid)
     answer = PromiseAnswer(id=promise.id, kind=promise.kind, answer="holds")
-    if (hit := reach.nearest(promise.targets)) is not None:
+    if (hit := reach.nearest(_parts(promise.targets))) is not None:
         answer.answer = "broken"
         answer.ways = [_way(reach.path(hit))]
-        return answer
-    if missing := reach.missing(promise.targets):
+        return answer, reach.depth[hit]
+    if missing := reach.missing(_parts(promise.targets)):
         answer.answer = "cannot_tell"
         answer.missing = missing
-        return answer
+        return answer, 0
     answer.checked_parts, answer.checked_ways = reach.counts()
     answer.relies_on = facts
-    return answer
+    return answer, 0
+
+
+def _check_each_source(graph: Graph, promise: NeverReaches, facts: list[str]) -> PromiseAnswer:
+    """Check each source against the targets other than itself, when a mark made a source
+    also a target. A source does not reach itself, but it may reach another marked source."""
+    targets = _parts(promise.targets)
+    if not set(targets) & set(promise.sources):
+        return _check_reach(graph, promise, facts)
+    checked = [
+        _reach_answer(
+            graph, promise.model_copy(update={"sources": [source], "targets": others}), facts
+        )
+        for source in sorted(set(promise.sources))
+        if (others := [target for target in targets if target != source])
+    ]
+    answers = [answer for answer, _ in checked]
+    # Compare the full ways: the shown ones are shortened to the same length when long.
+    if broken := [(depth, answer) for answer, depth in checked if answer.answer == "broken"]:
+        return min(broken, key=lambda item: item[0])[1]
+    if unknown := [answer for answer in answers if answer.answer == "cannot_tell"]:
+        missing = {
+            (item.link_id, item.node_id, item.fact): item
+            for answer in unknown
+            for item in answer.missing
+        }
+        return unknown[0].model_copy(update={"missing": list(missing.values())})
+    return answers[0].model_copy(
+        update={
+            "checked_parts": sum(answer.checked_parts for answer in answers),
+            "checked_ways": sum(answer.checked_ways for answer in answers),
+        }
+    )
 
 
 def _check_carries_out(graph: Graph, promise: NeverCarriesOut, facts: list[str]) -> PromiseAnswer:
@@ -334,18 +402,19 @@ def _check_carries_out(graph: Graph, promise: NeverCarriesOut, facts: list[str])
     best: tuple[int, list[str], list[str]] | None = None
     missing: list[Missing] = []
     parts = ways = 0
+    data_parts, exit_parts = _parts(promise.data), _parts(promise.exits)
     for source in sorted(set(promise.sources)):
         reach = _Reach(graph, [source])
-        data, exit_ = reach.nearest(promise.data), reach.nearest(promise.exits)
+        data, exit_ = reach.nearest(data_parts), reach.nearest(exit_parts)
         if data is not None and exit_ is not None:
             to_data, to_exit = reach.path(data), reach.path(exit_)
             if best is None or len(to_data) + len(to_exit) < best[0]:
                 best = (len(to_data) + len(to_exit), to_data, to_exit)
             continue
-        maybe_data = data is not None or bool(reach.possible & set(promise.data))
-        maybe_exit = exit_ is not None or bool(reach.possible & set(promise.exits))
+        maybe_data = data is not None or bool(reach.possible & set(data_parts))
+        maybe_exit = exit_ is not None or bool(reach.possible & set(exit_parts))
         if maybe_data and maybe_exit and not missing:
-            missing = reach.missing([*promise.data, *promise.exits])
+            missing = reach.missing([*data_parts, *exit_parts])
         counted = reach.counts()
         parts, ways = parts + counted[0], ways + counted[1]
     if best is not None:
@@ -737,6 +806,7 @@ def _check_ids(graph: Graph, promises: list[Promise]) -> None:
         if promise.id in seen:
             raise ValueError(f"Two promises have the ID {promise.id}.")
         seen.add(promise.id)
+        groups: list[list[str] | MarkRef]
         if isinstance(promise, KeepsWorking):
             groups = [promise.parts]
         elif isinstance(promise, NeverCarriesOut):
@@ -744,13 +814,67 @@ def _check_ids(graph: Graph, promises: list[Promise]) -> None:
         else:
             groups = [promise.sources, promise.targets]
         for group in groups:
+            if isinstance(group, MarkRef):
+                continue
             for part in group:
                 if part not in nodes:
                     raise ValueError(f"Promise {promise.id}: part {part} is not in the design.")
-        if len(groups) > 1 and (same := set(groups[0]) & set().union(*groups[1:])):
+        lists: list[set[str]] = [set(group) for group in groups if not isinstance(group, MarkRef)]
+        if len(lists) > 1 and (same := lists[0] & set().union(*lists[1:])):
             raise ValueError(
                 f"Promise {promise.id}: {min(same)} cannot be both a source and a target."
             )
+
+
+def _resolve_marks(
+    graph: Graph, promise: Promise
+) -> tuple[Promise, PromiseAnswer | None, list[str]]:
+    """Put the parts that have a mark in place of the mark.
+
+    Returns the promise, an answer of cannot tell when no part has a mark that it names, and
+    what the answer relies on because of the marks.
+    """
+    if isinstance(promise, NeverReaches):
+        fields = ["targets"]
+    elif isinstance(promise, NeverCarriesOut):
+        fields = ["data", "exits"]
+    else:
+        return promise, None, []
+    update: dict[str, list[str]] = {}
+    missing: list[Missing] = []
+    facts: list[str] = []
+    for field in fields:
+        group = getattr(promise, field)
+        if not isinstance(group, MarkRef):
+            continue
+        words = MARK_WORDS[group.mark]
+        parts = marked(graph, group.mark)
+        # A part does not reach itself, so for never_reaches a marked source counts only for
+        # the other sources; ``_check_each_source`` checks it so.
+        usable = any(
+            not isinstance(promise, NeverReaches)
+            or any(part != source for source in promise.sources)
+            for part in parts
+        )
+        if not usable:
+            missing.append(
+                Missing(
+                    fact=f"No part in the design is marked {words}"
+                    + (", other than the sources" if parts else "")
+                    + ". Mark the parts that are, or name them."
+                )
+            )
+        update[field] = parts
+        facts.append(
+            f"Only the parts marked {words} were taken as {words}. A part without the mark "
+            "may still be one."
+        )
+    if missing:
+        answer = PromiseAnswer(
+            id=promise.id, kind=promise.kind, answer="cannot_tell", missing=missing
+        )
+        return promise, answer, facts
+    return promise.model_copy(update=update), None, facts
 
 
 def check_promises(graph: Graph, promises: list[Promise]) -> PromiseResult:
@@ -762,13 +886,18 @@ def check_promises(graph: Graph, promises: list[Promise]) -> PromiseResult:
     requests = _with_receivers(graph)
     facts = _relies_on(graph)
     for promise in promises:
-        if isinstance(promise, KeepsWorking):
+        promise, unknown, mark_facts = _resolve_marks(graph, promise)
+        if unknown is not None:
+            answers.append(unknown)
+        elif isinstance(promise, KeepsWorking):
             links = links or _Links(graph)
             answers.append(_check_keeps_working(graph, promise, links, cache))
         elif isinstance(promise, NeverCarriesOut):
-            answers.append(_check_carries_out(requests, promise, facts))
+            answers.append(_check_carries_out(requests, promise, [*mark_facts, *facts]))
+        elif isinstance(promise, NeverReaches):
+            answers.append(_check_each_source(requests, promise, [*mark_facts, *facts]))
         else:
-            answers.append(_check_reach(requests, promise, facts))
+            answers.append(_check_reach(requests, promise, [*mark_facts, *facts]))
     return PromiseResult(answers=answers)
 
 

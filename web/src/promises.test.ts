@@ -3,6 +3,7 @@ import { capabilityMap, type GraphData } from "./graph";
 import {
   changedAnswers,
   checkPromises,
+  chooseMark,
   emptyBlank,
   gapsOf,
   goneParts,
@@ -10,8 +11,10 @@ import {
   lossChoices,
   type PromiseAnswer,
   type PromiseItem,
+  promiseFrom,
   promiseMarks,
   promiseSentence,
+  samePromise,
   suggestPromises,
   takenParts,
   togglePart,
@@ -176,6 +179,17 @@ test("suggests at most three promises that fit, and none twice", () => {
     "only_with_approval",
     "keeps_working",
   ]);
+  // The agent may never send anything sensitive out, whichever parts carry those marks.
+  expect(first[0]).toEqual({
+    id: "suggestion-1",
+    kind: "never_carries_out",
+    sources: ["agent"],
+    data: { mark: "sensitive" },
+    exits: { mark: "way_out" },
+  });
+  expect(promiseSentence(first[0] as PromiseItem, name)).toBe(
+    "AGENT can never read something sensitive and send it out",
+  );
   expect(isPromises(first)).toBe(true);
   const later = suggestPromises(graph, catalog, first);
   expect(later.map(({ kind }) => kind)).toEqual(["never_reaches"]);
@@ -258,4 +272,66 @@ test("says which answers changed, and nothing about the others", () => {
     "2 promises broke, and 1 promise now holds with this change.",
   );
   expect(changedAnswers(before, before, "with this change")).toBe("");
+});
+
+test("a blank may hold all parts with a mark, and the server gets the mark", () => {
+  const draft = {
+    id: null,
+    kind: "never_reaches" as const,
+    lists: { sources: ["a"] },
+    loss: null,
+    blank: "targets" as const,
+  };
+  expect(chooseMark(draft, "sources", "sensitive")).toBe(draft);
+  const marked = chooseMark(togglePart(draft, "targets", "b"), "targets", "sensitive");
+  expect(marked.lists.targets).toEqual({ mark: "sensitive" });
+  expect(marked.blank).toBeNull();
+  expect(emptyBlank(marked)).toBeNull();
+  const promise = promiseFrom(marked, "p") as PromiseItem;
+  expect(JSON.parse(JSON.stringify(promise))).toEqual({
+    id: "p",
+    kind: "never_reaches",
+    sources: ["a"],
+    targets: { mark: "sensitive" },
+  });
+  expect(promiseSentence(promise, name)).toBe("A can never reach something sensitive");
+  expect(isPromises([promise])).toBe(true);
+  // A part chosen after the mark takes its place.
+  expect(togglePart(marked, "targets", "c").lists.targets).toEqual(["c"]);
+  const other = (targets: unknown) => ({ ...promise, targets }) as PromiseItem;
+  expect(samePromise(promise, other({ mark: "way_out" }))).toBe(false);
+  expect(samePromise(promise, { ...promise, id: "q" })).toBe(true);
+  expect(samePromise(promise, other(["x"]))).toBe(false);
+  expect(
+    promiseSentence(
+      { id: "p", kind: "never_reaches", sources: ["a"], targets: { mark: "open_to_outsiders" } },
+      name,
+    ),
+  ).toBe("A can never reach a part open to outsiders");
+  // A mark names no part, so it is never gone.
+  expect(goneParts(promise, { nodes: [node("a")], connections: [] })).toEqual([]);
+  // Saved promises of the old shape still load, and marks only where the server takes them.
+  expect(isPromises([{ ...promise, targets: ["b"] }])).toBe(true);
+  for (const wrong of [
+    { ...promise, targets: { mark: "secret" } },
+    { ...promise, targets: { mark: "sensitive", more: 1 } },
+    { ...promise, sources: { mark: "sensitive" } },
+    { ...promise, kind: "only_with_approval" },
+    { ...keeps, parts: { mark: "sensitive" } },
+  ])
+    expect(isPromises([wrong])).toBe(false);
+});
+
+test("a mark that no part has is said as the server says it", () => {
+  const graph: GraphData = { nodes: [node("a")], connections: [] };
+  const promise: PromiseItem = {
+    id: "p",
+    kind: "never_reaches",
+    sources: ["a"],
+    targets: { mark: "sensitive" },
+  };
+  const fact = "No part in the design is marked sensitive.";
+  const [gap] = gapsOf(graph, promise, answer({ answer: "cannot_tell", missing: [{ fact }] }));
+  expect(gap).toMatchObject({ part: "", text: fact });
+  expect(gap?.help).toMatch(/Correct this/);
 });

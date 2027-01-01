@@ -48,8 +48,11 @@ import {
   isGraph,
   type LinkCorrections,
   linkSentence,
+  type Mark,
+  markWords,
   type NodeAnnotation,
   PartIcon,
+  PartMarks,
   PartProduct,
   productOf,
   readable,
@@ -86,6 +89,7 @@ type GraphNodeData = {
   serviceName: string | null;
   dimmed?: boolean;
   annotation?: NodeAnnotation;
+  marks?: Mark[];
 };
 
 type FlowNode = Node<GraphNodeData, "service">;
@@ -147,6 +151,7 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
           </span>
         </span>
       </div>
+      <PartMarks marks={data.marks} />
       {tag && TagIcon ? (
         <span className={`part-tag tag-${tag.tone}`}>
           <TagIcon size={14} aria-hidden="true" focusable="false" />
@@ -178,6 +183,13 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
 }
 
 const nodeTypes = { service: ServiceNode };
+
+/** The marks of a part for its name on the picture, such as ", sensitive, way out". */
+function marksText(part?: GraphNode) {
+  return (part?.marks ?? [])
+    .map((mark) => `, ${markWords[mark.name].toLocaleLowerCase()}`)
+    .join("");
+}
 
 // On phones, a line between the two columns stays in the gap. A line within one column runs
 // along that column's outer side, each in its own lane, so it never passes behind a card.
@@ -244,6 +256,8 @@ function fixedHandles(width: number): NodeHandle[] {
 }
 
 const panelWidth = 400;
+/** The room that a second line of marks takes below a card, beyond the usual gap. */
+const markRoom = 12;
 
 function layoutNodes(
   nodes: GraphNode[],
@@ -254,6 +268,8 @@ function layoutNodes(
   const roomAcross = Math.max(1, window.innerWidth - fitPadding.left - fitPadding.right);
   const aspect = roomAcross / roomDown;
   const card = { width: vertical ? phoneNodeWidth : nodeWidth, height: nodeHeight };
+  // Two marks or more may take a second line below a narrow card, which needs the wider gap.
+  const twoLines = nodes.some((node) => (node.marks?.length ?? 0) > 1);
   const areas = hasAreas(nodes)
     ? layoutAreas(
         nodes,
@@ -262,13 +278,14 @@ function layoutNodes(
         // A design is mostly read beside its open panel.
         Math.max(roomAcross / 2, roomAcross - panelWidth) / roomDown,
         vertical,
+        twoLines ? markRoom : 0,
       )
     : null;
 
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
-  layout.setGraph({ rankdir: "LR", nodesep: vertical ? 24 : 36, ranksep: 76 });
+  layout.setGraph({ rankdir: "LR", nodesep: vertical && !twoLines ? 24 : 36, ranksep: 76 });
 
   for (const node of nodes) {
     layout.setNode(layoutIds.get(node.id) as string, { width: nodeWidth, height: nodeHeight });
@@ -345,6 +362,7 @@ function layoutNodes(
         status: node.evidence.status,
         capability: "other",
         serviceName: null,
+        marks: node.marks,
       },
       ariaLabel: `${readableName(node.name)}, ${readable(node.kind)}, ${capabilityLabels.other}${node.evidence.status === "observed" ? "" : `, ${readable(node.evidence.status)}`}`,
       className: `evidence-${node.evidence.status}`,
@@ -953,7 +971,7 @@ export function GraphView({
               ? !focusPath.path.includes(node.id)
               : !!paths && !annotations[node.id]?.tag,
           },
-          ariaLabel: `${readableName(node.data.name)}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}`,
+          ariaLabel: `${readableName(node.data.name)}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}${marksText(part)}`,
         };
       }),
     [layout, selectedId, annotations, capabilities, paths, focusPath, nodeById],
@@ -1090,6 +1108,19 @@ export function GraphView({
                 : ", location not recorded"}
           </span>
         </p>
+        {!!node.marks?.length && (
+          <>
+            <PartMarks marks={node.marks} className="part-marks-details" />
+            <ul className="part-mark-sources">
+              {node.marks.map((mark) => (
+                <li key={mark.name}>
+                  {markWords[mark.name]}: {evidenceWords[mark.evidence.status]}{" "}
+                  {mark.evidence.source}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         {node.evidence.status === "proposed" && (
           <p className="part-why" dir="auto">
             {node.evidence.source}
@@ -1240,6 +1271,7 @@ export function GraphView({
           const status = [
             annotation?.tag ? tagInfo[annotation.tag].label : "",
             verdictBadges[annotation?.verdict ?? ""]?.label ?? "",
+            ...(node.marks ?? []).map((mark) => markWords[mark.name]),
           ].filter(Boolean);
           return (
             <li key={node.id}>

@@ -171,3 +171,31 @@ test("a server that cannot be reached is no answer, and can be asked again", asy
   expect(screen.getByText("Holds")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test("a blank can be filled with a mark, and the server gets the mark", async () => {
+  const fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ answers: [] }) }));
+  vi.stubGlobal("fetch", fetch);
+  const graph = graphOf("agent", "vault");
+  (graph.nodes[1] as GraphData["nodes"][number]).marks = [
+    { name: "sensitive", evidence: { source: "Guessed from the type.", status: "inferred" } },
+  ];
+  render(<Screen graph={graph} first={[]} />);
+  fireEvent.click(screen.getByRole("button", { name: "… can never reach …" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+  expect(screen.getByRole("list", { name: "Or all parts with a mark" })).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Something sensitive \(1 part marked now\)/ }),
+  );
+  expect(
+    screen.getByRole("button", { name: "What must be safe? something sensitive" }),
+  ).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Check this promise" }));
+  });
+  const body = JSON.parse(
+    (fetch.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body,
+  );
+  expect(body.promises[0].targets).toEqual({ mark: "sensitive" });
+  expect(body.graph.nodes[1].marks[0].name).toBe("sensitive");
+});

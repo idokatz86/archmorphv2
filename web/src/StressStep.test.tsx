@@ -139,3 +139,30 @@ test("typing a number that matches a choice keeps it in the field", () => {
   fireEvent.click(screen.getByRole("button", { name: "5 times" }));
   expect(field.value).toBe("");
 });
+
+test("a reached part says its marks in words, and one without marks is unchanged", () => {
+  const reach = (node_id: string, steps: number, marks?: string[]) => ({
+    node_id,
+    path: steps ? ["shop", node_id] : ["shop"],
+    steps,
+    sensitivity: "not_sensitive",
+    crosses_tool_gateway: false,
+    crosses_approval_step: false,
+    ...(marks ? { marks } : {}),
+  });
+  const attack: Answer = {
+    kind: "compromise",
+    start: "shop",
+    data: {
+      reachable: [reach("shop", 0), reach("orders", 1, ["sensitive", "way_out", "made_up"])],
+      possible: [],
+      limits: [],
+    },
+  };
+  const { container } = render(
+    <StressStep {...props} stage="result" question="compromise" stress={attack} />,
+  );
+  expect(screen.getByText("Marked: Sensitive, Way out")).toBeTruthy();
+  expect(container.textContent).not.toContain("made_up");
+  expect(container.querySelectorAll(".answer-note")).toHaveLength(1);
+});

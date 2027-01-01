@@ -211,6 +211,40 @@ class Setting(_GraphModel):
         return self
 
 
+MarkName = Literal["sensitive", "open_to_outsiders", "way_out"]
+
+
+class Mark(_GraphModel):
+    """A fact about what a part holds or does: it holds sensitive data, takes in text from
+    outsiders, or can send something away. A part without a mark may still be any of them."""
+
+    name: MarkName
+    evidence: Evidence
+
+
+# The only marks guessed from the type of a part. Only clear cases; every other part has none.
+GUESSED_MARKS: dict[str, tuple[MarkName, ...]] = {
+    "aws_secretsmanager_secret": ("sensitive",),
+    "azurerm_key_vault": ("sensitive",),
+    "google_secret_manager_secret": ("sensitive",),
+    "aws_ses_domain_identity": ("way_out",),
+    "aws_sesv2_email_identity": ("way_out",),
+    "azurerm_communication_service": ("way_out",),
+    "azurerm_email_communication_service": ("way_out",),
+}
+
+
+def guessed_marks(kind: str) -> list[Mark]:
+    """Return the marks that the fixed table gives a part of this type."""
+    return [
+        Mark(
+            name=name,
+            evidence=Evidence(source=f"Guessed from the type {kind}.", status="inferred"),
+        )
+        for name in GUESSED_MARKS.get(kind, ())
+    ]
+
+
 class Node(_GraphModel):
     id: Id
     name: Name
@@ -230,7 +264,20 @@ class Node(_GraphModel):
         description="Left out when the part's settings were not read. An empty list means that "
         "they were read and there are none, such as a firewall that is open to nobody.",
     )
+    marks: list[Mark] = Field(
+        default_factory=list,
+        exclude_if=lambda marks: not marks,
+        description="Sensitive, open to outsiders or a way out. Each at most once. No mark "
+        "never means that a part is not one of them.",
+    )
     evidence: Evidence
+
+    @field_validator("marks")
+    @classmethod
+    def one_of_each_mark(cls, value: list[Mark]) -> list[Mark]:
+        if len({mark.name for mark in value}) != len(value):
+            raise ValueError("a part can have each mark only once")
+        return value
 
     @field_validator("settings", mode="before")
     @classmethod
@@ -310,6 +357,11 @@ class Graph(_GraphModel):
                         f"connection {connection.id} references missing node: {endpoint}"
                     )
         return self
+
+
+def marked(graph: Graph, name: MarkName) -> list[str]:
+    """Return the IDs of the parts that have a mark, in the order of the design."""
+    return [node.id for node in graph.nodes if any(mark.name == name for mark in node.marks)]
 
 
 def check_size(graph: Graph) -> None:

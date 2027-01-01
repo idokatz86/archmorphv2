@@ -5,9 +5,12 @@ import {
   Building2,
   CircleHelp,
   Database,
+  DoorOpen,
   GitFork,
+  Globe,
   Inbox,
   Link2,
+  Lock,
   type LucideIcon,
   MessageSquare,
   Network,
@@ -62,8 +65,50 @@ export type GraphNode = {
   /** The group in which people look for the part. */
   area?: string | null;
   settings?: Setting[];
+  /** Left out when the part has no marks. No mark does not mean that it is not sensitive. */
+  marks?: Mark[];
   evidence: Evidence;
 };
+
+export const markNames = ["sensitive", "open_to_outsiders", "way_out"] as const;
+export type MarkName = (typeof markNames)[number];
+/** Something that the part is, such as sensitive, with where this comes from. */
+export type Mark = { name: MarkName; evidence: Evidence };
+export const markWords: Record<MarkName, string> = {
+  sensitive: "Sensitive",
+  open_to_outsiders: "Open to outsiders",
+  way_out: "Way out",
+};
+export const markIcons: Record<MarkName, LucideIcon> = {
+  sensitive: Lock,
+  open_to_outsiders: Globe,
+  way_out: DoorOpen,
+};
+export const isMarkName = (value: unknown): value is MarkName =>
+  markNames.includes(value as MarkName);
+
+// The longest word last, so that on a narrow card the two short ones share the first line.
+const cardOrder: Record<MarkName, number> = { sensitive: 0, way_out: 1, open_to_outsiders: 2 };
+
+/** The marks of a part as words and icons, each said in text. */
+export function PartMarks({ marks, className }: { marks?: Mark[]; className?: string }) {
+  if (!marks?.length) return null;
+  return (
+    <ul className={`part-marks${className ? ` ${className}` : ""}`} aria-label="Marks">
+      {[...marks]
+        .sort((a, b) => cardOrder[a.name] - cardOrder[b.name])
+        .map(({ name, evidence }) => {
+          const Icon = markIcons[name];
+          return (
+            <li key={name} className={`part-mark evidence-${evidence.status}`}>
+              <Icon size={12} aria-hidden="true" focusable="false" />
+              {markWords[name]}
+            </li>
+          );
+        })}
+    </ul>
+  );
+}
 
 export type ConnectionKind = "needs" | "sends_to" | "placed_in" | "unknown";
 const connectionKinds: ConnectionKind[] = ["needs", "sends_to", "placed_in", "unknown"];
@@ -373,6 +418,23 @@ function isEvidence(value: unknown): value is Evidence {
   );
 }
 
+/** Marks as the server allows them: known names, each once. */
+function isMarks(value: unknown): value is Mark[] {
+  if (value === undefined) return true;
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (mark) =>
+        isRecord(mark) &&
+        hasOnlyKeys(mark, ["name", "evidence"]) &&
+        isMarkName(mark.name) &&
+        isEvidence(mark.evidence),
+    )
+  )
+    return false;
+  return new Set(value.map((mark) => mark.name)).size === value.length;
+}
+
 /** The server's limit on settings for one part. */
 const maxSettings = 200;
 
@@ -432,6 +494,7 @@ export function isGraph(value: unknown): value is GraphData {
         "zones",
         "area",
         "settings",
+        "marks",
         "evidence",
       ]) ||
       typeof item.id !== "string" ||
@@ -453,6 +516,7 @@ export function isGraph(value: unknown): value is GraphData {
         (typeof item.area === "string" && item.area.length <= 100)
       ) ||
       !isSettings(item.settings) ||
+      !isMarks(item.marks) ||
       !isEvidence(item.evidence) ||
       ids.has(item.id)
     ) {
@@ -495,6 +559,8 @@ export type Correction = {
   provider: Provider;
   /** The database engine, for a type that can run several. */
   engine?: string;
+  /** All marks that the part has after the correction. Left out when they were not changed. */
+  marks?: MarkName[];
 };
 export type Corrections = Record<string, Correction>;
 
@@ -513,7 +579,11 @@ export function isCorrections(value: unknown, graph: GraphData | null): value is
     ([id, correction]) =>
       ids.has(id) &&
       isRecord(correction) &&
-      hasOnlyKeys(correction, ["name", "kind", "provider", "engine"]) &&
+      hasOnlyKeys(correction, ["name", "kind", "provider", "engine", "marks"]) &&
+      (correction.marks === undefined ||
+        (Array.isArray(correction.marks) &&
+          correction.marks.every(isMarkName) &&
+          new Set(correction.marks).size === correction.marks.length)) &&
       (correction.engine === undefined ||
         (typeof correction.engine === "string" &&
           !!correction.engine.trim() &&
@@ -541,6 +611,19 @@ function correctedEngine(node: GraphNode, { kind, engine }: Correction): Partial
   return {
     settings: [...(others ?? []), { name: "engine", value: engine, source: correctionSource }],
   };
+}
+
+/** The marks that the person chose. A mark that was already there keeps where it came from. */
+function correctedMarks(node: GraphNode, { marks }: Correction): Partial<GraphNode> {
+  if (!marks) return {};
+  const next = marks.map(
+    (name) =>
+      node.marks?.find((mark) => mark.name === name) ?? {
+        name,
+        evidence: { source: correctionSource, status: "stated" as const },
+      },
+  );
+  return { marks: next.length ? next : undefined };
 }
 
 /**
@@ -759,6 +842,7 @@ export function applyCorrections(
             kind: correction.kind,
             provider: correction.provider,
             ...correctedEngine(node, correction),
+            ...correctedMarks(node, correction),
             evidence: { source: correctionSource, status: "stated" },
           }
         : node;

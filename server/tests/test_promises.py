@@ -895,3 +895,166 @@ def test_summary_of_a_holding_promise_names_its_limits() -> None:
     summary = summarize_feature("check_promises", output)
     assert summary.startswith("p: holds.")
     assert "cannot be checked" in summary
+
+
+def marks(*names: str, status: str = "stated") -> list[Json]:
+    return [{"name": name, "evidence": {"source": "test", "status": status}} for name in names]
+
+
+def test_a_mark_stands_for_every_part_that_has_it() -> None:
+    graph = {
+        "nodes": [
+            part("agent", "aws_bedrockagentcore_agent_runtime"),
+            part("db", "aws_db_instance", marks=marks("sensitive")),
+            part("notes", "aws_s3_bucket"),
+            part("mail", "aws_sesv2_email_identity", marks=marks("way_out", status="inferred")),
+        ],
+        "connections": [link("agent", "db", "sends_to"), link("agent", "mail", "sends_to")],
+    }
+    promise = {
+        "kind": "never_carries_out",
+        "sources": ["agent"],
+        "data": {"mark": "sensitive"},
+        "exits": {"mark": "way_out"},
+    }
+    answer = one(graph, promise)
+    assert answer["answer"] == "broken"
+    assert answer["ways"] == [{"path": ["agent", "db"]}, {"path": ["agent", "mail"]}]
+
+    graph["connections"] = [link("agent", "notes", "sends_to"), link("agent", "mail", "sends_to")]
+    answer = one(graph, promise)
+    # Holds only for the parts that are marked, and says so.
+    assert answer["answer"] == "holds"
+    assert answer["relies_on"][0].startswith("Only the parts marked sensitive were taken")
+
+    answer = one(
+        graph, {"kind": "never_reaches", "sources": ["agent"], "targets": {"mark": "way_out"}}
+    )
+    assert answer["answer"] == "broken"
+
+
+def test_a_mark_that_no_part_has_cannot_tell_never_holds() -> None:
+    graph = {"nodes": [part("agent"), part("db", "aws_db_instance")], "connections": []}
+    for promise in [
+        {"kind": "never_reaches", "sources": ["agent"], "targets": {"mark": "sensitive"}},
+        {
+            "kind": "never_carries_out",
+            "sources": ["agent"],
+            "data": {"mark": "sensitive"},
+            "exits": ["db"],
+        },
+    ]:
+        answer = one(graph, promise)
+        assert answer["answer"] == "cannot_tell"
+        assert answer["missing"] == [
+            {
+                "fact": "No part in the design is marked sensitive. Mark the parts that are, or "
+                "name them."
+            }
+        ]
+    # The source itself does not count: a part does not reach itself.
+    graph["nodes"][0]["marks"] = marks("sensitive")
+    promise = {"kind": "never_reaches", "sources": ["agent"], "targets": {"mark": "sensitive"}}
+    assert one(graph, promise)["answer"] == "cannot_tell"
+
+
+def test_a_marked_source_may_be_reached_by_another_source() -> None:
+    graph = {
+        "nodes": [
+            part("a", marks=marks("sensitive")),
+            part("b", marks=marks("sensitive")),
+            part("c"),
+        ],
+        "connections": [link("a", "b", "sends_to")],
+    }
+    promise = {
+        "kind": "never_reaches",
+        "sources": ["a", "b", "c"],
+        "targets": {"mark": "sensitive"},
+    }
+    answer = one(graph, promise)
+    assert answer["answer"] == "broken"
+    assert answer["ways"] == [{"path": ["a", "b"]}]
+
+    graph["connections"] = [link("c", "a", "unknown", "why")]
+    answer = one(graph, promise)
+    assert answer["answer"] == "cannot_tell"
+    assert [item["link_id"] for item in answer["missing"]] == ["why"]
+
+    graph["connections"] = []
+    answer = one(graph, promise)
+    assert answer["answer"] == "holds"
+    assert answer["checked_parts"] == 3
+
+
+def test_guessed_marks_are_counted_as_guessed_facts() -> None:
+    graph = {"nodes": [part("a"), part("b", marks=marks("way_out", status="inferred"))]}
+    answer = one(graph, reach("never_reaches", ["a"], ["b"]))
+    assert answer["answer"] == "holds"
+    assert "1 of 3 facts in the design were guessed" in answer["relies_on"][0]
+
+
+def test_marks_are_checked_like_every_other_fact() -> None:
+    with pytest.raises(ValueError, match="each mark only once"):
+        Graph.model_validate({"nodes": [part("a", marks=marks("way_out", "way_out"))]})
+    with pytest.raises(ValueError):
+        Graph.model_validate({"nodes": [part("a", marks=marks("public"))]})
+    with pytest.raises(ValueError):
+        PromiseRequest.model_validate(
+            {
+                "graph": {"nodes": [part("a"), part("b")]},
+                "promises": [
+                    {
+                        "id": "p",
+                        "kind": "keeps_working",
+                        "parts": {"mark": "sensitive"},
+                        "loss": {"type": "node", "value": "b"},
+                    }
+                ],
+            }
+        )
+    # A design without marks is saved as before.
+    assert "marks" not in Graph.model_validate({"nodes": [part("a")]}).model_dump()["nodes"][0]
+
+
+def test_marks_answer_the_same_on_rest() -> None:
+    graph = {
+        "nodes": [part("agent"), part("db", marks=marks("sensitive"))],
+        "connections": [link("agent", "db")],
+    }
+    promise = {
+        "id": "p",
+        "kind": "never_reaches",
+        "sources": ["agent"],
+        "targets": {"mark": "sensitive"},
+    }
+    response = TestClient(create_app()).post(
+        "/api/promises/check", json={"graph": graph, "promises": [promise]}
+    )
+    assert response.status_code == 200
+    assert response.json()["answers"] == check(graph, promise)
+
+
+def test_the_shortest_witness_is_chosen_by_its_full_length() -> None:
+    # Both ways are longer than an answer shows, so only their full lengths tell them apart.
+    long = [f"a{index}" for index in range(30)]
+    short = [f"b{index}" for index in range(20)]
+    graph = {
+        "nodes": [
+            part("a", marks=marks("sensitive")),
+            part("b", marks=marks("sensitive")),
+            *[part(node_id) for node_id in [*long, *short]],
+            part("x", marks=marks("sensitive")),
+            part("y", marks=marks("sensitive")),
+        ],
+        "connections": [
+            link(source, target, "sends_to")
+            for chain in (["a", *long, "x"], ["b", *short, "y"])
+            for source, target in pairwise(chain)
+        ],
+    }
+    promise = {"kind": "never_reaches", "sources": ["a", "b"], "targets": {"mark": "sensitive"}}
+    answer = one(graph, promise)
+    assert answer["answer"] == "broken"
+    assert answer["ways"][0]["path"][0] == "b"
+    assert answer["ways"][0]["path"][-1] == "y"

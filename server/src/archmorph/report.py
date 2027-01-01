@@ -235,15 +235,25 @@ class _Writer:
 
     def parts(self) -> str:
         rows = []
+        # The marks column appears only when a part has a mark, so older reports stay the same.
+        with_marks = any(node.marks for node in self.graph.nodes)
         for node in self.graph.nodes:
             place = ", ".join([*([node.region] if node.region else []), *node.zones])
+            marks = "; ".join(
+                f"{_MARKS[mark.name]} ({_READ[mark.evidence.status].lower()}"
+                f"{self.sources.cite([mark.evidence.source])})"
+                for mark in node.marks
+            )
+            known = f"{_READ[node.evidence.status]}{self.sources.cite([node.evidence.source])}"
             rows.append(
                 f'<tr><th scope="row">{self.name(node.id)}</th>'
                 f"<td>{_text(_product(node))}</td>"
                 f"<td>{_text(place) if place else 'Not recorded'}</td>"
-                f"<td>{_READ[node.evidence.status]}{self.sources.cite([node.evidence.source])}</td></tr>"
+                + (f"<td>{marks or 'No mark'}</td>" if with_marks else "")
+                + f"<td>{known}</td></tr>"
             )
-        return _table("Every part", ["Part", "Product", "Place", "How we know"], rows)
+        heads = ["Part", "Product", "Place", *(["Marks"] if with_marks else []), "How we know"]
+        return _table("Every part", heads, rows)
 
     def open_parts(self) -> list[tuple[str, str, str]]:
         """Return each part that is open to the internet, with the words and the source."""
@@ -360,6 +370,11 @@ _READ = {
     "inferred": "Worked out",
     "stated": "Stated by a person",
     "proposed": "Proposed",
+}
+_MARKS = {
+    "sensitive": "Sensitive",
+    "open_to_outsiders": "Open to outsiders",
+    "way_out": "Way out",
 }
 _SETTINGS = {
     "inbound_rule": "firewall rules",
