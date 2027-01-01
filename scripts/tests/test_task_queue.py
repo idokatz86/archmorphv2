@@ -210,7 +210,8 @@ def test_sends_the_agent_back_to_the_same_branch(
 def test_a_task_that_needs_protected_files_keeps_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    asked = [issue(body="Fix it. This changes protected files.")]
+    body = "**Agent:** `bug-master`\n\nFix it. This changes protected files."
+    asked = [issue(body=body)]
     touched = replace(PR, files=["evals/new.json"])
     state: dict[str, Any] = {"issues": asked, "notes": [note("t1")], "tasks": [task()]}
 
@@ -226,6 +227,12 @@ def test_a_task_that_needs_protected_files_keeps_them(
     assert "needs you" in ready.run()
     assert not ready.started
     assert "needs-human" in str(ready.writes)
+
+    # CI does not start by itself here, but the review is worth waiting for.
+    early = replace(touched, checks=[], reviewed_heads=set(), pushed_at=NOW)
+    waits = World(monkeypatch, **state, pulls=[early])
+    assert "not reviewed" in waits.run()
+    assert "needs-human" not in str(waits.writes)
 
 
 @pytest.mark.parametrize(

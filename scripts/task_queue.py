@@ -391,8 +391,9 @@ class TaskQueue:
             return self.start(issue, agent, prompt)
 
         allowed = ALLOWED in body.lower()
-        protected = [] if allowed else self.github.protected
-        pause = waiting(pr, protected)
+        pause = waiting(pr, self.github.protected)
+        if allowed and not pause and pr.head not in pr.reviewed_heads:
+            pause = "Copilot has not reviewed the newest commit"
         times = [
             pr.pushed_at,
             last.at if last else None,
@@ -403,7 +404,7 @@ class TaskQueue:
             return f"#{pr.number}: {pause}"
         if pr.open_threads and pr.head in pr.reviewed_heads:
             pr.open_threads = self.settle_comments(pr)
-        reasons = unfinished(pr, protected)
+        reasons = unfinished(pr, [] if allowed else self.github.protected)
         # A timeout may show only here, not in the pull request.
         if task.get("state") in BROKEN_OFF and UNFINISHED not in reasons:
             reasons.append(UNFINISHED)
