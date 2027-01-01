@@ -48,6 +48,13 @@ const blankTitles: Record<Blank, string> = {
   loss: "What is lost?",
 };
 
+const holdsWords: Record<PromiseKind, string> = {
+  never_reaches: "We followed every link and found no way there.",
+  only_with_approval: "We followed every link and found no way there without a person's approval.",
+  never_carries_out: "We followed every link. Nothing that starts it reaches both.",
+  keeps_working: "No part that this needs stops, in any way that we know.",
+};
+
 const sameLoss = (a: Loss | null, b: Loss) => JSON.stringify(a) === JSON.stringify(b);
 
 function Editor({
@@ -96,6 +103,10 @@ function Editor({
     if (next) {
       setError(`Choose a part first: ${blankTitles[next].toLocaleLowerCase()}`);
       onDraft({ ...draft, blank: next });
+      return;
+    }
+    if (!draft.id && promises.length >= maxPromises) {
+      setError(`You have ${maxPromises} promises already. Remove one first.`);
       return;
     }
     const promise = promiseFrom(draft, draft.id ?? newPromiseId(promises));
@@ -282,11 +293,7 @@ function Reason({
   }
   return (
     <>
-      <p>
-        {promise.kind === "keeps_working"
-          ? "No part that this needs stops, in any way that we know."
-          : "We followed every link and found no way."}
-      </p>
+      <p>{holdsWords[promise.kind]}</p>
       {verdict.weakened.length > 0 && (
         <p>Still working, but weaker: {verdict.weakened.map(name).join(", ")}.</p>
       )}

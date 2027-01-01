@@ -127,6 +127,29 @@ test("a promise whose part is gone says so and can get another part or be brough
   expect(screen.getByText("Agent can never reach Other")).toBeTruthy();
 });
 
+test("a promise that was brought back leaves no room for one more", async () => {
+  slowServer();
+  const many = Array.from({ length: 20 }, (_, index) => ({
+    ...promise,
+    id: `p${index}`,
+    targets: [`part ${index}`],
+  }));
+  const graph = graphOf("agent", "data", ...many.flatMap(({ targets }) => targets));
+  await act(async () => {
+    render(<Screen graph={graph} first={many} />);
+  });
+  fireEvent.click(screen.getByRole("button", { name: /reach Part 19$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  fireEvent.click(screen.getByRole("button", { name: "Write another promise" }));
+  fireEvent.click(screen.getByRole("button", { name: "… can never reach …" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bring it back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check this promise" }));
+  expect(screen.getByRole("alert").textContent).toMatch(/Remove one first/);
+});
+
 test("a server that cannot be reached is no answer, and can be asked again", async () => {
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
   render(<Screen graph={graphOf("agent", "data")} />);
