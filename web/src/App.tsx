@@ -50,6 +50,7 @@ import {
   type Cloud,
   download,
   MorphStep,
+  PictureStep,
   ReportStep,
   type RequestState,
   type ShipResult,
@@ -1224,6 +1225,7 @@ export function App() {
                   onReport={runReport}
                   request={requests.report}
                 />
+                <PictureStep ready={!!graph?.nodes.length} name={systemName} />
                 <ShipStep graph={graph} result={ship} onShip={runShip} request={requests.ship} />
               </div>
               {panel === "warnings" && (
