@@ -987,12 +987,17 @@ export function GraphView({
   // those of the open part.
   const hoverId = [pointId, focusId].find((id) => id && visibleIds.has(id));
   const shownId = layout.areas.length && hoverId ? hoverId : openId;
-  // In areas, "runs in" is mostly clear from the picture. Its lines appear with the shown part.
+  // In areas, "runs in" is mostly clear from the picture. Its lines appear with the shown part,
+  // and all of them in the whole view.
   const drawnConnections = layout.areas.length
     ? visibleConnections
         .filter(
           ({ id, kind, source, target }) =>
-            kind !== "placed_in" || hot.has(id) || source === shownId || target === shownId,
+            whole ||
+            kind !== "placed_in" ||
+            hot.has(id) ||
+            source === shownId ||
+            target === shownId,
         )
         // Lines of the shown part are drawn last, so on top of the others.
         .sort(

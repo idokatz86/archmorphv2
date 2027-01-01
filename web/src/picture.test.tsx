@@ -21,6 +21,10 @@ test("the file is named after the system, in any script", () => {
   expect(pictureName("  Web shop: v2 / EU  ")).toBe("Web shop v2 EU.png");
   expect(pictureName("..\\secret\u202e")).toBe("secret.png");
   expect(pictureName("")).toBe("system.png");
+  // A long name is cut between whole characters, not inside an emoji.
+  const long = pictureName(`${"a".repeat(99)}🇮🇱 more`);
+  expect(long).toBe(`${"a".repeat(99)}🇮🇱.png`);
+  expect(long.isWellFormed()).toBe(true);
 });
 
 test("when the picture cannot be made, the person is told what to do", async () => {

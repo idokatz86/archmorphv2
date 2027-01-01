@@ -13,6 +13,8 @@ const maxScale = 4;
 const minScale = 2;
 const margin = 32;
 const background = "#fff";
+/** How long the picture waits for the icons of the parts, in milliseconds. */
+const catalogWait = 10_000;
 
 export type PictureSize = { width: number; height: number; scale: number; reduced: boolean };
 
@@ -37,10 +39,13 @@ export function pictureName(name: string) {
     .replace(/[\p{Cc}\p{Cf}<>:"/\\|?*]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/^\.+|\.+$/g, "")
+    .replace(/^\.+|\.+$/g, "");
+  // Cut between whole characters as people see them, so that no letter or emoji is split.
+  const short = Array.from(new Intl.Segmenter().segment(clean), ({ segment }) => segment)
     .slice(0, 100)
+    .join("")
     .trim();
-  return `${clean || "system"}.png`;
+  return `${short || "system"}.png`;
 }
 
 export class PictureError extends Error {}
@@ -148,8 +153,13 @@ function boundsOf(viewport: HTMLElement) {
  * window, in the light theme, without controls or selection.
  */
 export async function graphPicture(canvas: Element): Promise<{ blob: Blob; size: PictureSize }> {
-  if (canvas.closest(".graph-view")?.querySelector(".catalog-status[data-loading]")) {
-    throw new PictureError("The icons of the parts are still loading. Wait a moment.");
+  // The icons of the parts come with the catalog, so the picture waits for it.
+  const view = canvas.closest(".graph-view");
+  for (let waited = 0; view?.querySelector(".catalog-status[data-loading]"); waited += 100) {
+    if (waited >= catalogWait) {
+      throw new PictureError("The icons of the parts are still loading. Wait a moment.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   const viewport = canvas.querySelector<HTMLElement>(".react-flow__viewport");
   const bounds = viewport && boundsOf(viewport);
