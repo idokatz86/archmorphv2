@@ -301,13 +301,20 @@ def test_limit_message_across_channels(
             assert result.status_code == 429
             assert result.json()["detail"] == LIMIT_MESSAGE
             assert result.headers["Retry-After"] == "18"
-        assert (
-            rest.post(
-                "/api/capture/terraform",
-                json={"files": {"main.tf": 'resource "aws_instance" "vm" {}'}},
-            ).status_code
-            == 200
+        terraform = rest.post(
+            "/api/capture/terraform",
+            json={"files": {"main.tf": 'resource "aws_instance" "vm" {}'}},
         )
+        assert terraform.status_code == 200
+        graph = terraform.json()
+        graph.pop("warnings")
+        node = graph["nodes"][0]["id"]
+        failure = rest.post(
+            "/api/stress/failure",
+            json={"graph": graph, "failure": {"type": "node", "value": node}},
+        )
+        assert failure.status_code == 200
+        assert failure.json()["affected"] == [{"node_id": node, "status": "failed", "path": [node]}]
 
     async def exercise() -> None:
         async with Client(server) as mcp:
