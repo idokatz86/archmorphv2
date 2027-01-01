@@ -451,11 +451,12 @@ def weaknesses(graph: Graph) -> list[str]:
     company = {node.id for node in graph.nodes if node.kind == "archmorph_on_premises"}
     cloud = {node.id for node in graph.nodes if node.provider != "other"}
     # A copy service may need its runtime there, which is no call when the runtime calls it.
-    called = company & {
+    sends = {(k.source, k.target) for k in graph.connections if k.kind == "sends_to"}
+    called = {
         target
         for source in cloud
         for target in calls.get(source, [])
-        if source not in calls.get(target, [])
+        if target in company and ((source, target) in sends or (target, source) not in sends)
     }
     calls_out = any(cloud.intersection(calls.get(source, [])) for source in company)
     unreached = called if calls_out else company

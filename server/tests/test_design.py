@@ -511,6 +511,8 @@ def test_a_runtime_in_the_company_that_calls_the_cloud_needs_no_vpn() -> None:
     called = [w for w in weaknesses(graph(parts, links)) if "nothing in the design connects" in w]
     assert len(called) == 1
     assert "Erp is" in called[0]
+    answer = weaknesses(graph(parts, [*links, ("erp", "needs", "gateway")]))
+    assert called[0] in answer
 
 
 def test_the_model_decides_the_size_first_and_always_asks() -> None:
