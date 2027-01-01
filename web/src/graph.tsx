@@ -87,20 +87,25 @@ export const markIcons: Record<MarkName, LucideIcon> = {
 export const isMarkName = (value: unknown): value is MarkName =>
   markNames.includes(value as MarkName);
 
+// The longest word last, so that on a narrow card the two short ones share the first line.
+const cardOrder: Record<MarkName, number> = { sensitive: 0, way_out: 1, open_to_outsiders: 2 };
+
 /** The marks of a part as words and icons, each said in text. */
 export function PartMarks({ marks, className }: { marks?: Mark[]; className?: string }) {
   if (!marks?.length) return null;
   return (
     <ul className={`part-marks${className ? ` ${className}` : ""}`} aria-label="Marks">
-      {marks.map(({ name, evidence }) => {
-        const Icon = markIcons[name];
-        return (
-          <li key={name} className={`part-mark evidence-${evidence.status}`}>
-            <Icon size={12} aria-hidden="true" focusable="false" />
-            {markWords[name]}
-          </li>
-        );
-      })}
+      {[...marks]
+        .sort((a, b) => cardOrder[a.name] - cardOrder[b.name])
+        .map(({ name, evidence }) => {
+          const Icon = markIcons[name];
+          return (
+            <li key={name} className={`part-mark evidence-${evidence.status}`}>
+              <Icon size={12} aria-hidden="true" focusable="false" />
+              {markWords[name]}
+            </li>
+          );
+        })}
     </ul>
   );
 }

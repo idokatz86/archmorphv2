@@ -854,9 +854,10 @@ test("marks show as words with icons on the card, in its name, the list and the 
   expect(isGraph(graph)).toBe(true);
   const { container } = render(<GraphView graph={graph} />);
   const card = container.querySelector(".graph-node .part-marks");
+  // The longest word goes last, so that short ones share a line on a narrow card.
   expect([...(card?.querySelectorAll("li") ?? [])].map((item) => item.textContent)).toEqual([
-    "Way out",
     "Sensitive",
+    "Way out",
   ]);
   expect(card?.querySelectorAll("svg[aria-hidden='true']")).toHaveLength(2);
   expect(card?.querySelector(".evidence-inferred")?.textContent).toBe("Way out");

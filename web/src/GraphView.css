@@ -815,14 +815,18 @@ p.part-product {
   flex: 0 0 auto;
 }
 
-/* The marks sit on the bottom edge of a card, like the test tag on its top edge. */
+/* The marks sit on the bottom edge of a card, like the test tag on its top edge. Marks that do
+   not fit on one line go on to a second line below the card, so every word stays whole. */
 .graph-node .part-marks {
   position: absolute;
+  top: calc(100% - 11px);
   right: 8px;
-  bottom: -11px;
   left: 8px;
-  flex-wrap: nowrap;
-  overflow: hidden;
+  row-gap: 2px;
+}
+
+.graph-node .part-mark {
+  flex-shrink: 0;
 }
 
 /* A guessed mark is drawn with a dashed edge, as other inferred facts are. */

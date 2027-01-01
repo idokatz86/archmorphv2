@@ -280,7 +280,9 @@ function layoutNodes(
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
-  layout.setGraph({ rankdir: "LR", nodesep: vertical ? 24 : 36, ranksep: 76 });
+  // Two marks or more may take a second line below a narrow card, which needs the wider gap.
+  const twoLines = nodes.some((node) => (node.marks?.length ?? 0) > 1);
+  layout.setGraph({ rankdir: "LR", nodesep: vertical && !twoLines ? 24 : 36, ranksep: 76 });
 
   for (const node of nodes) {
     layout.setNode(layoutIds.get(node.id) as string, { width: nodeWidth, height: nodeHeight });
