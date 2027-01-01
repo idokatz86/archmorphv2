@@ -20,7 +20,14 @@ from archmorph.graph import (
     path_shortened_field,
     region_of,
 )
-from archmorph.stress import Failure, NothingLostError, _zones, azure_zones, failure_causes
+from archmorph.stress import (
+    Failure,
+    NothingLostError,
+    _zones,
+    azure_region,
+    azure_zones,
+    failure_causes,
+)
 from archmorph.traffic import POSSIBLE_RECEIVER_CAPABILITIES
 
 router = APIRouter(prefix="/api/promises", tags=["promises"])
@@ -575,7 +582,10 @@ def _check_keeps_working(
             raise ValueError(
                 f"Promise {promise.id}: part {promise.loss.value} is not in the design."
             )
-        losses = [Failure(type=promise.loss.type, value=value, region=promise.loss.region)]
+        loss = Failure(type=promise.loss.type, value=value, region=promise.loss.region)
+        if loss.type == "zone" and loss.region is None:
+            loss.region = azure_region(graph, loss, location_key(value))
+        losses = [loss]
 
     def run(case: str, loss: Failure, also_lost: set[str]) -> Run:
         key = (case, loss.type, loss.value, loss.region or "")

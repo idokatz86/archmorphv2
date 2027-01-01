@@ -610,6 +610,10 @@ def test_a_zone_cannot_hold_a_part_of_another_region(
     for region, expected in ((away, "holds"), (home, "cannot_tell"), (None, "cannot_tell")):
         graph["nodes"][1]["region"] = region
         assert one(graph, promise)["answer"] == expected, region
+    # The region of an Azure zone may be left out when the design has zones in one region only.
+    promise["loss"].pop("region", None)
+    graph["nodes"][1]["region"] = away
+    assert one(graph, promise)["answer"] == "holds"
 
 
 def test_a_blank_region_of_a_zone_is_refused() -> None:

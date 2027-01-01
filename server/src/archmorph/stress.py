@@ -97,7 +97,7 @@ def azure_zones(graph: Graph) -> set[tuple[str | None, str]]:
     }
 
 
-def _azure_region(graph: Graph, failure: Failure, value: str) -> str | None:
+def azure_region(graph: Graph, failure: Failure, value: str) -> str | None:
     """Return the region of an Azure zone that fails, or None when the zone is not in Azure."""
     zones = azure_zones(graph)
     if not any(zone == value for _, zone in zones):
@@ -140,7 +140,7 @@ def _analyze(
     graph: Graph, failure: Failure, paths: bool, also_lost: Collection[str]
 ) -> tuple[FailureResult, dict[str, str | None]]:
     value = location_key(failure.value)
-    azure_region = _azure_region(graph, failure, value) if failure.type == "zone" else None
+    lost_region = azure_region(graph, failure, value) if failure.type == "zone" else None
 
     failed: set[str] = set()
     degraded: set[str] = set()
@@ -159,9 +159,9 @@ def _analyze(
         elif not (zones := _zones(node)):
             unknown.add(node.id)
         elif value in zones:
-            if azure_region and node.provider == "azure":
+            if lost_region and node.provider == "azure":
                 region = region_of("azure", node.region) if node.region else None
-                if region != azure_region:
+                if region != lost_region:
                     if region is None:
                         unknown.add(node.id)
                     continue
