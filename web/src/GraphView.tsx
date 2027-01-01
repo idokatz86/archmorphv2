@@ -48,8 +48,11 @@ import {
   isGraph,
   type LinkCorrections,
   linkSentence,
+  type Mark,
+  markWords,
   type NodeAnnotation,
   PartIcon,
+  PartMarks,
   PartProduct,
   productOf,
   readable,
@@ -86,6 +89,7 @@ type GraphNodeData = {
   serviceName: string | null;
   dimmed?: boolean;
   annotation?: NodeAnnotation;
+  marks?: Mark[];
 };
 
 type FlowNode = Node<GraphNodeData, "service">;
@@ -147,6 +151,7 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
           </span>
         </span>
       </div>
+      <PartMarks marks={data.marks} />
       {tag && TagIcon ? (
         <span className={`part-tag tag-${tag.tone}`}>
           <TagIcon size={14} aria-hidden="true" focusable="false" />
@@ -178,6 +183,13 @@ function ServiceNode({ data }: NodeProps<FlowNode>) {
 }
 
 const nodeTypes = { service: ServiceNode };
+
+/** The marks of a part for its name on the picture, such as ", sensitive, way out". */
+function marksText(part?: GraphNode) {
+  return (part?.marks ?? [])
+    .map((mark) => `, ${markWords[mark.name].toLocaleLowerCase()}`)
+    .join("");
+}
 
 // On phones, a line between the two columns stays in the gap. A line within one column runs
 // along that column's outer side, each in its own lane, so it never passes behind a card.
@@ -345,6 +357,7 @@ function layoutNodes(
         status: node.evidence.status,
         capability: "other",
         serviceName: null,
+        marks: node.marks,
       },
       ariaLabel: `${readableName(node.name)}, ${readable(node.kind)}, ${capabilityLabels.other}${node.evidence.status === "observed" ? "" : `, ${readable(node.evidence.status)}`}`,
       className: `evidence-${node.evidence.status}`,
@@ -953,7 +966,7 @@ export function GraphView({
               ? !focusPath.path.includes(node.id)
               : !!paths && !annotations[node.id]?.tag,
           },
-          ariaLabel: `${readableName(node.data.name)}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}`,
+          ariaLabel: `${readableName(node.data.name)}, ${subtitle}, ${capabilityLabels[capability]}${node.data.status === "observed" ? "" : `, ${readable(node.data.status)}`}${badge ? `, ${badge.label}` : ""}${marksText(part)}`,
         };
       }),
     [layout, selectedId, annotations, capabilities, paths, focusPath, nodeById],
@@ -1090,6 +1103,19 @@ export function GraphView({
                 : ", location not recorded"}
           </span>
         </p>
+        {!!node.marks?.length && (
+          <>
+            <PartMarks marks={node.marks} className="part-marks-details" />
+            <ul className="part-mark-sources">
+              {node.marks.map((mark) => (
+                <li key={mark.name}>
+                  {markWords[mark.name]}: {evidenceWords[mark.evidence.status]}{" "}
+                  {mark.evidence.source}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         {node.evidence.status === "proposed" && (
           <p className="part-why" dir="auto">
             {node.evidence.source}
@@ -1240,6 +1266,7 @@ export function GraphView({
           const status = [
             annotation?.tag ? tagInfo[annotation.tag].label : "",
             verdictBadges[annotation?.verdict ?? ""]?.label ?? "",
+            ...(node.marks ?? []).map((mark) => markWords[mark.name]),
           ].filter(Boolean);
           return (
             <li key={node.id}>

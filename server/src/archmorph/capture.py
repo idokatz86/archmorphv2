@@ -21,6 +21,7 @@ from archmorph.graph import (
     Node,
     Setting,
     SettingName,
+    guessed_marks,
     limit_message,
     link_id,
 )
@@ -1590,6 +1591,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 region=region,
                 zones=[] if incomplete_zone_list else zones,
                 settings=_settings(kind, block, body, filename),
+                marks=guessed_marks(kind),
                 evidence=Evidence(source=f"{filename}:{block.meta.line}", status="observed"),
             )
         )

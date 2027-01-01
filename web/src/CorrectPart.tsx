@@ -5,6 +5,10 @@ import {
   type Correction,
   catalogProducts,
   type GraphNode,
+  type MarkName,
+  markIcons,
+  markNames,
+  markWords,
   PartIcon,
   productOf,
   readable,
@@ -12,7 +16,7 @@ import {
   writtenEngine,
 } from "./graph";
 
-/** A form to correct the name and the type of a part that was read wrongly. */
+/** A form to correct the name, the type and the marks of a part that was read wrongly. */
 export function CorrectPart({
   node,
   catalog,
@@ -47,6 +51,7 @@ export function CorrectPart({
   // Undefined until the person picks a type, because the list of products may still be loading.
   const [picked, setPicked] = useState<CatalogProduct | null>();
   const chosen = picked === undefined ? read : picked;
+  const [marks, setMarks] = useState<MarkName[]>(() => node.marks?.map((mark) => mark.name) ?? []);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
@@ -81,6 +86,10 @@ export function CorrectPart({
       kind: chosen === read || picked === undefined ? node.kind : (chosen?.kind ?? otherKind),
       provider: chosen?.match.provider ?? node.provider,
       ...(chosen?.engine ? { engine: chosen === read ? recorded : chosen.engine } : {}),
+      // In the order of the list, so that the same marks give the same correction.
+      ...(marks.length || node.marks?.length
+        ? { marks: markNames.filter((mark) => marks.includes(mark)) }
+        : {}),
     });
   }
 
@@ -153,6 +162,42 @@ export function CorrectPart({
               <span>Something else</span>
             </label>
           </li>
+        </ul>
+      </fieldset>
+      <fieldset>
+        <legend>Marks</legend>
+        <p className="correct-hint">
+          Promises can name all parts with a mark. No mark does not mean that a part is safe.
+        </p>
+        <ul className="correct-marks">
+          {markNames.map((mark) => {
+            const Icon = markIcons[mark];
+            const guessed = node.marks?.find(
+              (other) => other.name === mark && other.evidence.status === "inferred",
+            );
+            return (
+              <li key={mark}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={marks.includes(mark)}
+                    onChange={(event) =>
+                      setMarks((current) =>
+                        event.target.checked
+                          ? [...current, mark]
+                          : current.filter((other) => other !== mark),
+                      )
+                    }
+                  />
+                  <Icon size={16} aria-hidden="true" focusable="false" />
+                  <span>
+                    {markWords[mark]}
+                    {guessed && <small> (guessed from the type)</small>}
+                  </span>
+                </label>
+              </li>
+            );
+          })}
         </ul>
       </fieldset>
       <div className="button-row">

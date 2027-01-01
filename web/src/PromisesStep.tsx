@@ -1,20 +1,25 @@
 import { Check, ChevronLeft, ChevronRight, CircleHelp, CircleX, Plus } from "lucide-react";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
-import { namer } from "./answers";
-import type { Catalog, GraphData } from "./graph";
+import { namer, plural } from "./answers";
+import { type Catalog, type GraphData, markIcons, markNames } from "./graph";
 import {
   type Blank,
   blanksOf,
   blankWords,
+  canMark,
+  chooseMark,
   type Draft,
   draftOf,
   emptyBlank,
   gapsOf,
   goneParts,
+  idsOf,
   kinds,
   type Loss,
   lossChoices,
   lossWords,
+  markOf,
+  markPhrases,
   maxPromises,
   newPromiseId,
   type PartBlank,
@@ -97,7 +102,8 @@ function Editor({
   const words = query.trim().toLocaleLowerCase();
   const all = [...graph.nodes].sort((a, b) => name(a.id).localeCompare(name(b.id)));
   const parts = all.filter((node) => name(node.id).toLocaleLowerCase().includes(words));
-  const chosen = blank && blank !== "loss" ? (draft.lists[blank] ?? []) : [];
+  const chosen = blank && blank !== "loss" ? idsOf(draft.lists[blank]) : [];
+  const chosenMark = blank && blank !== "loss" ? markOf(draft.lists[blank]) : undefined;
   const taken = blank && blank !== "loss" ? takenParts(draft, blank) : new Set<string>();
   const next = emptyBlank(draft);
 
@@ -173,6 +179,37 @@ function Editor({
             </ul>
           ) : (
             <p>Click parts in the picture, or choose them here. You can choose more than one.</p>
+          )}
+          {blank && blank !== "loss" && canMark(draft.kind, blank) && (
+            <>
+              <h4 id={`${id}-marks`}>Or all parts with a mark</h4>
+              <ul className="pick-list" aria-labelledby={`${id}-marks`}>
+                {markNames.map((mark) => {
+                  const Icon = markIcons[mark];
+                  const marked = graph.nodes.filter((node) =>
+                    node.marks?.some((other) => other.name === mark),
+                  ).length;
+                  return (
+                    <li key={mark}>
+                      <button
+                        type="button"
+                        aria-pressed={chosenMark === mark}
+                        onClick={() => change(chooseMark(draft, blank, mark))}
+                      >
+                        <Icon size={16} aria-hidden="true" />
+                        <span>
+                          {markPhrases[mark].replace(/^./, (letter) => letter.toLocaleUpperCase())}{" "}
+                          <small>
+                            ({marked} {plural(marked, "part", "parts")} marked now)
+                          </small>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <h4>Or parts</h4>
+            </>
           )}
           {blank === "loss" && <h4>Or a part</h4>}
           {all.length > 12 && (
@@ -384,7 +421,7 @@ export function PromisesStep({
     const gone = new Set(goneParts(promise, graph));
     const next = draftOf(promise);
     for (const [blank, list] of Object.entries(next.lists))
-      next.lists[blank as PartBlank] = list.filter((id) => !gone.has(id));
+      if (Array.isArray(list)) next.lists[blank as PartBlank] = list.filter((id) => !gone.has(id));
     if (next.loss?.type === "node" && gone.has(next.loss.value ?? "")) next.loss = null;
     onDraft({ ...next, blank: emptyBlank(next) ?? blanksOf(next.kind)[0] ?? null });
   }

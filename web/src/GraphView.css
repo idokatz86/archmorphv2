@@ -686,7 +686,7 @@ p.part-product {
   margin: 12px 0;
 }
 
-.correct-part input:not([type="radio"]) {
+.correct-part input:not([type="radio"], [type="checkbox"]) {
   min-height: 44px;
   width: 100%;
   padding: 8px 12px;
@@ -752,6 +752,88 @@ p.part-product {
   min-height: 0;
   margin: 0;
   padding: 0;
+}
+
+.correct-hint {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.correct-marks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.correct-marks label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
+.correct-marks input {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+.correct-marks small {
+  color: var(--color-muted);
+}
+
+.part-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.part-mark {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  height: 20px;
+  padding: 0 5px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline);
+  border-radius: 10px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.part-mark svg {
+  flex: 0 0 auto;
+}
+
+/* The marks sit on the bottom edge of a card, like the test tag on its top edge. */
+.graph-node .part-marks {
+  position: absolute;
+  right: 8px;
+  bottom: -11px;
+  left: 8px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+/* A guessed mark is drawn with a dashed edge, as other inferred facts are. */
+.part-mark.evidence-inferred {
+  border-style: dashed;
+}
+
+.part-mark-sources {
+  margin: 0 0 8px;
+  padding-left: 20px;
+  color: var(--color-muted);
 }
 
 .link-list {

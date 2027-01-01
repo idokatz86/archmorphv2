@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from archmorph.app import create_app
 from archmorph.compromise import LIMITS, analyze_compromise
-from archmorph.graph import Connection, Evidence, Graph, LinkKind, Node
+from archmorph.graph import Connection, Evidence, Graph, LinkKind, Mark, Node
 
 EVIDENCE = Evidence(source="test", status="observed")
 
@@ -208,3 +208,25 @@ def test_design_without_kinds_reaches_every_target_and_nothing_is_possible() -> 
 
     assert [item.node_id for item in result.reachable] == ["front", "subnet"]
     assert result.possible == []
+
+
+def test_marks_make_a_part_sensitive_and_are_reported() -> None:
+    marked = node("notes", "aws_lambda_function").model_copy(
+        update={
+            "marks": [
+                Mark(name="sensitive", evidence=EVIDENCE),
+                Mark(name="way_out", evidence=EVIDENCE),
+            ]
+        }
+    )
+    graph = Graph(
+        nodes=[node("root"), marked, node("other")],
+        connections=[edge("root", "notes"), edge("root", "other")],
+    )
+    result = analyze_compromise(graph, "root").model_dump(mode="json")
+    found = {item["node_id"]: item for item in result["reachable"]}
+    assert found["notes"]["sensitivity"] == "sensitive"
+    assert found["notes"]["marks"] == ["sensitive", "way_out"]
+    # Without marks the answer is as it was.
+    assert "marks" not in found["other"]
+    assert found["other"]["sensitivity"] == "not_sensitive"

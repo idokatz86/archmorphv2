@@ -1,10 +1,16 @@
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from archmorph.catalog import SENSITIVE_CAPABILITIES, lookup_terraform_type
-from archmorph.graph import Graph, follow_requests, parent_path, path_shortened_field
+from archmorph.graph import (
+    Graph,
+    MarkName,
+    follow_requests,
+    parent_path,
+    path_shortened_field,
+)
 
 router = APIRouter(prefix="/api/stress", tags=["stress"])
 
@@ -33,6 +39,12 @@ class ReachableNode(BaseModel):
     sensitivity: Literal["sensitive", "not_sensitive", "unknown"]
     crosses_tool_gateway: bool
     crosses_approval_step: bool
+    marks: list[MarkName] = Field(
+        default_factory=list,
+        exclude_if=lambda marks: not marks,
+        description="The marks of the part. A part marked sensitive is sensitive whatever its "
+        "type. Left out when the part has none.",
+    )
 
 
 class CompromiseResult(BaseModel):
@@ -100,8 +112,12 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
     for target in sorted(parents, key=lambda item: (depths[item], item)):
         path, shortened = parent_path(target, parents)
         capability = lookup_terraform_type(nodes[target].kind)
-        if capability is None:
-            sensitivity: Literal["sensitive", "not_sensitive", "unknown"] = "unknown"
+        marks = [mark.name for mark in nodes[target].marks]
+        sensitivity: Literal["sensitive", "not_sensitive", "unknown"]
+        if "sensitive" in marks:
+            sensitivity = "sensitive"
+        elif capability is None:
+            sensitivity = "unknown"
         elif capability.name in SENSITIVE_CAPABILITIES:
             sensitivity = "sensitive"
         else:
@@ -115,6 +131,7 @@ def analyze_compromise(graph: Graph, node_id: str) -> CompromiseResult:
                 sensitivity=sensitivity,
                 crosses_tool_gateway=crosses_tool_gateway[target],
                 crosses_approval_step=crosses_approval_step[target],
+                marks=marks,
             )
         )
 

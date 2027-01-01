@@ -154,3 +154,22 @@ def test_link_kind_and_its_status_are_checked() -> None:
         Graph.model_validate(data)
     assert "kind" in str(exc.value)
     assert "kind_status" in str(exc.value)
+
+
+def test_only_clear_types_get_a_guessed_mark() -> None:
+    from archmorph.capture import capture_terraform
+
+    graph = capture_terraform(
+        {
+            "main.tf": 'resource "aws_sesv2_email_identity" "mail" {}\n'
+            'resource "azurerm_key_vault" "vault" {}\n'
+            'resource "aws_s3_bucket" "files" {}\n'
+        }
+    )
+    found = {node.id: [(m.name, m.evidence.status) for m in node.marks] for node in graph.nodes}
+    assert found == {
+        "aws_sesv2_email_identity.mail": [("way_out", "inferred")],
+        "azurerm_key_vault.vault": [("sensitive", "inferred")],
+        # No mark never means "not sensitive".
+        "aws_s3_bucket.files": [],
+    }

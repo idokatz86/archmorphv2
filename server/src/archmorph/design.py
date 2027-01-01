@@ -31,7 +31,16 @@ from archmorph.catalog import (
     resolve_terraform_type,
 )
 from archmorph.compromise import AGENT_RUNTIMES, tool_gateways
-from archmorph.graph import HYBRID_LINKS, Connection, Evidence, Graph, Node, Setting, link_id
+from archmorph.graph import (
+    HYBRID_LINKS,
+    Connection,
+    Evidence,
+    Graph,
+    Node,
+    Setting,
+    guessed_marks,
+    link_id,
+)
 from archmorph.morph import product_name, written_engine
 
 router = APIRouter()
@@ -531,6 +540,7 @@ def design_from_answer(
             provider=main_cloud if part.type in AGENT_PARTS else _provider(part.type),
             region=(part.region or "").strip()[:100] or None,
             area=part.area.strip()[:100],
+            marks=guessed_marks(part.type),
             evidence=_proposal(part.reason),
         )
         nodes.append(_with_engine(node, part.engine))

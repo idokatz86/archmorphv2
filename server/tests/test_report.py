@@ -574,3 +574,11 @@ def test_links_that_share_no_part_never_run_on_one_line(areas: bool) -> None:
         for px, py in _points(path):
             for x, y in cards:
                 assert not (x < px < x + 190 and y < py < y + 54), (path, (px, py))
+
+
+def test_marks_are_in_the_report_only_when_a_part_has_one() -> None:
+    assert "Marks" not in page().text
+    text = page(SHOP + 'resource "aws_sesv2_email_identity" "mail" {}\n').text
+    assert "Marks" in text
+    assert "Way out (worked out" in text
+    assert "No mark" in text
