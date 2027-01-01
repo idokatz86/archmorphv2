@@ -57,6 +57,7 @@ const props = {
   graph,
   catalog,
   question: "failure" as const,
+  onPromises: () => {},
   onChoose: noop,
   onBack: noop,
   multiplier: "2",

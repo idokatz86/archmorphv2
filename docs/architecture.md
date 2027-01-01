@@ -83,6 +83,8 @@ Identity and permissions have no kind yet. They need an analysis of their own. U
 - **Holds** in all other cases. It says how many parts and ways were checked, how many facts were guessed, and that links which were not read cannot be checked. A weakened part still works and is listed as weakened.
 - The reach kinds use `follow_requests` and `keeps_working` uses `failure_causes`, the same analysis as `analyze_failure` with the step each part stops because of, so they and their ways follow "What a link means". A second check in the tests tries every way on 1,000 random small designs, and on 1,000 more for `keeps_working` with `needs` and `unknown` links. A third test takes 600 designs and gives each `unknown` link every meaning in turn: "holds" and "broken" must be right for all of them.
 
+In the app, "Test" starts with promises. `web/src/promises.ts` holds the sentences, the fixed rules for ideas and the words for each step; `web/src/usePromises.ts` checks all promises again when the design that is shown changes, marks older answers as old and never uses a late one. A promise is saved with the design by the IDs of its parts, up to 20. When a part is gone, or the design has no such zone, that promise alone has no answer.
+
 ## Layout
 
 | Path | Holds |

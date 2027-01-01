@@ -38,6 +38,7 @@ export function Workspace({
   onVersion,
   warningCount,
   hasDesign = false,
+  brokenPromises = 0,
   onNew,
   onOtherText,
   onOpen,
@@ -59,6 +60,8 @@ export function Workspace({
   warningCount: number;
   /** The app designed this system, so it can say why and change it. */
   hasDesign?: boolean;
+  /** How many promises the design that is shown breaks. */
+  brokenPromises?: number;
   onNew: () => void;
   onOtherText: () => void;
   onOpen: () => void;
@@ -348,6 +351,14 @@ export function Workspace({
         </button>
         <button type="button" aria-pressed={panel === "test"} onClick={() => show("test")}>
           <FlaskConical size={19} aria-hidden="true" /> Test
+          {brokenPromises > 0 && (
+            <span className="dock-broken">
+              <span aria-hidden="true">{brokenPromises}</span>
+              <span className="visually-hidden">
+                , {brokenPromises} broken {brokenPromises === 1 ? "promise" : "promises"}
+              </span>
+            </span>
+          )}
         </button>
         <button type="button" aria-pressed={panel === "compare"} onClick={() => show("compare")}>
           <GitCompare size={19} aria-hidden="true" /> Compare

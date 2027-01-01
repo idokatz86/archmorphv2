@@ -869,7 +869,15 @@ test("on a phone the test sheet lowers and rises by tap, drag and keyboard", asy
   expect(Math.round(await bottom())).toBe(844);
   await raise.click();
   await expect(lower).toHaveAttribute("aria-expanded", "true");
-  await expect.poll(height).toBeGreaterThan(200);
+  // The sheet moves for a moment, so its handle is measured when it stands still.
+  let before = 0;
+  await expect
+    .poll(async () => {
+      const last = before;
+      before = await height();
+      return before > 200 && before === last;
+    })
+    .toBe(true);
 
   const handle = await lower.boundingBox();
   if (!handle) throw new Error("The handle has no bounds");
