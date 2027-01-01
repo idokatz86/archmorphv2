@@ -721,3 +721,52 @@ test("refuses settings the server would refuse", () => {
   expect(isGraph(withSettings(encryption, { ...encryption, value: false }))).toBe(false);
   expect(isGraph(withSettings(...Array.from({ length: 201 }, () => rule)))).toBe(false);
 });
+
+test("in areas, lines follow routes and those of a hovered or focused part stand out", async () => {
+  const part = (id: string, area: string) => ({
+    id,
+    name: id,
+    kind: "aws_lambda_function",
+    provider: "aws",
+    region: null,
+    area,
+    evidence: { source: "wish", status: "proposed" as const },
+  });
+  const link = (source: string, target: string) => ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    kind: "sends_to",
+    evidence: { source: "wish", status: "proposed" as const },
+  });
+  const graph = {
+    nodes: [part("web", "Front"), part("api", "Front"), part("db", "Data"), part("files", "Data")],
+    connections: [link("web", "api"), link("api", "db"), link("api", "files")],
+  } as GraphData;
+  const { container } = render(<GraphView graph={graph} />);
+  await waitFor(() => expect(canvas.edges).toHaveLength(3));
+  expect(canvas.edges.every((edge) => edge.type === "routed")).toBe(true);
+  const opacity = (id: string) => canvas.edges.find((edge) => edge.id === id)?.style?.opacity;
+  expect(opacity("web-api")).toBe(0.5);
+
+  const db = container.querySelector('.react-flow__node[data-id="db"]') as HTMLElement;
+  fireEvent.mouseEnter(db);
+  await waitFor(() => expect(opacity("api-db")).toBeUndefined());
+  expect(opacity("web-api")).toBe(0.25);
+  expect(canvas.edges.at(-1)?.id).toBe("api-db");
+  fireEvent.mouseLeave(db);
+  await waitFor(() => expect(opacity("web-api")).toBe(0.5));
+
+  const web = container.querySelector('.react-flow__node[data-id="web"]') as HTMLElement;
+  fireEvent.focus(web);
+  await waitFor(() => expect(opacity("web-api")).toBeUndefined());
+  expect(opacity("api-db")).toBe(0.25);
+  // The pointer passing over another part does not take the focused part's lines away.
+  fireEvent.mouseEnter(db);
+  await waitFor(() => expect(opacity("api-db")).toBeUndefined());
+  fireEvent.mouseLeave(db);
+  await waitFor(() => expect(opacity("web-api")).toBeUndefined());
+  expect(opacity("api-db")).toBe(0.25);
+  fireEvent.blur(web);
+  await waitFor(() => expect(opacity("api-db")).toBe(0.5));
+});
