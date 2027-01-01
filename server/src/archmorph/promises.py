@@ -333,12 +333,24 @@ def _check_carries_out(graph: Graph, promise: NeverCarriesOut, facts: list[str])
     return answer
 
 
+def _in_another_region(node: Node, loss: Failure) -> bool:
+    """A part without a known zone cannot be in a zone of a region that it is not in."""
+    home = region_of(node.provider, node.region) if node.region else None
+    if node.provider == "azure":
+        lost = region_of("azure", loss.region) if loss.region else None
+    else:
+        lost = region_of(node.provider, loss.value)
+        if lost == location_key(loss.value):  # Not the name of a zone in this cloud.
+            return False
+    return home is not None and lost is not None and home != lost
+
+
 def _location_known(node: Node, loss: Failure) -> bool:
     if loss.type == "zone":
         zones = _zones(node)
         if node.provider == "azure" and not node.region and zones == {location_key(loss.value)}:
             return False
-        return bool(zones)
+        return bool(zones) or _in_another_region(node, loss)
     if loss.type == "region":
         return node.region is not None and region_of(node.provider, node.region) is not None
     return True

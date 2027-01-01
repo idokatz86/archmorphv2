@@ -591,6 +591,27 @@ def test_losing_a_region_that_only_an_unknown_part_may_be_in() -> None:
         one(graph, keeps(["alone"], "region", "us-west-2"))
 
 
+@pytest.mark.parametrize(
+    ("provider", "home", "away", "zones"),
+    [
+        ("aws", "us-east-1", "us-west-2", ["us-east-1a", "us-east-1b"]),
+        ("gcp", "us-central1", "europe-west1", ["us-central1-a", "us-central1-b"]),
+        ("azure", "westeurope", "northeurope", ["1", "2"]),
+    ],
+)
+def test_a_zone_cannot_hold_a_part_of_another_region(
+    provider: str, home: str, away: str, zones: list[str]
+) -> None:
+    app = part("app", "app", provider, region=home, zones=zones)
+    graph = {"nodes": [app, part("dep", "app", provider)], "connections": [link("app", "dep")]}
+    promise = keeps(["app"], "zone", zones[0])
+    if provider == "azure":
+        promise["loss"]["region"] = home
+    for region, expected in ((away, "holds"), (home, "cannot_tell"), (None, "cannot_tell")):
+        graph["nodes"][1]["region"] = region
+        assert one(graph, promise)["answer"] == expected, region
+
+
 def test_a_blank_region_of_a_zone_is_refused() -> None:
     nodes = [
         part(name, "azurerm_linux_virtual_machine", "azure", region=name, zones=["1"])
