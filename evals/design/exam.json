@@ -1,92 +1,162 @@
 {
-  "hybrid-dns-aws": {
-    "text": "aws vpc apps cant look up our internal names at the datacenter. PCs there need to resolve our AWS private names too",
+  "case-02": {
+    "text": "can we put a lil agent on aws to compare maintenance quotes? runs can take half an hour. user closes the tab and next shift should see where it got to, even if the worker restarted",
     "needs": {
-      "hybrid DNS forwarding endpoints": [
-        "aws_route53_resolver_endpoint"
+      "agent runner": [
+        "aws_bedrockagentcore_agent_runtime", "aws_bedrockagent_agent", "archmorph_agent_runtime",
+        "aws_lambda_function", "aws_ecs_service", "aws_ecs_task_definition", "aws_batch_job_definition",
+        "aws_apprunner_service", "aws_eks_cluster", "aws_instance"
       ],
-      "private network path": [
-        "aws_vpn_connection",
-        "aws_dx_connection",
-        "aws_dx_transit_virtual_interface"
-      ],
-      "data centre network": [
-        "archmorph_on_premises"
-      ],
-      "rule that forwards data centre names": [
-        "aws_route53_resolver_rule"
+      "durable job status and progress": [
+        "aws_dynamodb_table", "aws_s3_bucket", "aws_db_instance", "aws_rds_cluster", "aws_docdb_cluster",
+        "aws_sfn_state_machine", "aws_bedrockagentcore_memory", "archmorph_memory", "aws_efs_file_system",
+        "aws_lambda_function"
       ]
     },
-    "avoid": [
-      "aws_cloudfront_distribution",
-      "aws_globalaccelerator_accelerator",
-      "aws_internet_gateway"
-    ],
-    "most": 12,
-    "why": "Inbound and outbound Resolver endpoints serve opposite query directions and rely on private connectivity between the VPC and the data centre: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver.html"
+    "avoid": [],
+    "most": 7,
+    "smallest": ["Start and status interface", "Async agent worker", "Quote input store", "Durable job status and results", "Staff access or execution identity"],
+    "why": "AgentCore Runtime supports asynchronous work that returns before the result; runtime sessions have limits, so use state that survives a worker restart. Checkpointed Lambda durable executions are another option: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-long-run.html https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html",
+    "check_by_hand": "The agent works through the submitted quotes and the caller gets a job reference promptly. Another authorized shift can retrieve useful progress and results. A restart does not erase checkpoints or silently start duplicate work. Check timeout and a failed-job path; ordinary Lambda invocations, session memory, attachments, or health pings alone do not satisfy durable job state."
   },
-  "nightly-csv-aws": {
-    "text": "aws, once a night make a totals csv from the csvs in s3 and drop it back there. cheap pls nothing running all day",
+  "case-03": {
+    "text": "our domain's already in AWS route53. customers got fake invoices that look like ours. can we tell mail services to reject the fakes? don't move our mail provider",
     "needs": {
-      "schedule": [
-        "aws_scheduler_schedule",
-        "aws_cloudwatch_event_rule"
-      ],
-      "on-demand compute": [
-        "aws_lambda_function",
-        "aws_glue_job",
-        "aws_batch_job_definition",
-        "aws_athena_workgroup"
-      ],
-      "CSV storage": [
-        "aws_s3_bucket"
-      ]
+      "domain authentication DNS": ["aws_route53_record"]
     },
-    "avoid": [
-      "aws_instance",
-      "aws_eks_cluster",
-      "aws_db_instance",
-      "aws_redshift_cluster"
-    ],
-    "most": 9,
-    "why": "A timer can invoke a pay-for-use target for the nightly work without keeping a worker running all day: https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html",
+    "embedded": {
+      "domain authentication DNS": {
+        "aws_route53_zone": "\\b(?:add(?:s|ed)?|publish(?:es|ed)?|creat(?:e|es|ed)|set(?:s)?|updat(?:e|es|ed)|host(?:s|ed)?)\\b[^!?;\\n]{0,100}(?:\\b_?dmarc\\b[^!?;\\n]{0,50}\\b(?:TXT|records?)\\b|\\b(?:TXT|records?)\\b[^!?;\\n]{0,50}\\b_?dmarc\\b)"
+      }
+    },
+    "avoid": [],
+    "most": 4,
+    "smallest": ["Existing Route 53 DNS with mail authentication records", "Existing mail sender"],
+    "why": "DMARC operates on alignment with SPF or DKIM and publishes a DNS policy that receiving providers can enforce: https://docs.aws.amazon.com/ses/latest/dg/send-email-authentication-dmarc.html https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/ResourceRecordTypes.html",
+    "check_by_hand": "Inventory legitimate senders and align their SPF or DKIM, then stage enforcement based on reports before setting reject. Keep the existing provider and MX records; do not claim this stops display-name or lookalike-domain spoofing."
+  },
+  "case-05": {
+    "text": "our drawing files are on windows shares at our company datacentre and one branch. want one shared copy in Azure but keep the same local windows shares, taking up less disk at both sites",
+    "needs": {
+      "local Windows servers": ["archmorph_on_premises"],
+      "Azure Files sync target": ["azurerm_storage_share", "azurerm_storage_account"]
+    },
+    "avoid": ["azurerm_managed_disk", "azurerm_storage_container"],
+    "most": 6,
+    "smallest": ["Data-centre file server", "Branch file server", "File Sync service and sync group", "Azure file share"],
+    "why": "Azure File Sync keeps Windows shares serving locally, synchronizes through one cloud file share, and can tier cold local data to that share: https://learn.microsoft.com/en-us/azure/storage/file-sync/file-sync-introduction",
+    "check_by_hand": "Both locations are registered endpoints in the same sync group; each can tier and recall files. A generic storage account only counts if it provides an Azure file share for File Sync. Clarify simultaneous editing and WAN loss; do not promise a distributed file lock.",
     "changes": [
       {
-        "change": "Email finance if the report job fails. Keep the nightly schedule, the CSV job and the S3 storage.",
+        "change": "if drawings get overwritten we need to get yesterday's version back, even after the bad file synced to both sites. keep daily recovery points for 30 days.",
         "needs": {
-          "email notification": [
-            "aws_sns_topic_subscription",
-            "aws_ses_domain_identity",
-            "aws_sesv2_email_identity"
-          ]
+          "independent daily file recovery points": ["azurerm_recovery_services_vault", "azurerm_storage_share", "azurerm_storage_account", "azurerm_logic_app_standard", "azurerm_logic_app_workflow", "azurerm_function_app_flex_consumption", "azurerm_linux_function_app", "azurerm_windows_function_app"]
         },
-        "check_by_hand": "A failed job reaches an email address of finance. A sender identity alone, or a subscription that is not email, does not.",
-        "most": 11
+        "avoid": [],
+        "most": 7,
+        "smallest": ["Data-centre file server", "Branch file server", "File Sync service and sync group", "Azure file share", "Daily backup and restore policy"],
+        "why": "Azure Files backup supports snapshot and vaulted recovery points independent of the live synchronized files: https://learn.microsoft.com/en-us/azure/backup/azure-file-share-backup-overview",
+        "check_by_hand": "Verify independent daily recovery points with 30 days' retention and a safe single-file recovery test. Live sync and share soft delete alone do not cover an overwritten file. If a job manages share snapshots instead of a vault, verify retention and restore explicitly."
       }
     ]
   },
-  "sensor-replay-aws": {
-    "text": "aws for sensor readings. two teams read the same feed at their own pace, keep the raw readings in s3 too. no warehouse yet",
+  "case-06": {
+    "text": "azure blobs: the temp exports pile up in exports/tmp/. delete those after 14 days pls, leave everything else. i don't want a cleanup app to look after",
     "needs": {
-      "replayable stream with independent consumers": [
-        "aws_kinesis_stream",
-        "aws_msk_cluster",
-        "aws_msk_serverless_cluster"
+      "blob lifecycle policy host": ["azurerm_storage_account", "azurerm_storage_container"]
+    },
+    "avoid": ["azurerm_linux_function_app", "azurerm_windows_function_app", "azurerm_function_app_flex_consumption", "azurerm_logic_app_standard", "azurerm_logic_app_workflow", "azurerm_container_app"],
+    "most": 3,
+    "smallest": ["Existing blob storage with filtered lifecycle rule"],
+    "why": "Azure Storage lifecycle policies delete objects by age and can limit rules to selected containers and prefixes without custom compute: https://learn.microsoft.com/en-us/azure/storage/blobs/lifecycle-management-overview",
+    "check_by_hand": "Use a native lifecycle delete rule scoped to the exact container and prefix, with the intended age clock and version/snapshot behavior explained. Other objects are unaffected; policy processing is not an exact-time guarantee."
+  },
+  "case-07": {
+    "text": "יש לנו קבצי אקסל מהספקים. רוצים סוכן ב-Azure שיעשה מהם חישובים ויחזיר גרף. שיעבוד על הקובץ ששולחים לו ולא יריץ קוד על השרת הרגיל שלנו",
+    "script": "[\\u0590-\\u05ff]",
+    "needs": {
+      "agent hosting": [
+        "azurerm_cognitive_account", "azurerm_cognitive_account_project", "archmorph_agent_runtime",
+        "azurerm_container_app", "azurerm_linux_web_app", "azurerm_windows_web_app",
+        "azurerm_linux_function_app", "azurerm_windows_function_app", "azurerm_function_app_flex_consumption"
       ],
-      "delivery to the archive": [
-        "aws_kinesis_firehose_delivery_stream",
-        "aws_lambda_function",
-        "aws_glue_job"
-      ],
-      "raw S3 archive": [
-        "aws_s3_bucket"
+      "isolated calculation": [
+        "archmorph_code_execution", "azurerm_cognitive_account", "azurerm_cognitive_account_project",
+        "azurerm_container_app", "azurerm_container_app_environment", "azurerm_container_group", "azurerm_machine_learning_workspace"
       ]
     },
+    "avoid": [],
+    "most": 6,
+    "smallest": ["Agent and model", "Isolated code interpreter", "Session-scoped upload and output", "User access"],
+    "why": "Foundry Code Interpreter can execute Python in a sandbox, analyze uploaded files, and produce downloadable charts: https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/code-interpreter",
+    "check_by_hand": "The tool computes from the correct upload and returns a real chart, not estimates from prompting. Verify Excel support or an explicit conversion step, per-user isolation, restricted tool privileges and a sandbox separate from the regular server. Foundry or Container Apps alone does not prove isolation."
+  },
+  "case-08": {
+    "text": "partner needs 1 outbound IP to allowlist. our existing azure container app calls them, don't need them to call us or redo the app",
+    "needs": {
+      "existing Container Apps workload or environment": ["azurerm_container_app", "azurerm_container_app_environment"],
+      "fixed source NAT": ["azurerm_nat_gateway", "azurerm_firewall", "azurerm_linux_virtual_machine", "archmorph_on_premises"]
+    },
+    "avoid": [],
+    "most": 7,
+    "smallest": ["Existing Container App", "Workload-profiles environment", "Environment VNet and subnet", "NAT Gateway", "Single static public IP"],
+    "why": "A VNet-integrated workload-profiles environment supports NAT Gateway and route-based egress; the legacy consumption-only environment doesn't: https://learn.microsoft.com/en-us/azure/container-apps/networking https://learn.microsoft.com/en-us/azure/nat-gateway/nat-overview",
+    "check_by_hand": "Traffic from all app replicas actually exits through one stable source IP, including scaling and revisions. Legacy environment incompatibility is handled if relevant. A public ingress IP or an external partner is not a fixed egress device. Don't add inbound access."
+  },
+  "case-09": {
+    "text": "GCP existing artifact registry. our github action needs to push images. security says no json keys, and only builds from our main branch can write",
+    "needs": {
+      "short-lived CI credentials": ["google_iam_workload_identity_pool_provider", "google_service_account"],
+      "image repository": ["google_artifact_registry_repository"]
+    },
+    "embedded": {
+      "short-lived CI credentials": {
+        "archmorph_external": "^(?=.*\\bGitHub\\b)(?=.*\\b(?:Google Cloud|GCP|Google credentials)\\b).*?(?:\\b(?:configur(?:e|es|ed)|us(?:e|es|ing)|authenticat(?:e|es))\\b[^.!?;\\n]{0,90}\\b(?:Workload Identity Federation|workload identity pool provider)\\b[^.!?;\\n]{0,100}\\b(?:OIDC|short[- ]lived)\\b|\\bexchang(?:e|es|ing)\\b[^.!?;\\n]{0,50}\\bOIDC\\b[^.!?;\\n]{0,90}\\b(?:Workload Identity Federation|workload identity pool provider)\\b)"
+      }
+    },
+    "avoid": [],
+    "most": 5,
+    "smallest": ["GitHub Actions", "OIDC provider and branch condition", "Existing Artifact Registry repo"],
+    "why": "Workload Identity Federation exchanges CI OIDC tokens for short-lived credentials with direct access or impersonation. An already-isolated self-hosted runner on Google Cloud can instead use an attached service account without distributing keys: https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines https://docs.cloud.google.com/iam/docs/best-practices-service-accounts",
+    "check_by_hand": "For federation verify there is a Google Cloud pool and provider, even if shown in the CI note, and bind the issuer, audience, trusted repository identity and main-branch ref. For an attached identity verify who can run on that runner, including via changes to workflows. Other repos, branches and untrusted forks cannot obtain write access. Scope access to the existing repository; no service-account key material is issued or stored."
+  },
+  "case-10": {
+    "text": "we have a public status url already. gcp please, just email ops if it fails for a few min. can't deploy code to the site",
+    "needs": {
+      "uptime checking and alerting": [
+        "google_monitoring_alert_policy", "google_cloud_run_service",
+        "google_cloud_run_v2_service", "google_cloudfunctions_function", "google_cloudfunctions2_function",
+        "google_workflows_workflow"
+      ]
+    },
+    "avoid": ["google_container_cluster", "google_compute_instance"],
+    "most": 5,
+    "smallest": ["Existing public URL", "External HTTPS check and alert rule", "Ops email channel"],
+    "why": "Cloud Monitoring can check an existing public URL periodically and attach a notification policy without changes to the application: https://docs.cloud.google.com/monitoring/uptime-checks",
+    "check_by_hand": "An external HTTPS probe tests the actual URL and expected response. A sustained failure pages ops by email; a single transient error need not. A dashboard or the monitored URL by itself does not check or notify."
+  },
+  "case-11": {
+    "text": "יש לנו פוסטגרס ב-Cloud SQL ב-GCP. מישהו מחק טבלה אתמול. להבא רוצים לשחזר לדקה לפני המחיקה בלי לדרוס את מה שרץ עכשיו",
+    "script": "[\\u0590-\\u05ff]",
+    "needs": {
+      "existing Cloud SQL PostgreSQL and recovery target": ["google_sql_database_instance", "google_sql_database"]
+    },
+    "avoid": ["google_alloydb_cluster", "google_spanner_instance"],
+    "most": 4,
+    "smallest": ["Existing Cloud SQL instance with PITR enabled", "Temporary recovered instance"],
+    "why": "Cloud SQL PostgreSQL point-in-time recovery always creates a new instance, even when the source still exists: https://docs.cloud.google.com/sql/docs/postgres/backup-recovery/pitr",
+    "check_by_hand": "Enable and retain the needed history, recover to the desired time on a separate instance, and validate/extract the table without overwriting the live database. Backup snapshots alone are not minute-level recovery. Do not promise yesterday's deletion is recoverable unless the history already exists."
+  },
+  "case-12": {
+    "text": "we keep getting calls about bad wifi in the shop. someone said put it in the cloud? not sure where to start",
+    "needs": {},
     "avoid": [
-      "aws_redshift_cluster",
-      "aws_emr_cluster"
+      "aws_eks_cluster", "azurerm_kubernetes_cluster", "google_container_cluster",
+      "aws_vpn_connection", "azurerm_virtual_network_gateway", "google_compute_interconnect"
     ],
-    "most": 10,
-    "why": "A retained event stream lets separate consumers read the same records independently while a delivery consumer writes a longer-lived copy to S3: https://docs.aws.amazon.com/streams/latest/dev/introduction.html"
+    "most": 2,
+    "smallest": [],
+    "why": "Start with the problem and evidence before selecting a workload architecture; a cloud architecture review is a conversation about trade-offs, not a prescription to deploy: https://docs.aws.amazon.com/wellarchitected/latest/framework/framework.html",
+    "check_by_hand": "Clarify whether this is local coverage, internet access, or a specific app (and what fails, where, and when). Do not imply a cloud deployment fixes local Wi-Fi. No production cloud choice is required."
   }
 }
