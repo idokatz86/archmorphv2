@@ -27,6 +27,7 @@ from archmorph.stress import (
     azure_region,
     azure_zones,
     failure_causes,
+    home_region,
 )
 from archmorph.traffic import POSSIBLE_RECEIVER_CAPABILITIES
 
@@ -342,7 +343,7 @@ def _check_carries_out(graph: Graph, promise: NeverCarriesOut, facts: list[str])
 
 def _in_another_region(node: Node, loss: Failure) -> bool:
     """A part without a known zone cannot be in a zone of a region that it is not in."""
-    home = region_of(node.provider, node.region) if node.region else None
+    home = home_region(node)
     if node.provider == "azure":
         lost = region_of("azure", loss.region) if loss.region else None
     else:
@@ -359,7 +360,7 @@ def _location_known(node: Node, loss: Failure) -> bool:
             return False
         return bool(zones) or _in_another_region(node, loss)
     if loss.type == "region":
-        return node.region is not None and region_of(node.provider, node.region) is not None
+        return home_region(node) is not None
     return True
 
 

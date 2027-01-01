@@ -616,6 +616,20 @@ def test_a_zone_cannot_hold_a_part_of_another_region(
     assert one(graph, promise)["answer"] == "holds"
 
 
+@pytest.mark.parametrize(
+    ("provider", "zone", "home", "away"),
+    [
+        ("aws", "us-east-1a", "us-east-1", "us-west-2"),
+        ("gcp", "us-central1-a", "us-central1", "europe-west1"),
+    ],
+)
+def test_a_zone_name_tells_the_region(provider: str, zone: str, home: str, away: str) -> None:
+    there = part("there", "app", provider, region=away)
+    graph = {"nodes": [part("app", "app", provider, zones=[zone]), there], "connections": []}
+    assert one(graph, keeps(["app"], "region", home))["answer"] == "broken"
+    assert one(graph, keeps(["app"], "region", away))["answer"] == "holds"
+
+
 def test_a_blank_region_of_a_zone_is_refused() -> None:
     nodes = [
         part(name, "azurerm_linux_virtual_machine", "azure", region=name, zones=["1"])

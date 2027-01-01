@@ -87,6 +87,17 @@ def _zones(node: Node) -> set[str]:
     return zones
 
 
+def home_region(node: Node) -> str | None:
+    """Return the region of a part, also when only its AWS or Google Cloud zones are known."""
+    if node.region:
+        return region_of(node.provider, node.region)
+    if node.provider not in {"aws", "gcp"}:
+        return None
+    regions = {region_of(node.provider, zone) for zone in _zones(node)}
+    region = regions.pop() if len(regions) == 1 else None
+    return None if region in _zones(node) else region
+
+
 def azure_zones(graph: Graph) -> set[tuple[str | None, str]]:
     """Return the region and number of each Azure zone; the region is None when not known."""
     return {
@@ -151,7 +162,7 @@ def _analyze(
             if node.id == failure.value:
                 failed.add(node.id)
         elif failure.type == "region":
-            region = region_of(node.provider, node.region) if node.region else None
+            region = home_region(node)
             if region is None:
                 unknown.add(node.id)
             elif value in {region, location_key(node.region or "")}:
