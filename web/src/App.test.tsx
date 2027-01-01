@@ -1379,3 +1379,54 @@ test("going back keeps the last 10 changes and drops the oldest", async () => {
   await waitFor(() => expect(screen.queryByRole("button", { name: /Go back/ })).toBeNull());
   expect(screen.queryByText("Undo: Change 1")).toBeNull();
 });
+
+test("the report of a proposed design carries its notes, and that of a file does not", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const notes = {
+    title: "Shop",
+    summary: "A shop.",
+    assumptions: ["One region."],
+    questions: [{ question: "Which database?", options: ["SQL", "Cosmos"], chosen: "SQL" }],
+  };
+  const nodes = [
+    {
+      id: "web",
+      name: "web",
+      kind: "azurerm_linux_web_app",
+      provider: "azure",
+      area: "Front",
+      evidence: { source: "It serves the shop.", status: "proposed" },
+    },
+  ];
+  const ok = (data: unknown) => ({ ok: true, headers: new Headers(), json: async () => data });
+  const fetchMock = vi.fn(async (path: string) => {
+    if (path === "/api/report") return ok({ name: "decision-report.html", html: "<p>x</p>" });
+    const design = path === "/api/design" ? { design: notes } : {};
+    return ok({ nodes, connections: [], warnings: [], ...design });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const reportBody = async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Download the report" }));
+    await screen.findByText(/The report was downloaded/);
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    const [, init] = calls.filter(([path]) => path === "/api/report").at(-1) ?? [];
+    return JSON.parse(String(init?.body));
+  };
+
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: "Build a shop" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Design it" }));
+  await screen.findByRole("heading", { name: "Shop" });
+  expect((await reportBody()).notes).toEqual(notes);
+
+  cleanup();
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  await screen.findByTestId("rf__node-web");
+  expect(await reportBody()).not.toHaveProperty("notes");
+});

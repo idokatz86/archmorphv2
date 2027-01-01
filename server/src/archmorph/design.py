@@ -31,7 +31,7 @@ from archmorph.catalog import (
     resolve_terraform_type,
 )
 from archmorph.compromise import AGENT_RUNTIMES, tool_gateways
-from archmorph.graph import Connection, Evidence, Graph, Node, Setting, link_id
+from archmorph.graph import HYBRID_LINKS, Connection, Evidence, Graph, Node, Setting, link_id
 from archmorph.morph import product_name, written_engine
 
 router = APIRouter()
@@ -51,31 +51,6 @@ _CLOUD_WORDS: dict[Cloud, str] = {
 }
 _CLOUD_NAMES: dict[Cloud, str] = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}
 
-# Parts that connect a cloud to the company's data centre, or a hub that may carry that link.
-HYBRID_LINKS = frozenset(
-    {
-        "aws_customer_gateway",
-        "aws_dx_connection",
-        "aws_dx_gateway",
-        "aws_dx_transit_virtual_interface",
-        "aws_ec2_transit_gateway",
-        "aws_ec2_transit_gateway_vpc_attachment",
-        "aws_vpn_connection",
-        "aws_vpn_gateway",
-        "azurerm_express_route_circuit",
-        "azurerm_local_network_gateway",
-        "azurerm_virtual_network_gateway",
-        "azurerm_virtual_network_gateway_connection",
-        "google_compute_ha_vpn_gateway",
-        "google_compute_interconnect",
-        "google_compute_interconnect_attachment",
-        "google_compute_router",
-        "google_compute_vpn_gateway",
-        "google_compute_vpn_tunnel",
-        "google_network_connectivity_hub",
-        "google_network_connectivity_spoke",
-    }
-)
 DATABASE_CAPABILITIES = frozenset({"postgresql_database", "key_value_database", "data_warehouse"})
 # Databases without a capability. A Cosmos DB account is left out: in the agent platform of Azure
 # it holds the agents' own conversations, so it is no tool.
@@ -113,10 +88,20 @@ PROMPT = """You are a senior cloud architect. Design the system that the person 
 What a good design is:
 - Complete enough to discuss with an architect tomorrow: every wish in the request has at least one
   part that fulfils it, and every part is there for a reason that you can say in one sentence.
-- As small as that allows: 6 to 14 parts for one app, 14 to 22 for a platform, and more than 26 only
-  when the person asks for detail. Show one part for things that repeat, such as "Private
+- As small as that allows: 4 to 9 parts for one job or one simple app, 8 to 13 when it also has an
+  AI agent, a link to a data centre or a strict rule, 14 to 22 for a platform that many teams
+  share, and more than 26 only when the person asks for detail. Before you answer, remove each part
+  that the request would not miss, and say in the assumptions what to add before real use. Put
+  what belongs to one part, such as its identity, its keys, its image registry or its plan, in the
+  reason of that part, unless the request is about it. Show a database or a queue as one
+  part, without a second part for its server, namespace or table. An AI agent is the exception:
+  always show its own identity. Show one part for things that repeat, such as "Private
   endpoints". Leave out alerts, tags, route tables, address ranges, public addresses and role
-  assignments.
+  assignments. What the person asks for always wins: when they want an alert, an email or any
+  other thing of this list, show a part for it, also in a change of the current design.
+- Honest about a vague request: when it does not say what the system must do, do not guess a whole
+  system. Show at most 3 parts, say in the summary that this is only a start, and ask what people
+  want to do with it, who uses it and which data it keeps.
 - Worth its price: in the building blocks, "always" parts belong to the pattern, "production" parts
   only when this request needs them, "if_asked" parts only when asked. A network firewall costs more
   than a small app: use it for a link to a data centre, for many teams or for strict rules, and
@@ -126,7 +111,8 @@ What a good design is:
   service once.
 - Real: use the types in the list below. Use the building blocks below when they fit the request.
   They are newer than what you remember, so they win when they disagree with you. Follow their
-  rules.
+  rules and their choice of services. Only for size they do not win: where a block lists a plan, an
+  identity or a database server as a part of its own, what is said above about one part counts.
 - Safe by default: no public access to data, one identity for each workload, secrets in a vault,
   logs and traces in one place. Agents reach company systems through a gateway, never directly.
 - For something in the company's own building or data centre use archmorph_on_premises. Show the
@@ -152,6 +138,8 @@ How to write it:
   "placed_in" when the source runs inside the target, such as a subnet. Follow the
   direction of the request. Link every part. Do not link everything to monitoring or to private
   endpoints; one link from the main part is enough. A link needs a reason of a few words.
+- A request to another place needs links for its whole way, each from one stop to the next: from the
+  app or gateway to the VPN gateway, on to its connection, and on to the company side.
 - title: 2 to 6 words. summary: two or three plain sentences that say how it works, for a manager.
 - assumptions: what you decided for the person because they did not say it. At most 6, short.
 - questions: what would really change this design. At most 4, each with 2 to 4 short options.

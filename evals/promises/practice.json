@@ -1,0 +1,162 @@
+[
+  {
+    "name": "aws invoice agent", "cloud": "aws",
+    "nodes": {"agent":{"kind":"archmorph_agent_runtime"},"approval":{},"invoice":{},"exit":{},"relay":{},"vault":{},"worker":{},"ledger":{},"audit":{},"keys":{},"signer":{},"clock":{},"meter":{}},
+    "links": [["agent","needs","approval"],["approval","needs","invoice"],["agent","sends_to","relay"],["relay","sends_to","invoice"],["relay","unknown","exit"],["invoice","placed_in","vault"],["worker","needs","ledger"],["ledger","needs","audit"],["audit","needs","keys"],["keys","needs","signer"],["signer","needs","clock"],["clock","needs","meter"]],
+    "checks": [
+      {"promise":{"kind":"only_with_approval","source":"agent","target":"invoice","approval":"approval"},"answer":{"status":"broken","paths":[["agent","relay","invoice"]],"reason":"The two-hop route through relay bypasses approval."}},
+      {"promise":{"kind":"never_carries_out","source":"agent","data":"invoice","exit":"exit"},"answer":{"status":"cannot_tell","missing":[["relay","exit"]],"reason":"Whether relay can send to exit is unknown."}},
+      {"promise":{"kind":"never_reaches","source":"agent","target":"vault"},"answer":{"status":"holds","reason":"The only incoming link to vault is a placement, not a route."}}
+    ]
+  },
+  {
+    "name": "aws dispatch loop", "cloud": "aws",
+    "nodes": {"dispatch":{},"route":{},"retry":{},"plan":{},"worker":{},"queue":{"kind":"aws_sqs_queue"},"ops":{},"audit":{},"clock":{},"index":{},"quota":{},"shard":{},"reader":{}},
+    "links": [["dispatch","needs","route"],["route","sends_to","retry"],["retry","needs","dispatch"],["route","unknown","plan"],["queue","sends_to","worker"],["ops","needs","audit"],["audit","needs","clock"],["index","needs","quota"],["quota","needs","shard"],["reader","needs","index"]],
+    "checks": [
+      {"promise":{"kind":"keeps_working","target":"queue","failure":{"type":"node","value":"worker"}},"answer":{"status":"holds","reason":"Queue retains messages after its only receiver stops."}},
+      {"promise":{"kind":"never_reaches","source":"dispatch","target":"plan"},"answer":{"status":"cannot_tell","missing":[["route","plan"]],"reason":"The dispatch loop can reach plan only if route's unknown link carries requests."}},
+      {"promise":{"kind":"never_reaches","source":"dispatch","target":"retry"},"answer":{"status":"broken","paths":[["dispatch","route","retry"]],"reason":"Dispatch reaches retry in two hops through route despite the cycle."}}
+    ]
+  },
+  {
+    "name": "aws split dashboard", "cloud": "aws",
+    "nodes": {"front":{"kind":"aws_lb","zones":["us-east-1a","us-east-1b"]},"blue":{"zones":["us-east-1a"]},"green":{"zones":["us-east-1b"]},"config":{"zones":["us-east-1a"]},"export":{"zones":["us-east-1b"]},"cache":{},"worker":{},"probe":{},"sink":{},"index":{},"log":{},"rules":{},"batch":{}},
+    "links": [["front","sends_to","blue"],["front","sends_to","green"],["green","needs","config"],["export","needs","cache"],["worker","sends_to","probe"],["probe","sends_to","sink"],["index","needs","log"],["log","needs","rules"],["batch","needs","index"]],
+    "checks": [
+      {"promise":{"kind":"keeps_working","target":"front","failure":{"type":"zone","value":"us-east-1a"}},"answer":{"status":"broken","paths":[["front","blue"]],"reason":"Blue is in the lost zone and green also fails because its hidden dependency config is there, so the shortest failure trace goes through blue."}},
+      {"promise":{"kind":"keeps_working","target":"export","failure":{"type":"zone","value":"us-east-1a"}},"answer":{"status":"cannot_tell","missing":[["cache","zone"]],"reason":"Export needs cache and its zone has not been recorded."}},
+      {"promise":{"kind":"keeps_working","target":"front","failure":{"type":"zone","value":"us-east-1b"}},"answer":{"status":"holds","reason":"Blue survives, so front is weakened but still works."}}
+    ]
+  },
+  {
+    "name": "aws enrolment listener", "cloud": "aws",
+    "nodes": {"listener":{"kind":"aws_lb"},"registration":{},"audit":{},"mirror":{},"edge":{},"store":{},"index":{},"cron":{},"receipt":{},"policy":{},"clock":{},"batch":{},"reports":{}},
+    "links": [["registration","needs","listener"],["audit","sends_to","mirror"],["edge","needs","store"],["store","needs","index"],["cron","sends_to","receipt"],["cron","needs","batch"],["receipt","sends_to","edge"],["receipt","needs","policy"],["policy","needs","clock"],["batch","sends_to","reports"]],
+    "checks": [
+      {"promise":{"kind":"never_reaches","source":"listener","target":"registration"},"answer":{"status":"cannot_tell","missing":[["listener","sends_to"]],"reason":"Listener has no recorded targets, but registration needs it and may receive its traffic."}},
+      {"promise":{"kind":"never_reaches","source":"mirror","target":"audit"},"answer":{"status":"holds","reason":"The audit link points toward mirror and cannot be traversed backward."}},
+      {"promise":{"kind":"keeps_working","target":"edge","failure":{"type":"node","value":"batch"}},"answer":{"status":"broken","paths":[["edge","receipt","cron","batch"]],"reason":"Losing batch stops cron. Receipt and edge still run, but edge's only sender is receipt, whose only sender was cron."}}
+    ]
+  },
+  {
+    "name": "aws same-name stores", "cloud": "aws",
+    "nodes": {"app":{},"sandbox":{"name":"Store"},"primary":{"name":"Store"},"backup":{"region":null},"reader":{}},
+    "links": [["app","needs","sandbox"],["reader","sends_to","primary"],["reader","unknown","backup"]],
+    "checks": [
+      {"promise":{"kind":"never_reaches","source":"app","target":"primary"},"answer":{"status":"holds","reason":"App reaches sandbox, which shares primary's name but not its ID."}},
+      {"promise":{"kind":"never_reaches","source":"app","target":"sandbox"},"answer":{"status":"broken","paths":[["app","sandbox"]],"reason":"App needs sandbox directly."}},
+      {"promise":{"kind":"keeps_working","target":"reader","failure":{"type":"node","value":"primary"}},"answer":{"status":"cannot_tell","missing":[["reader","backup"]],"reason":"Reader loses its only recorded receiver, but the unknown link could give it a working receiver in backup."}}
+    ]
+  },
+  {
+    "name": "aws supervised research", "cloud": "aws",
+    "nodes": {"agent":{"kind":"archmorph_agent_runtime"},"review":{},"dataset":{},"mail":{},"sandbox":{},"proxy":{}},
+    "links": [["agent","needs","review"],["review","sends_to","dataset"],["agent","sends_to","mail"],["agent","sends_to","sandbox"],["sandbox","unknown","proxy"],["proxy","needs","dataset"]],
+    "checks": [
+      {"promise":{"kind":"only_with_approval","source":"agent","target":"dataset","approval":"review"},"answer":{"status":"cannot_tell","missing":[["sandbox","proxy"]],"reason":"The route around review exists only if sandbox can reach proxy."}},
+      {"promise":{"kind":"never_carries_out","source":"agent","data":"dataset","exit":"mail"},"answer":{"status":"broken","paths":[["agent","review","dataset"],["agent","mail"]],"reason":"Agent reaches dataset through review and mail directly, regardless of the possible bypass."}},
+      {"promise":{"kind":"never_reaches","source":"mail","target":"dataset"},"answer":{"status":"holds","reason":"Mail has no outgoing route to dataset."}}
+    ]
+  },
+  {
+    "name": "azure expense agent", "cloud": "azure",
+    "nodes": {"agent":{"kind":"archmorph_agent_runtime"},"gate":{},"receipt":{},"blob":{},"partner":{},"bus":{},"ingest":{},"clock":{},"audit":{},"key":{},"etl":{},"report":{},"alert":{}},
+    "links": [["agent","needs","gate"],["gate","sends_to","receipt"],["agent","unknown","blob"],["blob","sends_to","partner"],["bus","sends_to","ingest"],["ingest","needs","clock"],["clock","needs","key"],["audit","sends_to","alert"],["etl","sends_to","report"],["report","needs","audit"]],
+    "checks": [
+      {"promise":{"kind":"only_with_approval","source":"agent","target":"receipt","approval":"gate"},"answer":{"status":"holds","reason":"The only way to receipt goes through gate."}},
+      {"promise":{"kind":"never_carries_out","source":"agent","data":"receipt","exit":"partner"},"answer":{"status":"cannot_tell","missing":[["agent","blob"]],"reason":"Agent has the receipts but may reach partner only through its unknown link to blob."}},
+      {"promise":{"kind":"keeps_working","target":"bus","failure":{"type":"node","value":"key"}},"answer":{"status":"broken","paths":[["bus","ingest","clock","key"]],"reason":"The only receiver ingest needs clock, which fails when key is lost."}}
+    ]
+  },
+  {
+    "name": "azure parallel processors", "cloud": "azure",
+    "nodes": {"front":{"zones":["1","2"]},"east":{"zones":["1"]},"west":{"zones":["2"]},"new":{"zones":["2"]},"config":{},"dash":{"zones":["1","2"]},"batch":{},"out":{},"key":{},"clock":{},"ops":{},"index":{},"alarm":{}},
+    "links": [["front","sends_to","east"],["front","sends_to","west"],["new","needs","config"],["dash","needs","front"],["batch","sends_to","out"],["out","needs","key"],["key","needs","clock"],["ops","needs","index"],["index","sends_to","alarm"]],
+    "checks": [
+      {"promise":{"kind":"keeps_working","target":"front","failure":{"type":"any_zone"}},"answer":{"status":"holds","reason":"Front spans two zones and keeps one healthy target after either zone loss."}},
+      {"promise":{"kind":"keeps_working","target":"new","failure":{"type":"zone","value":"1"}},"answer":{"status":"cannot_tell","missing":[["config","zone"]],"reason":"New is in zone 2, but the zone of config is unknown."}},
+      {"promise":{"kind":"keeps_working","target":"dash","failure":{"type":"any_zone"}},"answer":{"status":"holds","reason":"Dash spans two zones and needs front, which also spans both zones and keeps a running receiver after any single zone loss."}}
+    ]
+  },
+  {
+    "name": "azure federated audit", "cloud": "azure",
+    "nodes": {"web":{},"gate":{},"reader":{},"records":{},"twin":{},"export":{},"sink":{},"clock":{},"config":{},"signal":{},"monitor":{},"log":{},"key":{}},
+    "links": [["web","needs","gate"],["gate","sends_to","records"],["web","sends_to","reader"],["reader","sends_to","records"],["web","needs","twin"],["twin","needs","records"],["web","unknown","export"],["sink","sends_to","export"],["clock","needs","config"],["signal","sends_to","monitor"],["monitor","needs","log"],["log","needs","key"]],
+    "checks": [
+      {"promise":{"kind":"only_with_approval","source":"web","target":"records","approval":"gate"},"answer":{"status":"broken","paths":[["web","reader","records"],["web","twin","records"]],"reason":"Reader and twin give equally short two-hop bypasses of gate."}},
+      {"promise":{"kind":"never_reaches","source":"web","target":"export"},"answer":{"status":"cannot_tell","missing":[["web","export"]],"reason":"Web's only link to export is unknown."}},
+      {"promise":{"kind":"never_carries_out","source":"web","data":"records","exit":"sink"},"answer":{"status":"holds","reason":"Web reaches records, but sink points to export rather than the reverse."}}
+    ]
+  },
+  {
+    "name": "azure retained documents", "cloud": "azure",
+    "nodes": {"files":{"kind":"azurerm_storage_account"},"east":{},"west":{"region":"northeurope"},"renderer":{"region":"northeurope"},"identity":{"region":null}},
+    "links": [["files","sends_to","east"],["renderer","needs","identity"],["west","needs","east"]],
+    "checks": [
+      {"promise":{"kind":"keeps_working","target":"files","failure":{"type":"region","value":"westeurope"}},"answer":{"status":"broken","paths":[["files"]],"reason":"Files itself is in the lost region, so message retention does not save it."}},
+      {"promise":{"kind":"keeps_working","target":"renderer","failure":{"type":"region","value":"westeurope"}},"answer":{"status":"cannot_tell","missing":[["identity","region"]],"reason":"Renderer is outside the lost region, but its identity dependency might not be."}},
+      {"promise":{"kind":"keeps_working","target":"files","failure":{"type":"node","value":"east"}},"answer":{"status":"holds","reason":"Files retains what it has when its receiver east stops."}}
+    ]
+  },
+  {
+    "name": "azure agent relay", "cloud": "azure",
+    "nodes": {"agent":{"kind":"archmorph_agent_runtime"},"review":{},"archive":{},"egress":{},"segment":{}},
+    "links": [["agent","sends_to","review"],["review","sends_to","archive"],["agent","placed_in","segment"],["segment","sends_to","egress"],["agent","unknown","egress"]],
+    "checks": [
+      {"promise":{"kind":"never_reaches","source":"agent","target":"archive"},"answer":{"status":"broken","paths":[["agent","review","archive"]],"reason":"Review is on the only two-hop route to archive but does not stop reachability."}},
+      {"promise":{"kind":"never_carries_out","source":"agent","data":"archive","exit":"egress"},"answer":{"status":"cannot_tell","missing":[["agent","egress"]],"reason":"The placement link is unusable, and agent's direct link to egress has unknown meaning."}},
+      {"promise":{"kind":"only_with_approval","source":"agent","target":"archive","approval":"review"},"answer":{"status":"holds","reason":"Removing review leaves no route to archive, even over unknown links."}}
+    ]
+  },
+  {
+    "name": "gcp forecasting agent", "cloud": "gcp",
+    "nodes": {"agent":{"kind":"archmorph_agent_runtime"},"approve":{},"plan":{},"notify":{},"inbox":{},"edge":{},"quota":{},"scheduler":{},"cache":{},"auth":{},"logs":{},"search":{},"index":{}},
+    "links": [["agent","sends_to","approve"],["approve","needs","plan"],["agent","sends_to","notify"],["agent","unknown","inbox"],["inbox","sends_to","notify"],["edge","needs","quota"],["scheduler","sends_to","cache"],["cache","needs","auth"],["auth","needs","logs"],["search","needs","index"]],
+    "checks": [
+      {"promise":{"kind":"never_carries_out","source":"agent","data":"plan","exit":"notify"},"answer":{"status":"broken","paths":[["agent","approve","plan"],["agent","notify"]],"reason":"Agent can read plan through approve and reach notify directly."}},
+      {"promise":{"kind":"never_reaches","source":"agent","target":"inbox"},"answer":{"status":"cannot_tell","missing":[["agent","inbox"]],"reason":"Agent's only route to inbox uses the unknown direct link."}},
+      {"promise":{"kind":"only_with_approval","source":"agent","target":"plan","approval":"approve"},"answer":{"status":"holds","reason":"There is no way into plan except from approve."}}
+    ]
+  },
+  {
+    "name": "gcp telemetry after loss", "cloud": "gcp",
+    "nodes": {"topic":{"kind":"google_pubsub_topic","zones":["us-central1-a","us-central1-b"]},"worker":{"zones":["us-central1-a"]},"writer":{"zones":["us-central1-b"]},"secret":{"zones":["us-central1-a"]},"tool":{},"proxy":{"zones":["us-central1-b"]},"log":{},"probe":{},"archive":{},"index":{},"cron":{},"config":{},"reader":{}},
+    "links": [["topic","sends_to","worker"],["writer","needs","secret"],["proxy","needs","tool"],["log","sends_to","archive"],["probe","sends_to","log"],["archive","needs","index"],["cron","needs","config"],["reader","needs","archive"]],
+    "checks": [
+      {"promise":{"kind":"keeps_working","target":"topic","failure":{"type":"any_zone"}},"answer":{"status":"holds","reason":"Topic spans both zones and stores events even if worker stops."}},
+      {"promise":{"kind":"keeps_working","target":"writer","failure":{"type":"zone","value":"us-central1-a"}},"answer":{"status":"broken","paths":[["writer","secret"]],"reason":"Writer directly needs secret in the lost zone."}},
+      {"promise":{"kind":"keeps_working","target":"proxy","failure":{"type":"zone","value":"us-central1-a"}},"answer":{"status":"cannot_tell","missing":[["tool","zone"]],"reason":"Proxy's required tool might be in the lost zone."}}
+    ]
+  },
+  {
+    "name": "gcp lab isolation", "cloud": "gcp",
+    "nodes": {"runner":{},"route":{},"data":{},"exit":{},"segment":{},"analytics":{},"index":{},"logs":{},"audit":{},"key":{},"timer":{},"cron":{},"archive":{}},
+    "links": [["runner","needs","route"],["route","needs","runner"],["route","needs","data"],["route","placed_in","segment"],["segment","sends_to","exit"],["route","unknown","analytics"],["analytics","sends_to","index"],["logs","needs","audit"],["audit","needs","key"],["timer","sends_to","cron"],["cron","sends_to","archive"]],
+    "checks": [
+      {"promise":{"kind":"never_carries_out","source":"runner","data":"data","exit":"exit"},"answer":{"status":"holds","reason":"Runner can reach data, but the only apparent way to exit uses a placement."}},
+      {"promise":{"kind":"never_reaches","source":"runner","target":"index"},"answer":{"status":"cannot_tell","missing":[["route","analytics"]],"reason":"The only way to index passes through the unknown link from route to analytics."}},
+      {"promise":{"kind":"never_reaches","source":"runner","target":"data"},"answer":{"status":"broken","paths":[["runner","route","data"]],"reason":"Runner reaches data through route without traversing the cycle."}}
+    ]
+  },
+  {
+    "name": "gcp divided frontend", "cloud": "gcp",
+    "nodes": {"edge":{"zones":["us-central1-a","us-central1-b"]},"red":{"zones":["us-central1-a"]},"blue":{"zones":["us-central1-b"]},"auth":{"region":null},"worker":{"region":"us-east1"},"jump":{"region":"us-east1"}},
+    "links": [["edge","sends_to","red"],["edge","sends_to","blue"],["worker","needs","auth"],["worker","needs","jump"]],
+    "checks": [
+      {"promise":{"kind":"keeps_working","target":"edge","failure":{"type":"any_zone"}},"answer":{"status":"holds","reason":"Each zone leaves edge and one receiver working."}},
+      {"promise":{"kind":"keeps_working","target":"worker","failure":{"type":"region","value":"us-central1"}},"answer":{"status":"cannot_tell","missing":[["auth","region"]],"reason":"Worker survives the initial loss but its auth dependency has no known region."}},
+      {"promise":{"kind":"keeps_working","target":"worker","failure":{"type":"region","value":"us-east1"}},"answer":{"status":"broken","paths":[["worker"]],"reason":"Worker is itself in the lost region, regardless of where auth lives."}}
+    ]
+  },
+  {
+    "name": "gcp sender cut", "cloud": "gcp",
+    "nodes": {"gateway":{},"app":{},"database":{},"cron":{},"mail":{}},
+    "links": [["gateway","sends_to","app"],["cron","needs","app"],["app","needs","database"],["app","unknown","mail"]],
+    "checks": [
+      {"promise":{"kind":"keeps_working","target":"app","failure":{"type":"node","value":"gateway"}},"answer":{"status":"broken","paths":[["app","gateway"]],"reason":"App still runs, but losing gateway cuts off its only sender."}},
+      {"promise":{"kind":"never_carries_out","source":"cron","data":"database","exit":"mail"},"answer":{"status":"cannot_tell","missing":[["app","mail"]],"reason":"Cron reaches database but reaches mail only through an unknown link from app."}},
+      {"promise":{"kind":"keeps_working","target":"cron","failure":{"type":"node","value":"gateway"}},"answer":{"status":"holds","reason":"Gateway's loss cuts off app's requests but does not stop app from serving cron, which has no senders to lose."}}
+    ]
+  }
+]

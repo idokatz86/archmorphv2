@@ -65,6 +65,26 @@ A person can turn a link around, remove it, add one and say what it means, in th
 
 Identity and permissions have no kind yet. They need an analysis of their own. Until then a link to them is `needs`, marked as inferred, as in a design without kinds.
 
+## Promises
+
+`POST /api/promises/check`, and `check_promises` over MCP and A2A, take a graph and 1 to 20 promises: what must always be true. Code answers, never a model. Decided on 31 December 2026 in issue #150.
+
+| Kind | Holds when |
+|---|---|
+| `never_reaches` | No part in `sources` reaches a part in `targets` |
+| `only_with_approval` | Every way from `sources` to `targets` passes a person's approval (`archmorph_approval_step`) between them |
+| `never_carries_out` | No part in `sources` reaches both a part in `data` and a part in `exits`, such as a tricked agent that reads and sends away |
+| `keeps_working` | The `parts` do not fail and stay reachable when the `loss` happens: a part, a zone, a region, or `any_zone`, each zone of the design one at a time, at most 12 zones |
+
+- **Broken** gives the real, shortest way as IDs in order: two for `never_carries_out`, and for `keeps_working` the way from what was lost and whether the part fails or cannot be reached. A certain "broken" counts before "cannot tell". Certain means: whatever the `unknown` links mean. Such a link can also save a part, as one more receiver, place or sender, and then the answer is "cannot tell".
+- **Cannot tell** names the link or part and the missing fact: a way only over an `unknown` link, or a part that matters, also only as a dependency, with no known zone or region. To find the worst case, such parts are tested as lost and every `unknown` link as `needs`, and also as `sends_to`, so a part that requests may come to only from lost parts may not be reached; every such fact that a stop rests on is named. An Azure zone is a number in a region, so `any_zone` loses each zone of each region, and a part in an Azure zone without a known region is "cannot tell". Zone numbers are taken to be those of one subscription. The loss of a zone or region that no part is known to be in is refused, because it may be a typing error, unless it is a region and a part that matters has no known region.
+- A load balancer, queue or topic that is reached and has no `sends_to` link may pass requests to every part that needs it, so what lies behind is "cannot tell", as in the traffic test.
+- A part that connects to a data centre, such as a VPN gateway, its connection or a private line, carries requests both ways. So for the reach kinds, each of its links may also be used the other way round, and what is only reached like that is "cannot tell". Without this, a design that links the connection to the gateway, but not the gateway to the connection, would say that nobody reaches the data centre.
+- **Holds** in all other cases. It says how many parts and ways were checked, how many facts were guessed, and that links which were not read cannot be checked. A weakened part still works and is listed as weakened.
+- The reach kinds use `follow_requests` and `keeps_working` uses `failure_causes`, the same analysis as `analyze_failure` with the step each part stops because of, so they and their ways follow "What a link means". A second check in the tests tries every way on 1,000 random small designs, and on 1,000 more for `keeps_working` with `needs` and `unknown` links. A third test takes 600 designs and gives each `unknown` link every meaning in turn: "holds" and "broken" must be right for all of them.
+
+In the app, "Test" starts with promises. `web/src/promises.ts` holds the sentences, the fixed rules for ideas and the words for each step; `web/src/usePromises.ts` checks all promises again when the design that is shown changes, marks older answers as old and never uses a late one. A promise is saved with the design by the IDs of its parts, up to 20. When a part is gone, or the design has no such zone, that promise alone has no answer.
+
 ## Layout
 
 | Path | Holds |
@@ -72,6 +92,7 @@ Identity and permissions have no kind yet. They need an analysis of their own. U
 | `server/src/archmorph/` | API and operations |
 | `web/src/` | Web app |
 | `evals/cases/`, `evals/answers/`, `evals/links/` | Held-out architectures and their known answers |
+| `evals/promises/` | Exam for promises, with an independent solver |
 | `scripts/` | Repository automation |
 
 ## Models

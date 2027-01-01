@@ -750,6 +750,119 @@ p {
   align-items: center;
   gap: 8px;
 }
+.promises-step h4 {
+  margin: 20px 0 4px;
+}
+.promise-preview {
+  padding: 2px 8px;
+  color: var(--color-badge-text);
+  background: var(--color-badge);
+  border-radius: 99px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.promise-count {
+  color: var(--color-muted);
+}
+.promise-count strong {
+  display: block;
+  color: var(--color-text);
+}
+.promise-verdict.verdict-bad {
+  color: var(--color-danger);
+}
+.promise-verdict.verdict-good {
+  color: var(--color-good);
+}
+.promise-sentence {
+  display: block;
+}
+.promise-reason {
+  padding: 4px 13px 12px 53px;
+}
+.promise-reason h5 {
+  margin: 12px 0 0;
+  font-size: 1rem;
+}
+.promise-steps {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+.promise-steps li + li,
+.promise-gaps li + li {
+  margin-top: 8px;
+}
+.promise-gaps {
+  margin: 4px 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.promise-notice {
+  top: 148px;
+  padding-right: 4px;
+}
+.promise-notice button {
+  min-width: 44px;
+  min-height: 44px;
+  flex: none;
+  color: var(--color-accent);
+  background: none;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.promise-notice button:hover {
+  background: var(--color-badge);
+}
+.promise-draft {
+  font-size: 1.125rem;
+  line-height: 2.2;
+}
+.studio-step button.promise-blank {
+  display: inline;
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 10px;
+  color: var(--color-badge-text);
+  background: var(--color-badge);
+  border-color: transparent;
+  border-radius: 10px;
+  font-weight: 650;
+  line-height: 1.5;
+  text-align: start;
+  white-space: normal;
+}
+.studio-step button.promise-blank.empty {
+  color: var(--color-muted);
+  background: none;
+  border: 1px dashed var(--color-outline);
+}
+.studio-step button.promise-blank[aria-pressed="true"] {
+  border: 2px solid var(--color-accent);
+}
+.promise-picker .pick-list button[aria-pressed="true"] {
+  color: var(--color-badge-text);
+  background: var(--color-badge);
+  border-color: var(--color-accent);
+}
+.promise-picker .pick-list svg {
+  margin-right: 4px;
+  vertical-align: -3px;
+}
+.dock-broken {
+  display: inline-grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0 6px;
+  color: var(--color-surface);
+  background: var(--color-danger);
+  border-radius: 99px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
 :root[data-theme="dark"] {
   .tile-bad,
   .dot-bad {
@@ -864,6 +977,9 @@ p {
     top: 204px;
     left: 12px;
     max-width: calc(100% - 24px);
+  }
+  .promise-notice {
+    top: 264px;
   }
 }
 

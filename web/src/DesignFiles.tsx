@@ -10,6 +10,7 @@ import {
   isLinkCorrections,
   type LinkCorrections,
 } from "./graph";
+import { isPromises, type PromiseItem } from "./promises";
 import type { Question } from "./StressStep";
 import type { Cloud } from "./StudioSteps";
 
@@ -67,6 +68,8 @@ export type Design = {
   multiplier?: string;
   failureType: "node" | "zone" | "region";
   failureValue: string;
+  /** What must always be true. Older designs have none. */
+  promises?: PromiseItem[];
 };
 
 const maxFileSize = 5 * 1024 * 1024;
@@ -164,7 +167,8 @@ function isDesign(value: unknown): value is Design {
     (value.failureType === "node" ||
       value.failureType === "zone" ||
       value.failureType === "region") &&
-    typeof value.failureValue === "string"
+    typeof value.failureValue === "string" &&
+    (value.promises === undefined || isPromises(value.promises))
   );
 }
 
@@ -254,6 +258,7 @@ export function DesignFiles({
           multiplier: data.multiplier ?? "2",
           failureType: data.failureType,
           failureValue: data.failureValue,
+          promises: data.promises ?? [],
         });
         onOpen(data);
         setNotice({ text: "Design opened.", error: false });

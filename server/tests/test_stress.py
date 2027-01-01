@@ -314,11 +314,61 @@ def test_zone_failure_ignores_capitals_and_spaces_in_zones() -> None:
     assert graph.nodes[0].zones == ["US-EAST-1A"]
 
 
-def test_azure_zone_without_region_is_rejected_in_any_form() -> None:
-    graph = Graph(nodes=[node("vm", provider="azure", region="West Europe", zones=["Zone 1"])])
+def test_an_azure_zone_is_a_number_in_a_region() -> None:
+    west = node("vm", provider="azure", region="West Europe", zones=["1"])
+    other = node("other", provider="azure", region="westeurope", zones=["2"])
+    east = node("east", provider="azure", region="eastus", zones=["1"])
+    zone = Failure(type="zone", value="1")
 
+    alone = analyze_failure(Graph(nodes=[west, other]), zone)
+    assert [effect.node_id for effect in alone.affected] == ["vm"]
+
+    both = Graph(nodes=[west, other, east])
     with pytest.raises(ValueError, match="Azure zone failures require a region"):
-        analyze_failure(graph, Failure(type="zone", value="zone1"))
+        analyze_failure(both, zone)
+    named = analyze_failure(both, Failure(type="zone", value="1", region="East US"))
+    assert [effect.node_id for effect in named.affected] == ["east"]
+    assert named.unknown == []
+
+    nowhere = west.model_copy(update={"id": "nowhere", "region": None})
+    with pytest.raises(ValueError, match="Azure zone failures require a region"):
+        analyze_failure(Graph(nodes=[west, nowhere]), zone)
+    named = analyze_failure(
+        Graph(nodes=[west, nowhere]), Failure(type="zone", value="1", region="westeurope")
+    )
+    assert named.unknown == ["nowhere"]
+
+
+def test_the_way_to_a_part_that_lost_all_receivers_is_the_shortest() -> None:
+    graph = Graph(
+        nodes=[
+            node("lb").model_copy(update={"kind": "aws_lb"}),
+            node("near"),
+            node("far"),
+            node("config"),
+        ],
+        connections=[
+            link("lb", "sends_to", "near"),
+            link("lb", "sends_to", "far"),
+            link("far", "needs", "config"),
+        ],
+    )
+    for name in ("near", "config"):
+        graph.nodes[[n.id for n in graph.nodes].index(name)].zones = ["us-east-1a"]
+    found = effects(graph, Failure(type="zone", value="us-east-1a"))
+    assert ("lb", "failed", ["near", "lb"]) in found
+
+
+def test_an_azure_storage_account_keeps_its_files() -> None:
+    graph = Graph(
+        nodes=[
+            node("files", provider="azure").model_copy(update={"kind": "azurerm_storage_account"}),
+            node("reader"),
+        ],
+        connections=[link("files", "sends_to", "reader")],
+    )
+    result = analyze_failure(graph, Failure(type="node", value="reader"))
+    assert [effect.node_id for effect in result.affected] == ["reader"]
 
 
 def link(source: str, kind: LinkKind, target: str) -> Connection:
@@ -373,8 +423,8 @@ def test_load_balancer_fails_only_when_all_targets_fail() -> None:
     )
     assert effects(both, Failure(type="node", value="green")) == [
         ("blue", "failed", ["green", "blue"]),
-        ("caller", "failed", ["green", "blue", "front", "caller"]),
-        ("front", "failed", ["green", "blue", "front"]),
+        ("caller", "failed", ["green", "front", "caller"]),
+        ("front", "failed", ["green", "front"]),
         ("green", "failed", ["green"]),
     ]
 
