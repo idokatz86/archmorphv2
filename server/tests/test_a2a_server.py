@@ -33,6 +33,7 @@ SKILLS = {
     "test_compromise",
     "test_traffic",
     "check_promises",
+    "repair_promise",
     "capture_diagram",
     "capture_description",
     "design_system",
