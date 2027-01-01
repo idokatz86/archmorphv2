@@ -295,6 +295,28 @@ test("an open part stays shown when a correction renames it away from the search
   expect(container.querySelector('.react-flow__node[data-id="shop"]')).toBeNull();
 });
 
+test("the whole system is shown for its picture, and the search is kept for later", () => {
+  const part = (id: string, name: string) => ({
+    id,
+    name,
+    kind: "service",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf", status: "observed" },
+  });
+  const graph = { nodes: [part("shop", "Shop"), part("mail", "Mail")], connections: [] };
+  const { rerender, container } = render(<GraphView graph={graph} panelMode="search" />);
+  fireEvent.change(screen.getByLabelText("Search by name or kind"), {
+    target: { value: "shop" },
+  });
+  expect(container.querySelector('.react-flow__node[data-id="mail"]')).toBeNull();
+  rerender(<GraphView graph={graph} panelMode="none" whole />);
+  expect(container.querySelector('.react-flow__node[data-id="mail"]')).toBeTruthy();
+  rerender(<GraphView graph={graph} panelMode="search" />);
+  expect(container.querySelector('.react-flow__node[data-id="mail"]')).toBeNull();
+  expect(screen.getByLabelText("Search by name or kind")).toHaveProperty("value", "shop");
+});
+
 test("updates annotations without recomputing graph layout", () => {
   const layout = vi.spyOn(dagre, "layout");
   const graph = {
@@ -769,4 +791,33 @@ test("in areas, lines follow routes and those of a hovered or focused part stand
   expect(opacity("api-db")).toBe(0.25);
   fireEvent.blur(web);
   await waitFor(() => expect(opacity("api-db")).toBe(0.5));
+});
+
+test("in areas, the whole system shows every line, also where a part runs", async () => {
+  const part = (id: string, area: string) => ({
+    id,
+    name: id,
+    kind: "aws_lambda_function",
+    provider: "aws",
+    region: null,
+    area,
+    evidence: { source: "wish", status: "proposed" as const },
+  });
+  const link = (source: string, target: string, kind: string) => ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    kind,
+    evidence: { source: "wish", status: "proposed" as const },
+  });
+  const graph = {
+    nodes: [part("web", "Front"), part("api", "Front"), part("db", "Data")],
+    connections: [link("web", "api", "sends_to"), link("api", "db", "placed_in")],
+  } as GraphData;
+  const { rerender } = render(<GraphView graph={graph} />);
+  await waitFor(() => expect(canvas.edges.map((edge) => edge.id)).toEqual(["web-api"]));
+  rerender(<GraphView graph={graph} whole />);
+  await waitFor(() =>
+    expect(canvas.edges.map((edge) => edge.id).sort()).toEqual(["api-db", "web-api"]),
+  );
 });

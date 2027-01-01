@@ -745,6 +745,7 @@ export function GraphView({
   onCorrect,
   links,
   onCorrectLink,
+  whole = false,
 }: {
   graph: unknown;
   annotations?: Record<string, NodeAnnotation>;
@@ -766,6 +767,8 @@ export function GraphView({
   links?: { reading: GraphConnection[]; corrections: LinkCorrections };
   /** When set, the links can be corrected. */
   onCorrectLink?: LinkChange;
+  /** Shows every part, also those a search hides. The search is kept for later. */
+  whole?: boolean;
 }) {
   const [correcting, setCorrecting] = useState<string | null>(null);
   const [pointId, setPointId] = useState<string | null>(null);
@@ -857,7 +860,7 @@ export function GraphView({
   const valid = isGraph(graph);
   const graphData: GraphData = valid ? graph : { nodes: [], connections: [] };
 
-  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const normalizedQuery = whole ? "" : query.trim().toLocaleLowerCase();
   // A path chosen in an answer stays visible even when a search would hide its parts. So does the
   // open part, for example after it is renamed by a correction.
   const focusIds = focusPath?.path.join("\n") ?? "";
@@ -984,12 +987,17 @@ export function GraphView({
   // those of the open part.
   const hoverId = [pointId, focusId].find((id) => id && visibleIds.has(id));
   const shownId = layout.areas.length && hoverId ? hoverId : openId;
-  // In areas, "runs in" is mostly clear from the picture. Its lines appear with the shown part.
+  // In areas, "runs in" is mostly clear from the picture. Its lines appear with the shown part,
+  // and all of them in the whole view.
   const drawnConnections = layout.areas.length
     ? visibleConnections
         .filter(
           ({ id, kind, source, target }) =>
-            kind !== "placed_in" || hot.has(id) || source === shownId || target === shownId,
+            whole ||
+            kind !== "placed_in" ||
+            hot.has(id) ||
+            source === shownId ||
+            target === shownId,
         )
         // Lines of the shown part are drawn last, so on top of the others.
         .sort(
@@ -1344,7 +1352,7 @@ export function GraphView({
       )}
 
       {catalogState === "loading" && (
-        <p className="catalog-status" role="status">
+        <p className="catalog-status" role="status" data-loading="">
           Loading service categories…
         </p>
       )}
