@@ -323,6 +323,7 @@ export function suggestPromises(
   const found: PromiseItem[] = [];
   const add = (promise: Omit<PromiseItem, "id"> & Record<string, unknown>) =>
     found.push({ ...promise, id: `suggestion-${found.length + 1}` } as PromiseItem);
+  // All sensitive parts and all ways out, so that parts marked later are covered too.
   if (agent)
     add({
       kind: "never_carries_out",
@@ -330,8 +331,6 @@ export function suggestPromises(
       data: { mark: "sensitive" },
       exits: { mark: "way_out" },
     });
-  if (agent && data && outside)
-    add({ kind: "never_carries_out", sources: [agent], data: [data], exits: [outside] });
   const precious = company ?? data;
   if (agent && precious) add({ kind: "only_with_approval", sources: [agent], targets: [precious] });
   const main = app ?? agent;

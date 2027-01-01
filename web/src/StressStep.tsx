@@ -20,7 +20,7 @@ import {
   tagInfo,
   toneIcons,
 } from "./answers";
-import { type Catalog, type GraphData, type GraphNode, PartProduct } from "./graph";
+import { type Catalog, type GraphData, type GraphNode, markWords, PartProduct } from "./graph";
 import { RequestMessage, type RequestState } from "./StudioSteps";
 
 export type { Answer, Question } from "./answers";
@@ -85,6 +85,11 @@ function Item({
           <b>{line.name}</b>
           <PartProduct node={node} catalog={catalog} />
           <span className="answer-reason">{line.reason}</span>
+          {!!line.marks?.length && (
+            <span className="answer-note">
+              Marked: {line.marks.map((mark) => markWords[mark]).join(", ")}
+            </span>
+          )}
           {line.notes.map((note) => (
             <span key={note} className="answer-note">
               {note}

@@ -41,7 +41,9 @@ FEATURES: dict[str, tuple[str, dict[str, Any]]] = {
     "check_promises": (
         "Use when checking what must always be true for a graph: never_reaches, "
         "only_with_approval, never_carries_out or keeps_working. Each answer is holds, broken "
-        "with the shortest way, or cannot_tell with the missing fact. "
+        "with the shortest way, or cannot_tell with the missing fact. targets, data and exits "
+        'can be {"mark": "sensitive"}, {"mark": "open_to_outsiders"} or {"mark": "way_out"}: '
+        "every part with that mark. "
         "Do not use for permissions or network rules, which are not checked.",
         {
             "graph": EXAMPLE_GRAPH,

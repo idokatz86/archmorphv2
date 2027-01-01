@@ -765,7 +765,7 @@ p.part-product {
   list-style: none;
 }
 
-.correct-marks label {
+.correct-part .correct-marks label {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -773,7 +773,7 @@ p.part-product {
   overflow-wrap: anywhere;
 }
 
-.correct-marks input {
+.correct-part .correct-marks input {
   flex: 0 0 24px;
   width: 24px;
   height: 24px;
