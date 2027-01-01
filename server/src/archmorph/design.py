@@ -339,6 +339,8 @@ def schema(allowed: dict[str, str]) -> dict[str, Any]:
         "enum": [*(engine.id for engine in catalog.databases.engines), None],
     }
     result["properties"]["questions"]["minItems"] = 1
+    # A question with one answer is dropped, so it would leave a design without any.
+    result["$defs"]["ModelQuestion"]["properties"]["options"]["minItems"] = 2
     return result
 
 
@@ -444,16 +446,15 @@ def weaknesses(graph: Graph) -> list[str]:
             f"gateway for agents: {_names(unguarded)}."
         )
 
-    on_premises = [node.name for node in graph.nodes if node.kind == "archmorph_on_premises"]
-    in_cloud = any(node.provider != "other" for node in graph.nodes)
     # A part in the company may call the cloud by itself, such as the runtime of a copy service.
-    calls_out = any(
-        nodes[source].kind == "archmorph_on_premises" and nodes[target].provider != "other"
-        for source, targets in calls.items()
-        for target in targets
-    )
-    connected = calls_out or any(node.kind in HYBRID_LINKS for node in graph.nodes)
-    if on_premises and in_cloud and not connected:
+    # A part that the cloud calls needs a way to it.
+    company = {node.id for node in graph.nodes if node.kind == "archmorph_on_premises"}
+    cloud = {node.id for node in graph.nodes if node.provider != "other"}
+    called = {target for source in cloud for target in calls.get(source, [])} & company
+    calls_out = any(cloud.intersection(calls.get(source, [])) for source in company)
+    unreached = called if calls_out else company
+    on_premises = [node.name for node in graph.nodes if node.id in unreached]
+    if on_premises and cloud and not any(node.kind in HYBRID_LINKS for node in graph.nodes):
         verb, it = ("is", "it") if len(set(on_premises)) == 1 else ("are", "them")
         found.append(
             f"{_names(on_premises)} {verb} in the company's data centre, but nothing in the design "

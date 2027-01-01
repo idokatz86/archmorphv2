@@ -28,7 +28,7 @@ The current exam was written independently on 1 January 2027, after nine old exa
 
 Before scoring the revised rubric, the owner made two size decisions for both sets: only built parts count (exclude `archmorph_external` and `archmorph_on_premises`); a shared multi-team platform (`platform: true`) gets 20 built parts at first and 22 after any change, regardless of `most`. The runner also reports the examiner's stricter size score using `most` and all visible parts. Exit status uses the owner's score; `--save` records `problems` and `strict_problems`.
 
-An HTTP 429 or 503 gets up to three additional attempts, with a 20-second pause before each. If still busy, the step and any dependent steps are **not measured**, excluded from the score, and the run exits 1. Other HTTP errors are not retried and count as failures; dependent steps for which no design was returned are not measured. `--save FILE` records designs and missing measurements for the examiner.
+A busy model (HTTP 429, or 503 with `Retry-After`) gets up to three additional attempts, with a 20-second pause before each. If still busy, the step and any dependent steps are **not measured**, excluded from the score, and the run exits 1. Other HTTP errors are not retried and count as failures; dependent steps for which no design was returned are not measured. `--save FILE` records designs and missing measurements for the examiner.
 
 ## Results, 1 January 2027
 
@@ -47,7 +47,7 @@ The builder saw only these totals until the exam was over, and did not change th
 | Round 2 | 23 | 22: `files-gcp` had one part too many |
 | Round 3, with the two requests from the exam | 26 | 24: the cross-account role of `release-platform-aws` stood on a part that the check did not look at. The examiner corrected the check, and the same designs then pass |
 
-**Read this with care.** The instructions were written with the practice requests in view, so only the exam says something about new requests, and 28 steps are few. The automatic checks do not replace an architect: nobody has done the checks by hand yet. Under the examiner's stricter sizes many designs are still one to three parts larger than the smallest credible one.
+**Read this with care.** In these runs the runner repeated every 503, so an unusable answer of the model may have got a second chance, before and after the change alike; since then it only repeats when the model is busy. The instructions were written with the practice requests in view, so only the exam says something about new requests, and 28 steps are few. The automatic checks do not replace an architect: nobody has done the checks by hand yet. Under the examiner's stricter sizes many designs are still one to three parts larger than the smallest credible one.
 
 ## Offline checks
 

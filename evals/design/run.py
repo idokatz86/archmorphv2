@@ -31,7 +31,6 @@ KNOWN |= {
 }
 KNOWN |= {kind for product in catalog.products for kind in product.terraform_types}
 KNOWN |= {own.terraform_type for own in catalog.own_types}
-BUSY = {429, 503}
 RETRIES = 3
 RETRY_DELAY = 20
 EXISTING = {"archmorph_external", "archmorph_on_premises"}
@@ -110,6 +109,14 @@ def has_embedded_evidence(nodes: list[dict[str, Any]], alternatives: dict[str, s
         if not isinstance(reason, str):
             continue
         for clause in re.split(r"[.!?;]\s+|\n+", reason):
+            # "Deploys without rebuilding via a role" still affirms the role.
+            clause = re.sub(
+                r"\bwithout\s+\w+ing\b(?:\s+(?!(?:via|through|using|with|by)\b)\w+){0,4}"
+                r"(?=\s+(?:via|through|using|with|by)\b)",
+                "",
+                clause,
+                flags=re.I,
+            )
             for match in re.finditer(pattern, clause, re.I):
                 if re.search(
                     r"\b(?:no|not|never|without|if|unless|optional|consider|could|might)\b",
@@ -197,10 +204,17 @@ def lost(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     return gone + ([f"lost links: {[k['id'] for k in cut]}"] if len(cut) > 1 else [])
 
 
+def is_busy(response: Response) -> bool:
+    """The app says when to try again only if the model is busy. Another 503 is a bad answer."""
+    return response.status_code == 429 or (
+        response.status_code == 503 and "Retry-After" in response.headers
+    )
+
+
 def post_design(client: TestClient, body: dict[str, Any], label: str) -> Response:
     response = client.post("/api/design", json=body)
     for retry in range(1, RETRIES + 1):
-        if response.status_code not in BUSY:
+        if not is_busy(response):
             break
         print(
             f"BUSY {label}: HTTP {response.status_code}; retry {retry}/{RETRIES} in {RETRY_DELAY}s"
@@ -248,7 +262,7 @@ def measure(cases: dict[str, Any], names: list[str], *, exam: bool) -> list[dict
             started = time.monotonic()
             response = post_design(client, body, label)
             seconds = time.monotonic() - started
-            if response.status_code in BUSY:
+            if is_busy(response):
                 error = f"HTTP {response.status_code} after {RETRIES} retries"
                 print(f"NOT MEASURED {label} {seconds:.0f}s: {error}")
                 saved.append(

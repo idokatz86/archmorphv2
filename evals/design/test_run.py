@@ -10,9 +10,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from httpx import Response
-
 import run
+from httpx import Response
 
 
 def graph(*kinds, links=(), questions=("A real question?",)):
@@ -257,10 +256,32 @@ class PracticeRubricTests(unittest.TestCase):
                 self.assertEqual(run.check(case, design), problem)
 
 
+BUSY = Response(503, headers={"Retry-After": "5"})
+
+
 class RetryTests(unittest.TestCase):
+    def test_a_bad_answer_of_the_model_is_a_failure_and_not_a_busy_model(self):
+        client = Mock()
+        client.post.return_value = Response(503)
+        with patch.object(run.time, "sleep") as sleep:
+            run.post_design(client, {}, "fixture")
+        client.post.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_an_unrelated_without_does_not_deny_what_follows(self):
+        pattern = {"*": r"(?:deploy\w*).{0,60}cross-account roles?"}
+        for reason, expected in (
+            ("Deploys without rebuilding via cross-account roles.", True),
+            ("Deploys without cross-account roles.", False),
+            ("Never deploys via cross-account roles.", False),
+        ):
+            with self.subTest(reason=reason):
+                nodes = [{"kind": "aws_ecs_service", "evidence": {"source": reason}}]
+                self.assertEqual(run.has_embedded_evidence(nodes, pattern), expected)
+
     def test_busy_can_recover_and_resends_the_same_body(self):
         client = Mock()
-        client.post.side_effect = [Response(429), Response(503), Response(200)]
+        client.post.side_effect = [Response(429), BUSY, Response(200)]
         body = {"text": "fixture"}
         with patch.object(run.time, "sleep") as sleep, redirect_stdout(io.StringIO()):
             result = run.post_design(client, body, "fixture")
@@ -278,7 +299,7 @@ class RetryTests(unittest.TestCase):
 
     def test_persistent_busy_excludes_steps_continues_and_fails_exit_status(self):
         client = Mock()
-        client.post.side_effect = [Response(503)] * 4 + [Response(200, json=graph("aws_s3_bucket"))]
+        client.post.side_effect = [BUSY] * 4 + [Response(200, json=graph("aws_s3_bucket"))]
         cases = {
             "fixture-1": {
                 "text": "base",
@@ -383,7 +404,7 @@ class ReportTests(unittest.TestCase):
             [
                 Response(200, json=fails),
                 Response(400, text="private HTTP error"),
-                *[Response(503)] * 4,
+                *[BUSY] * 4,
                 Response(200, json=linked_graph(*existing, "aws_s3_bucket")),
             ]
         )

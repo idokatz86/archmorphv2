@@ -504,8 +504,12 @@ def test_a_runtime_in_the_company_that_calls_the_cloud_needs_no_vpn() -> None:
     parts = {"runtime": "archmorph_on_premises", "copy": "azurerm_data_factory"}
     calls = weaknesses(graph(parts, [("runtime", "sends_to", "copy")]))
     assert not [w for w in calls if "data centre" in w]
-    called = weaknesses(graph(parts, [("copy", "sends_to", "runtime")]))
-    assert [w for w in called if "nothing in the design connects" in w]
+    # Another part that the cloud calls still needs a way to it.
+    parts |= {"gateway": "azurerm_api_management", "erp": "archmorph_on_premises"}
+    links = [("runtime", "sends_to", "copy"), ("gateway", "sends_to", "erp")]
+    called = [w for w in weaknesses(graph(parts, links)) if "nothing in the design connects" in w]
+    assert len(called) == 1
+    assert "Erp is" in called[0]
 
 
 def test_the_model_decides_the_size_first_and_always_asks() -> None:
@@ -513,6 +517,7 @@ def test_the_model_decides_the_size_first_and_always_asks() -> None:
     assert next(iter(written["properties"])) == "size"
     assert "size" in written["required"]
     assert written["properties"]["questions"]["minItems"] == 1
+    assert written["$defs"]["ModelQuestion"]["properties"]["options"]["minItems"] == 2
 
 
 @pytest.mark.parametrize("pattern", PATTERNS, ids=lambda pattern: pattern.id)
