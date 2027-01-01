@@ -73,6 +73,7 @@ Identity and permissions have no kind yet. They need an analysis of their own. U
 |---|---|
 | `never_reaches` | No part in `sources` reaches a part in `targets` |
 | `only_with_approval` | Every way from `sources` to `targets` passes a person's approval (`archmorph_approval_step`) between them |
+| `still_reaches` | A part in `sources` reaches each part in `targets`, also over an approval: what the system needs to do its work. Broken has no way |
 | `never_carries_out` | No part in `sources` reaches both a part in `data` and a part in `exits`, such as a tricked agent that reads and sends away |
 | `keeps_working` | The `parts` do not fail and stay reachable when the `loss` happens: a part, a zone, a region, or `any_zone`, each zone of the design one at a time, at most 12 zones |
 
@@ -82,6 +83,16 @@ Identity and permissions have no kind yet. They need an analysis of their own. U
 - A part that connects to a data centre, such as a VPN gateway, its connection or a private line, carries requests both ways. So for the reach kinds, each of its links may also be used the other way round, and what is only reached like that is "cannot tell". Without this, a design that links the connection to the gateway, but not the gateway to the connection, would say that nobody reaches the data centre.
 - **Holds** in all other cases. It says how many parts and ways were checked, how many facts were guessed, and that links which were not read cannot be checked. A weakened part still works and is listed as weakened.
 - The reach kinds use `follow_requests` and `keeps_working` uses `failure_causes`, the same analysis as `analyze_failure` with the step each part stops because of, so they and their ways follow "What a link means". A second check in the tests tries every way on 1,000 random small designs, and on 1,000 more for `keeps_working` with `needs` and `unknown` links. A third test takes 600 designs and gives each `unknown` link every meaning in turn: "holds" and "broken" must be right for all of them.
+
+### Repairs
+
+`POST /api/promises/repair`, and `repair_promise` over MCP and A2A, take the same graph and promises and the `promise_id` of a broken one, and return at most three repairs. Decided on 1 January 2027 in issue #152.
+
+- A repair is one or two of these changes: an approval by a person on a link, a gateway for agents on a link, a second zone for a part in one zone that another part of the same cloud and region uses, or a removed link. An approval or gateway replaces the link by a new part and two links of the same kind; the new part takes the cloud, region and zones of the source. Everything new is `proposed`; the change is also listed as data, with one sentence to do and one that says what it costs.
+- A repair is only returned when `check_promises` on the whole changed design says the promise holds and no other promise is worse: holds, then cannot tell, then broken. A design that the check refuses, or that has more parts or links than a design may have, is no repair.
+- One change comes before two; among equals an approval, a gateway, a second zone, and a removed link last, those on the broken way first. A pair that contains a returned repair is left out, and so is a gateway that alone does not change the broken promise. Today no check treats a gateway on its own, so a gateway is never offered yet.
+- The search stops after 2 seconds and then says that not everything was tried, with how many of all combinations were. Without a repair it says how many were tried and that a larger change may still work. It never says that promises contradict each other.
+- A test checks every repair of 300 random small designs again with the slow check of the promise tests, and of 100 more with `keeps_working` when a part is lost. Each changed design must also be a valid design. The cost of removing a link describes only the direct links between the two parts, because another way between them may remain.
 
 In the app, "Test" starts with promises. `web/src/promises.ts` holds the sentences, the fixed rules for ideas and the words for each step; `web/src/usePromises.ts` checks all promises again when the design that is shown changes, marks older answers as old and never uses a late one. A promise is saved with the design by the IDs of its parts, up to 20. When a part is gone, or the design has no such zone, that promise alone has no answer.
 
