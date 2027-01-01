@@ -8,7 +8,7 @@
 |---|---|---|
 | **Capture** | Terraform, a picture or a description to a typed graph, with the source of every fact. Or say what you want and get a proposed design | Repositories, PDF, regions from pictures |
 | **Morph** | Move to AWS, Azure or GCP, make it ready to run AI agents, compare two versions | More services, serverless and cheaper variants |
-| **Stress** | What fails when a resource, zone or region is lost, what an attacker can reach, what does not grow with traffic | Cost targets |
+| **Stress** | What fails when a resource, zone or region is lost, what an attacker can reach, what does not grow with traffic. Check promises (`POST /api/promises/check`, `check_promises` over MCP and A2A): what must always hold, answered as holds, broken with the shortest way, or cannot tell with the missing fact | Cost targets |
 | **Ship** | Terraform starting point and a decision record. Save and open a design as a file | Checked Terraform, reports, pull requests |
 
 The mapping catalog is small. When a design moves to another cloud, a resource type that the catalog does not know is marked "unsupported" and is not guessed.

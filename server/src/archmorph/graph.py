@@ -2,7 +2,7 @@ import hashlib
 import json
 import re
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
@@ -322,12 +322,15 @@ def check_size(graph: Graph) -> None:
         )
 
 
-def follow_requests(graph: Graph, start: str) -> tuple[dict[str, str | None], list[str]]:
+def follow_requests(
+    graph: Graph, *starts: str, avoid: Collection[str] = ()
+) -> tuple[dict[str, str | None], list[str]]:
     """Follow ``needs`` and ``sends_to`` from source to target, never ``placed_in``.
 
     Returns the parent of every part that is reached for certain, in the order they are
     reached: shortest path first, ties broken by ID. Also returns the sorted IDs of the
-    parts that can be reached only through a link of ``unknown`` meaning.
+    parts that can be reached only through a link of ``unknown`` meaning. Several starts
+    begin together. A part in ``avoid`` is reached, but nothing is followed beyond it.
     """
     certain: dict[str, set[str]] = {}
     unclear: dict[str, set[str]] = {}
@@ -337,20 +340,23 @@ def follow_requests(graph: Graph, start: str) -> tuple[dict[str, str | None], li
         if link.kind in {"needs", "sends_to"}:
             certain.setdefault(link.source, set()).add(link.target)
 
-    parents: dict[str, str | None] = {start: None}
-    pending = deque([start])
+    parents: dict[str, str | None] = dict.fromkeys(sorted(set(starts)))
+    pending = deque(parents)
     while pending:
         current = pending.popleft()
+        if current in avoid and parents[current] is not None:
+            continue
         for target in sorted(certain.get(current, ())):
             if target not in parents:
                 parents[target] = current
                 pending.append(target)
 
     possible: set[str] = set()
-    stack = list(parents)
+    stack = [node for node in parents if node not in avoid or parents[node] is None]
     while stack:
         for target in unclear.get(stack.pop(), ()):
             if target not in parents and target not in possible:
                 possible.add(target)
-                stack.append(target)
+                if target not in avoid:
+                    stack.append(target)
     return parents, sorted(possible)

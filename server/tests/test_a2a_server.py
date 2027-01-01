@@ -32,6 +32,7 @@ SKILLS = {
     "export_terraform",
     "test_compromise",
     "test_traffic",
+    "check_promises",
     "capture_diagram",
     "capture_description",
     "design_system",

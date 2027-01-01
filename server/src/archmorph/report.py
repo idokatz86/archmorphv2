@@ -264,26 +264,25 @@ class _Writer:
         """Test each zone and region that the design names, and say what was not tested."""
         found: dict[tuple[str, str], FailureResult] = {}
         named: set[tuple[str, str]] = set()
-        azure_zones = False
         for node in self.graph.nodes:
-            azure_zones |= node.provider == "azure" and bool(node.zones)
-            zones = [] if node.provider == "azure" else [("Zone", zone) for zone in node.zones]
+            zones = [("Zone", zone) for zone in node.zones]
             for kind, value in [*zones, *([("Region", node.region)] if node.region else [])]:
-                if (kind, value) in named:
+                # An Azure zone is a number in a region.
+                region = node.region if kind == "Zone" and node.provider == "azure" else None
+                place = (kind, f"{value} in {region}" if region else value)
+                if place in named:
                     continue
-                named.add((kind, value))
+                named.add(place)
                 if len(found) == MAX_PLACES:
                     continue
                 try:
-                    failure = Failure.model_validate({"type": kind.lower(), "value": value})
-                    found[(kind, value)] = analyze_failure(self.graph, failure, paths=False)
+                    failure = Failure.model_validate(
+                        {"type": kind.lower(), "value": value, "region": region}
+                    )
+                    found[place] = analyze_failure(self.graph, failure, paths=False)
                 except ValueError:
                     continue
         missing = []
-        if azure_zones:
-            missing.append(
-                "The failure of one Azure zone was not tested. The app cannot do that yet."
-            )
         if len(named) > len(found):
             places = _count(len(named) - len(found), "more place was", "more places were")
             missing.append(f"{places} not tested.")
