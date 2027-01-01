@@ -574,6 +574,23 @@ def test_azure_zones_without_any_known_region() -> None:
         assert one(graph, promise)["answer"] == "holds", loss
 
 
+def test_losing_a_region_that_only_an_unknown_part_may_be_in() -> None:
+    graph = {
+        "nodes": [
+            part("app", region="us-east-1"),
+            part("dep"),
+            part("alone", region="us-east-1"),
+        ],
+        "connections": [link("app", "dep")],
+    }
+    answer = one(graph, keeps(["app"], "region", "us-west-2"))
+    assert answer["answer"] == "cannot_tell"
+    assert [m["node_id"] for m in answer["missing"]] == ["dep"]
+    # Here the unknown part does not matter, so the place may be a typing error.
+    with pytest.raises(ValueError, match="does not match any node"):
+        one(graph, keeps(["alone"], "region", "us-west-2"))
+
+
 def test_a_blank_region_of_a_zone_is_refused() -> None:
     nodes = [
         part(name, "azurerm_linux_virtual_machine", "azure", region=name, zones=["1"])

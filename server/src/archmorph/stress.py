@@ -57,6 +57,10 @@ class Effect(BaseModel):
     path_shortened: bool = path_shortened_field()
 
 
+class NothingLostError(ValueError):
+    """No part is known to be in the place that is lost."""
+
+
 class FailureResult(BaseModel):
     """Paths run from the directly impacted node to the affected node, along the links.
 
@@ -167,7 +171,7 @@ def _analyze(
                 degraded.add(node.id)
 
     if not failed and not degraded and not also_lost:
-        raise ValueError("failure does not match any node")
+        raise NothingLostError("failure does not match any node")
     failed |= set(also_lost)
     degraded -= failed
     unknown -= failed
