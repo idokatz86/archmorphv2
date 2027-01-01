@@ -29,7 +29,7 @@ import { CorrectLinks, type LinkChange } from "./CorrectLinks";
 import { CorrectPart } from "./CorrectPart";
 import "./GraphView.css";
 import "@xyflow/react/dist/style.css";
-import { type AreaBox, hasAreas, layoutAreas } from "./areas";
+import { type AreaBox, arrowSize, hasAreas, layoutAreas, routeAreas } from "./areas";
 import {
   type CapabilityKind,
   type Catalog,
@@ -250,6 +250,21 @@ function layoutNodes(
   connections: GraphConnection[],
   vertical: boolean,
 ): { nodes: FlowNode[]; routes: Map<string, Point[]>; areas: AreaBox[] } {
+  const roomDown = Math.max(1, window.innerHeight - fitPadding.top - fitPadding.bottom);
+  const roomAcross = Math.max(1, window.innerWidth - fitPadding.left - fitPadding.right);
+  const aspect = roomAcross / roomDown;
+  const card = { width: vertical ? phoneNodeWidth : nodeWidth, height: nodeHeight };
+  const areas = hasAreas(nodes)
+    ? layoutAreas(
+        nodes,
+        connections,
+        card,
+        // A design is mostly read beside its open panel.
+        Math.max(roomAcross / 2, roomAcross - panelWidth) / roomDown,
+        vertical,
+      )
+    : null;
+
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
@@ -264,7 +279,8 @@ function layoutNodes(
       layoutIds.get(connection.target) as string,
     );
   }
-  dagre.layout(layout);
+  // A design in areas has its own places, so the usual layout is not needed.
+  if (!areas) dagre.layout(layout);
 
   // Phones fold the left-to-right ranks into two columns: even ranks on the left and odd ranks
   // on the right, two ranks per block. Lines then cross the gap between the columns instead of
@@ -285,20 +301,6 @@ function layoutNodes(
     blockOffsets[block] = nextTop - (blockTops[block] ?? 0);
     nextTop += (blockBottoms[block] ?? 0) - (blockTops[block] ?? 0) + phoneBlockGap;
   }
-
-  const roomDown = Math.max(1, window.innerHeight - fitPadding.top - fitPadding.bottom);
-  const roomAcross = Math.max(1, window.innerWidth - fitPadding.left - fitPadding.right);
-  const aspect = roomAcross / roomDown;
-  const areas = hasAreas(nodes)
-    ? layoutAreas(
-        nodes,
-        connections,
-        { width: vertical ? phoneNodeWidth : nodeWidth, height: nodeHeight },
-        // A design is mostly read beside its open panel.
-        Math.max(roomAcross / 2, roomAcross - panelWidth) / roomDown,
-        vertical,
-      )
-    : null;
 
   // Very tall columns are spread over several columns, so the picture fits the window.
   const wrapped =
@@ -348,7 +350,13 @@ function layoutNodes(
       className: `evidence-${node.evidence.status}`,
     };
   });
-  return { nodes: flowNodes, routes: wrapped?.routes ?? new Map(), areas: areas?.boxes ?? [] };
+  return {
+    nodes: flowNodes,
+    routes: areas
+      ? routeAreas(areas.positions, areas.boxes, connections, card)
+      : (wrapped?.routes ?? new Map()),
+    areas: areas?.boxes ?? [],
+  };
 }
 
 const ariaLabels = {
@@ -416,6 +424,8 @@ function GraphCanvas({
   edges,
   areas,
   onSelect,
+  onPoint,
+  onFocusPart,
   vertical,
   focusPath,
   onDraw,
@@ -424,6 +434,10 @@ function GraphCanvas({
   edges: (BuiltInEdge | RoutedEdge)[];
   areas: AreaBox[];
   onSelect: (id: string | null) => void;
+  /** The part under the pointer, if any. */
+  onPoint: (id: string | null) => void;
+  /** The part with the keyboard focus, if any. */
+  onFocusPart: (id: string | null) => void;
   vertical: boolean;
   focusPath?: string[] | null;
   /** When set, a link can be drawn from one part to another. */
@@ -588,12 +602,21 @@ function GraphCanvas({
         className="graph-canvas"
         aria-label="Your system"
         onKeyDown={onKeyDown}
+        onFocus={(event) =>
+          onFocusPart(
+            (event.target as HTMLElement).closest(".react-flow__node")?.getAttribute("data-id") ??
+              null,
+          )
+        }
+        onBlur={() => onFocusPart(null)}
       >
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
+          onNodeMouseEnter={(_event, node) => onPoint(node.id)}
+          onNodeMouseLeave={() => onPoint(null)}
           nodesFocusable
           ariaLabelConfig={ariaLabels}
           nodesDraggable={false}
@@ -745,6 +768,8 @@ export function GraphView({
   onCorrectLink?: LinkChange;
 }) {
   const [correcting, setCorrecting] = useState<string | null>(null);
+  const [pointId, setPointId] = useState<string | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [drawn, setDrawn] = useState<{ source: string; target: string } | null>(null);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -955,16 +980,27 @@ export function GraphView({
     info: "var(--color-accent)",
   };
   const quiet = !!paths || !!focusPath;
-  // In areas, "runs in" is mostly clear from the picture. Its lines appear with the open part.
+  // In areas, the lines of the part under the pointer or with the focus stand out, otherwise
+  // those of the open part.
+  const hoverId = [pointId, focusId].find((id) => id && visibleIds.has(id));
+  const shownId = layout.areas.length && hoverId ? hoverId : openId;
+  // In areas, "runs in" is mostly clear from the picture. Its lines appear with the shown part.
   const drawnConnections = layout.areas.length
-    ? visibleConnections.filter(
-        ({ id, kind, source, target }) =>
-          kind !== "placed_in" || hot.has(id) || source === openId || target === openId,
-      )
+    ? visibleConnections
+        .filter(
+          ({ id, kind, source, target }) =>
+            kind !== "placed_in" || hot.has(id) || source === shownId || target === shownId,
+        )
+        // Lines of the shown part are drawn last, so on top of the others.
+        .sort(
+          (a, b) =>
+            Number(a.source === shownId || a.target === shownId) -
+            Number(b.source === shownId || b.target === shownId),
+        )
     : visibleConnections;
   const flowEdges: (BuiltInEdge | RoutedEdge)[] = drawnConnections.map((connection) => {
-    const open = layout.areas.length > 0 && !!openId;
-    const ofOpen = connection.source === openId || connection.target === openId;
+    const open = layout.areas.length > 0 && !!shownId;
+    const ofOpen = connection.source === shownId || connection.target === shownId;
     const points = layout.routes.get(connection.id);
     const shape = points
       ? {
@@ -990,8 +1026,10 @@ export function GraphView({
       markerEnd: {
         type: MarkerType.ArrowClosed,
         color,
-        width: 20,
-        height: 20,
+        // In areas, a fixed size that the routes leave room for.
+        ...(layout.areas.length
+          ? { width: arrowSize, height: arrowSize, markerUnits: "userSpaceOnUse" }
+          : { width: 20, height: 20 }),
       },
       className: hot.has(connection.id) ? `edge-hot edge-${hot.get(connection.id)}` : undefined,
       style: {
@@ -1323,6 +1361,8 @@ export function GraphView({
             edges={flowEdges}
             areas={layout.areas}
             onSelect={selectNode}
+            onPoint={setPointId}
+            onFocusPart={setFocusId}
             vertical={vertical}
             focusPath={focusPath?.path}
             onDraw={
