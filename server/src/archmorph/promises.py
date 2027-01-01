@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from archmorph.catalog import resolve_terraform_type
 from archmorph.graph import (
+    HYBRID_LINKS,
     Connection,
     Evidence,
     Graph,
@@ -194,8 +195,9 @@ def _with_receivers(graph: Graph) -> Graph:
     """Add a link of unknown meaning to each part that may get the requests of another.
 
     A load balancer, queue or topic without a ``sends_to`` link does not say where its
-    requests go, so they may go to every part that needs it. The ID of such a link is the
-    ID of the part that does not say it.
+    requests go, so they may go to every part that needs it. A part that connects to a data
+    centre, such as a VPN gateway, carries requests both ways, so they may also go back along
+    its links. The ID of such a link is the ID of the part that does not say it.
     """
     senders = {link.source for link in graph.connections if link.kind == "sends_to"}
     silent = {
@@ -205,17 +207,26 @@ def _with_receivers(graph: Graph) -> Graph:
         and (match := resolve_terraform_type(node.kind))
         and match[0].name in POSSIBLE_RECEIVER_CAPABILITIES
     }
+    tunnels = {node.id for node in graph.nodes if node.kind in HYBRID_LINKS}
+    known = {(link.source, link.target) for link in graph.connections if link.kind != "placed_in"}
     receivers = [
         link.model_copy(
             update={
-                "id": link.target,
+                "id": link.source
+                if link.source in tunnels and link.target not in tunnels
+                else link.target,
                 "source": link.target,
                 "target": link.source,
                 "kind": "unknown",
             }
         )
         for link in graph.connections
-        if link.kind == "needs" and link.target in silent
+        if (link.kind == "needs" and link.target in silent)
+        or (
+            link.kind != "placed_in"
+            and tunnels & {link.source, link.target}
+            and (link.target, link.source) not in known
+        )
     ]
     if not receivers:
         return graph
@@ -272,9 +283,17 @@ class _Reach:
 
     def missing(self, targets: Collection[str]) -> list[Missing]:
         found = []
+        tunnels = {node.id for node in self.graph.nodes if node.kind in HYBRID_LINKS}
         for target in sorted(set(targets) & self.possible):
             link_id = self.unknown_link(target)
-            if link_id in self.parents or link_id in self.possible:
+            if link_id in tunnels:
+                fact = (
+                    "This part connects to a data centre and carries requests both ways, but the "
+                    f"design has links one way only. If requests go on from it, {target} can be "
+                    "reached."
+                )
+                found.append(Missing(node_id=link_id, fact=fact))
+            elif link_id in self.parents or link_id in self.possible:
                 fact = (
                     "It is not known where this part sends its requests. If they go to a part "
                     f"that needs it, {target} can be reached."

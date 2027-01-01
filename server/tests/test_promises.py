@@ -848,6 +848,47 @@ def test_a_load_balancer_that_does_not_say_where_it_sends_requests() -> None:
     assert one(graph, reach("never_reaches", ["user"], ["db"]))["answer"] == "holds"
 
 
+def test_a_link_to_a_data_centre_carries_requests_both_ways() -> None:
+    graph = {
+        "nodes": [
+            part("agent"),
+            part("vpn", "azurerm_virtual_network_gateway", "azure"),
+            part("tunnel", "azurerm_virtual_network_gateway_connection", "azure"),
+            part("company", "archmorph_on_premises", "other"),
+            part("other"),
+        ],
+        "connections": [
+            link("agent", "vpn", "sends_to"),
+            link("tunnel", "vpn", "needs"),
+            link("tunnel", "company", "sends_to"),
+        ],
+    }
+    answer = one(graph, reach("never_reaches", ["agent"], ["company"]))
+    assert answer["answer"] == "cannot_tell"
+    assert [item["node_id"] for item in answer["missing"]] == ["vpn"]
+    assert "both ways" in answer["missing"][0]["fact"]
+    assert one(graph, reach("never_reaches", ["company"], ["other"]))["answer"] == "holds"
+    # The company's side may also send requests into the cloud.
+    back = one(graph, reach("never_reaches", ["company"], ["agent"]))
+    assert back["answer"] == "cannot_tell"
+    assert {item["node_id"] for item in back["missing"]} <= {"vpn", "tunnel"}
+    graph["connections"][1]["kind"] = "unknown"
+    assert one(graph, reach("never_reaches", ["agent"], ["company"]))["answer"] == "cannot_tell"
+    graph["connections"][1]["kind"] = "needs"
+    # A link of unknown meaning that is there is the missing fact, not the way back beside it.
+    graph["connections"].append(link("vpn", "tunnel", "unknown", "why"))
+    known = one(graph, reach("never_reaches", ["agent"], ["company"]))
+    assert [item.get("link_id") for item in known["missing"]] == ["why"]
+    graph["connections"].pop()
+    # A load balancer beside the tunnel is not blamed for the way back through it.
+    graph["nodes"].append(part("lb", "aws_lb"))
+    graph["connections"].append(link("vpn", "lb", "sends_to"))
+    beside = one(graph, reach("never_reaches", ["lb"], ["vpn"]))
+    assert [item["node_id"] for item in beside["missing"]] == ["vpn"]
+    graph["connections"].append(link("vpn", "tunnel", "sends_to"))
+    assert one(graph, reach("never_reaches", ["agent"], ["company"]))["answer"] == "broken"
+
+
 def test_summary_of_a_holding_promise_names_its_limits() -> None:
     graph = {"nodes": [part("a"), part("b")], "connections": []}
     output = {"answers": check(graph, {"id": "p", **reach("never_reaches", ["a"], ["b"])})}

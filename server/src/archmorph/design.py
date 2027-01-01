@@ -31,7 +31,7 @@ from archmorph.catalog import (
     resolve_terraform_type,
 )
 from archmorph.compromise import AGENT_RUNTIMES, tool_gateways
-from archmorph.graph import Connection, Evidence, Graph, Node, Setting, link_id
+from archmorph.graph import HYBRID_LINKS, Connection, Evidence, Graph, Node, Setting, link_id
 from archmorph.morph import product_name, written_engine
 
 router = APIRouter()
@@ -51,31 +51,6 @@ _CLOUD_WORDS: dict[Cloud, str] = {
 }
 _CLOUD_NAMES: dict[Cloud, str] = {"aws": "AWS", "azure": "Azure", "gcp": "Google Cloud"}
 
-# Parts that connect a cloud to the company's data centre, or a hub that may carry that link.
-HYBRID_LINKS = frozenset(
-    {
-        "aws_customer_gateway",
-        "aws_dx_connection",
-        "aws_dx_gateway",
-        "aws_dx_transit_virtual_interface",
-        "aws_ec2_transit_gateway",
-        "aws_ec2_transit_gateway_vpc_attachment",
-        "aws_vpn_connection",
-        "aws_vpn_gateway",
-        "azurerm_express_route_circuit",
-        "azurerm_local_network_gateway",
-        "azurerm_virtual_network_gateway",
-        "azurerm_virtual_network_gateway_connection",
-        "google_compute_ha_vpn_gateway",
-        "google_compute_interconnect",
-        "google_compute_interconnect_attachment",
-        "google_compute_router",
-        "google_compute_vpn_gateway",
-        "google_compute_vpn_tunnel",
-        "google_network_connectivity_hub",
-        "google_network_connectivity_spoke",
-    }
-)
 DATABASE_CAPABILITIES = frozenset({"postgresql_database", "key_value_database", "data_warehouse"})
 # Databases without a capability. A Cosmos DB account is left out: in the agent platform of Azure
 # it holds the agents' own conversations, so it is no tool.
@@ -122,7 +97,8 @@ What a good design is:
   part, without a second part for its server, namespace or table. An AI agent is the exception:
   always show its own identity. Show one part for things that repeat, such as "Private
   endpoints". Leave out alerts, tags, route tables, address ranges, public addresses and role
-  assignments.
+  assignments. What the person asks for always wins: when they want an alert, an email or any
+  other thing of this list, show a part for it, also in a change of the current design.
 - Honest about a vague request: when it does not say what the system must do, do not guess a whole
   system. Show at most 3 parts, say in the summary that this is only a start, and ask what people
   want to do with it, who uses it and which data it keeps.
@@ -162,6 +138,8 @@ How to write it:
   "placed_in" when the source runs inside the target, such as a subnet. Follow the
   direction of the request. Link every part. Do not link everything to monitoring or to private
   endpoints; one link from the main part is enough. A link needs a reason of a few words.
+- A request to another place needs links for its whole way, each from one stop to the next: from the
+  app or gateway to the VPN gateway, on to its connection, and on to the company side.
 - title: 2 to 6 words. summary: two or three plain sentences that say how it works, for a manager.
 - assumptions: what you decided for the person because they did not say it. At most 6, short.
 - questions: what would really change this design. At most 4, each with 2 to 4 short options.
