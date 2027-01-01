@@ -215,3 +215,73 @@ test("a type that nobody touched stays, even when the products arrive late", () 
   fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
   expect(onSave.mock.lastCall?.[0]).toMatchObject({ kind: node.kind, provider: "azure" });
 });
+
+test("a person adds and removes marks; an added mark is stated, a kept guess stays a guess", () => {
+  const guessed: GraphData = {
+    ...reading,
+    nodes: [
+      {
+        ...(reading.nodes[0] as GraphNode),
+        marks: [
+          { name: "way_out", evidence: { source: "Guessed from the type.", status: "inferred" } },
+          { name: "open_to_outsiders", evidence: { source: "main.tf:3", status: "observed" } },
+        ],
+      },
+      reading.nodes[1] as GraphNode,
+    ],
+  };
+  const onSave = vi.fn();
+  render(
+    <CorrectPart
+      node={guessed.nodes[0] as GraphNode}
+      catalog={catalog}
+      onSave={onSave}
+      onCancel={() => {}}
+    />,
+  );
+  const sensitive = screen.getByRole("checkbox", { name: "Sensitive" });
+  const wayOut = screen.getByRole("checkbox", { name: /Way out \(guessed from the type\)/ });
+  expect(sensitive).toHaveProperty("checked", false);
+  expect(wayOut).toHaveProperty("checked", true);
+  fireEvent.click(sensitive);
+  fireEvent.click(wayOut);
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  const correction = onSave.mock.lastCall?.[0];
+  expect(correction.marks).toEqual(["sensitive", "open_to_outsiders"]);
+  expect(isCorrections({ vm: correction }, guessed)).toBe(true);
+  const corrected = applyCorrections(guessed, { vm: correction });
+  expect(corrected.nodes[0]?.marks).toEqual([
+    { name: "sensitive", evidence: { source: "Corrected by you in Archmorph.", status: "stated" } },
+    { name: "open_to_outsiders", evidence: { source: "main.tf:3", status: "observed" } },
+  ]);
+  expect(isGraph(corrected)).toBe(true);
+  // Removing every mark leaves the field out, as the server does.
+  const none = applyCorrections(guessed, { vm: { ...correction, marks: [] } });
+  expect(JSON.parse(JSON.stringify(none)).nodes[0]).not.toHaveProperty("marks");
+});
+
+test("saved marks must be known names, each once", () => {
+  const ok = { name: "jobs", kind: "unknown", provider: "azure" };
+  expect(isCorrections({ vm: { ...ok, marks: [] } }, reading)).toBe(true);
+  expect(isCorrections({ vm: { ...ok, marks: ["secret"] } }, reading)).toBe(false);
+  expect(isCorrections({ vm: { ...ok, marks: ["way_out", "way_out"] } }, reading)).toBe(false);
+  expect(isCorrections({ vm: { ...ok, marks: "way_out" } }, reading)).toBe(false);
+  const marked = (marks: unknown) => ({
+    nodes: [{ ...(reading.nodes[0] as GraphNode), marks }],
+    connections: [],
+  });
+  const evidence = { source: "Guessed from the type.", status: "inferred" };
+  expect(isGraph(reading)).toBe(true);
+  expect(isGraph(marked([{ name: "sensitive", evidence }]))).toBe(true);
+  expect(isGraph(marked([{ name: "public", evidence }]))).toBe(false);
+  expect(isGraph(marked([{ name: "sensitive" }]))).toBe(false);
+  expect(isGraph(marked([{ name: "sensitive", evidence, extra: 1 }]))).toBe(false);
+  expect(
+    isGraph(
+      marked([
+        { name: "sensitive", evidence },
+        { name: "sensitive", evidence },
+      ]),
+    ),
+  ).toBe(false);
+});

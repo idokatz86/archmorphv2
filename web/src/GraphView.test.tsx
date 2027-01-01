@@ -821,3 +821,52 @@ test("in areas, the whole system shows every line, also where a part runs", asyn
     expect(canvas.edges.map((edge) => edge.id).sort()).toEqual(["api-db", "web-api"]),
   );
 });
+
+test("marks show as words with icons on the card, in its name, the list and the panel", () => {
+  const graph = {
+    nodes: [
+      {
+        id: "mail",
+        name: "Mail",
+        kind: "aws_sesv2_email_identity",
+        provider: "aws",
+        region: null,
+        marks: [
+          { name: "way_out", evidence: { source: "Guessed from the type.", status: "inferred" } },
+          {
+            name: "sensitive",
+            evidence: { source: "Corrected by you in Archmorph.", status: "stated" },
+          },
+        ],
+        evidence: { source: "main.tf:1", status: "observed" },
+      },
+      {
+        id: "plain",
+        name: "Plain",
+        kind: "service",
+        provider: "aws",
+        region: null,
+        evidence: { source: "main.tf:2", status: "observed" },
+      },
+    ],
+    connections: [],
+  };
+  expect(isGraph(graph)).toBe(true);
+  const { container } = render(<GraphView graph={graph} />);
+  const card = container.querySelector(".graph-node .part-marks");
+  expect([...(card?.querySelectorAll("li") ?? [])].map((item) => item.textContent)).toEqual([
+    "Way out",
+    "Sensitive",
+  ]);
+  expect(card?.querySelectorAll("svg[aria-hidden='true']")).toHaveLength(2);
+  expect(card?.querySelector(".evidence-inferred")?.textContent).toBe("Way out");
+  expect(container.querySelectorAll(".graph-node .part-marks")).toHaveLength(1);
+  expect(canvas.nodes.find((node) => node.id === "mail")?.ariaLabel).toMatch(
+    /, way out, sensitive$/,
+  );
+  expect(screen.getByText(/Way out · Sensitive/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Mail" }));
+  expect(
+    screen.getByText(/Way out: Inferred, not read. Check it. Guessed from the type./),
+  ).toBeTruthy();
+});

@@ -192,7 +192,12 @@ export function CorrectPart({
                   <Icon size={16} aria-hidden="true" focusable="false" />
                   <span>
                     {markWords[mark]}
-                    {guessed && <small> (guessed from the type)</small>}
+                    {guessed && (
+                      <>
+                        {" "}
+                        <small>(guessed from the type)</small>
+                      </>
+                    )}
                   </span>
                 </label>
               </li>
