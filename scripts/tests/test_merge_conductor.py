@@ -206,7 +206,8 @@ class FakeGitHub:
             return [{"number": 5}]
         if path.endswith("/pulls/5"):
             merged = {"login": f"{APP}[bot]"}
-            return {"node_id": "PR_5", "merged_by": merged, "body": "Does it.\n\nFixes #4"}
+            body = "Does it.\n\nFixes #4"
+            return {"number": 5, "node_id": "PR_5", "merged_by": merged, "body": body}
         if "issues?labels=main-broken" in path:
             return self.broken_issues
         self.writes.append((path, *args))
