@@ -71,15 +71,6 @@ class OnlyWithApproval(_Promise):
     targets: PartIds
 
 
-class StillReaches(_Promise):
-    """A part in ``sources`` can reach each part in ``targets``, also over an approval. It
-    says what the system needs to do its work."""
-
-    kind: Literal["still_reaches"]
-    sources: PartIds
-    targets: PartIds
-
-
 class NeverCarriesOut(_Promise):
     """No part in ``sources`` can reach both a part in ``data`` and a part in ``exits``."""
 
@@ -122,7 +113,7 @@ class KeepsWorking(_Promise):
 
 
 Promise = Annotated[
-    NeverReaches | OnlyWithApproval | StillReaches | NeverCarriesOut | KeepsWorking,
+    NeverReaches | OnlyWithApproval | NeverCarriesOut | KeepsWorking,
     Field(discriminator="kind"),
 ]
 
@@ -150,8 +141,7 @@ class Missing(BaseModel):
 class PromiseAnswer(BaseModel):
     """``ways`` hold the shortest way that breaks the promise, from source to target.
     ``never_carries_out`` has two: to the data and to the exit. ``keeps_working`` has the
-    way from what was ``lost`` to the part, and its ``status``. A broken ``still_reaches`` has
-    none, because no way is there."""
+    way from what was ``lost`` to the part, and its ``status``."""
 
     id: str
     kind: str
@@ -336,21 +326,6 @@ def _check_reach(
         return answer
     answer.checked_parts, answer.checked_ways = reach.counts()
     answer.relies_on = facts
-    return answer
-
-
-def _check_still_reaches(graph: Graph, promise: StillReaches, facts: list[str]) -> PromiseAnswer:
-    reach = _Reach(graph, promise.sources)
-    answer = PromiseAnswer(id=promise.id, kind=promise.kind, answer="holds")
-    unsure = [target for target in promise.targets if target not in reach.parents]
-    if any(target not in reach.possible for target in unsure):
-        answer.answer = "broken"
-    elif unsure:
-        answer.answer = "cannot_tell"
-        answer.missing = reach.missing(unsure)
-    else:
-        answer.checked_parts, answer.checked_ways = reach.counts()
-        answer.relies_on = facts
     return answer
 
 
@@ -792,8 +767,6 @@ def check_promises(graph: Graph, promises: list[Promise]) -> PromiseResult:
             answers.append(_check_keeps_working(graph, promise, links, cache))
         elif isinstance(promise, NeverCarriesOut):
             answers.append(_check_carries_out(requests, promise, facts))
-        elif isinstance(promise, StillReaches):
-            answers.append(_check_still_reaches(requests, promise, facts))
         else:
             answers.append(_check_reach(requests, promise, facts))
     return PromiseResult(answers=answers)

@@ -24,7 +24,6 @@ from archmorph.graph import Graph, limit_message
 from archmorph.models import ModelError
 from archmorph.morph import MorphResult, morph_cloud
 from archmorph.promises import PromiseRequest
-from archmorph.repair import RepairRequest
 from archmorph.ship import ship_graph
 from archmorph.stress import Failure, analyze_failure
 from archmorph.traffic import TrafficRequest
@@ -75,9 +74,6 @@ MultiplierInput = Annotated[
 _PROMISES_SCHEMA = _inline_refs(PromiseRequest.model_json_schema())["properties"]["promises"]
 _PROMISES_SCHEMA["items"].pop("discriminator")  # its mapping points at removed definitions
 PromisesInput = Annotated[Any, WithJsonSchema(_PROMISES_SCHEMA, mode="validation")]
-PromiseIdInput = Annotated[
-    Any, WithJsonSchema(RepairRequest.model_json_schema()["properties"]["promise_id"])
-]
 DiagramNameInput = Annotated[
     Any, WithJsonSchema(DiagramRequest.model_json_schema()["properties"]["name"])
 ]
@@ -444,22 +440,6 @@ async def test_traffic_tool(
 async def check_promises_tool(graph: GraphInput, promises: PromisesInput) -> CallToolResult:
     return await run_in_threadpool(
         _feature_result, "check_promises", {"graph": graph, "promises": promises}
-    )
-
-
-@server.tool(
-    name="repair_promise",
-    title="Repair promise",
-    description=FEATURES["repair_promise"][0] + GRAPH_HANDOFF,
-    annotations=READ_ONLY,
-)
-async def repair_promise_tool(
-    graph: GraphInput, promises: PromisesInput, promise_id: PromiseIdInput
-) -> CallToolResult:
-    return await run_in_threadpool(
-        _feature_result,
-        "repair_promise",
-        {"graph": graph, "promises": promises, "promise_id": promise_id},
     )
 
 
