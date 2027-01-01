@@ -60,7 +60,8 @@
             "aws_sesv2_email_identity"
           ]
         },
-        "check_by_hand": "A failed job reaches an email address of finance. A sender identity alone, or a subscription that is not email, does not."
+        "check_by_hand": "A failed job reaches an email address of finance. A sender identity alone, or a subscription that is not email, does not.",
+        "most": 11
       }
     ]
   },

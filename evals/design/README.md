@@ -19,6 +19,8 @@ uv run python ../evals/design/run.py --exam
 uv run python ../evals/design/run.py --exam hybrid-dns-aws
 ```
 
+The score counts only what the program can check. Add `--save FILE` to keep each design with its questions, and read it before you publish a result; the run also prints what to check by hand.
+
 **Nobody may use the exam to improve the model instructions.** If a request fails, move the whole case (including its checks and any follow-up) to `wishes.json` and remove it from `exam.json` before anyone works on the failure. It is then a regression case, not held-out evidence.
 
 The same runner checks both sets. The `why` field gives the vendor-backed reason for the rubric; it is for the reviewer, not sent to the model. When a request is too vague to justify a product, `needs` is empty: the reviewer should check that the questions clarify the workload rather than inventing it. Also review what type checks cannot prove, such as both directions of hybrid DNS, private access, actual data location, or approval before a refund.
@@ -29,7 +31,7 @@ The same runner checks both sets. The `why` field gives the vendor-backed reason
 |---|---|---|
 | 1 Jan 2027 | 1 | 4 of 14 |
 
-Model: `gpt-6.2-sol`, version 2026-11-17, medium reasoning, with the code of commit `6a31eb0` and the checks as they were written in #146. Passed: `hybrid-dns-aws`, `nightly-csv-aws` and its change, `sensor-replay-aws`. After the run a code review asked for fairer checks: some more products count, and hybrid DNS also needs a forwarding rule. The result above was not calculated again.
+Model: `gpt-6.2-sol`, version 2026-11-17, medium reasoning, with the code of commit `6a31eb0` and the checks as they were written in #146. Passed: `hybrid-dns-aws`, `nightly-csv-aws` and its change, `sensor-replay-aws`. After the run a code review asked for fairer checks: some more products count, and hybrid DNS also needs a forwarding rule. The result above was not calculated again. The designs were not saved, so nobody has checked the four passes by hand.
 
 - **Too large: 9 of the 10 failures.** A design had 11 to 14 parts where the exam allows 7 to 13. In all of these every needed part was there. One also had a part outside the cloud that the request ruled out.
 - **Too vague to design: 2 of those 9.** "Boss says we need something in the cloud" got 11 parts, and "need gcp for the team by friday" got 7. The exam expects questions and at most 3 parts.

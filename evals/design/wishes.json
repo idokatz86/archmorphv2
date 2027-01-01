@@ -172,7 +172,8 @@
       "azurerm_synapse_workspace"
     ],
     "most": 8,
-    "why": "A durable queue lets the receiver acknowledge after enqueueing rather than waiting for the tally, while the worker handles retries and deduplicates deliveries: https://learn.microsoft.com/en-us/azure/architecture/patterns/queue-based-load-leveling"
+    "why": "A durable queue lets the receiver acknowledge after enqueueing rather than waiting for the tally, while the worker handles retries and deduplicates deliveries: https://learn.microsoft.com/en-us/azure/architecture/patterns/queue-based-load-leveling",
+    "check_by_hand": "Something reads the queue and does the tally. One function app may do both."
   },
   "expenses-azure": {
     "text": "ב-Azure צריך טופס הוצאות פנימי עם היסטוריה. הכל באזור אחד בלבד, בלי גישה מהאינטרנט",
@@ -314,7 +315,8 @@
       "google_dataproc_cluster"
     ],
     "most": 7,
-    "why": "Choose Frankfurt explicitly for SQL data and processing rather than assuming the EU multi-region restricts them to Frankfurt: https://docs.cloud.google.com/bigquery/docs/locations"
+    "why": "Choose Frankfurt explicitly for SQL data and processing rather than assuming the EU multi-region restricts them to Frankfurt: https://docs.cloud.google.com/bigquery/docs/locations",
+    "region": "europe-west3"
   },
   "thumbnails-gcp": {
     "text": "gcp uploads photos, make thumbails in the background. originals must stay even if a worker gets retried",
@@ -349,7 +351,8 @@
             "google_sql_database_instance",
             "google_alloydb_cluster"
           ]
-        }
+        },
+        "most": 12
       }
     ]
   },

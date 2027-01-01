@@ -39,6 +39,13 @@ def check(case: dict[str, Any], design: dict[str, Any]) -> list[str]:
     problems += [f"not linked: {n['name']}" for n in design["nodes"] if n["id"] not in linked]
     if len(design["nodes"]) > case.get("most", 28):
         problems.append(f"{len(design['nodes'])} parts")
+    if "region" in case:
+        needed = {kind for any_of in case["needs"].values() for kind in any_of}
+        problems += [
+            f"{n['name']} is in {n.get('region')}, not in {case['region']}"
+            for n in design["nodes"]
+            if n["kind"] in needed and n.get("region") != case["region"]
+        ]
     if not design["design"]["questions"]:
         problems.append("no questions")
     if "script" in case and not re.search(case["script"], design["design"]["summary"]):
@@ -59,6 +66,7 @@ def lost(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check designs from the live model.")
     parser.add_argument("--exam", action="store_true", help="use the held-out exam")
+    parser.add_argument("--save", type=Path, help="write each design to this file, to read it")
     parser.add_argument("names", nargs="*", metavar="case", help="case names (default: all)")
     args = parser.parse_args()
     source = "exam.json" if args.exam else "wishes.json"
@@ -82,6 +90,7 @@ def main() -> int:
 
     client = TestClient(create_app())
     good = runs = 0
+    saved: list[dict[str, Any]] = []
     for name in args.names or cases:
         case = cases[name]
         text, design = case["text"], None
@@ -100,7 +109,8 @@ def main() -> int:
                 print(f"FAIL {label} {seconds:.0f}s\n     {response.text[:300]}")
                 break
             answer = response.json()
-            problems = check(case, answer)
+            limit = {"most": step["most"]} if step and "most" in step else {}
+            problems = check(case | limit, answer)
             if step and design:
                 old = {node["id"] for node in design["nodes"]}
                 new = [node for node in answer["nodes"] if node["id"] not in old]
@@ -112,11 +122,19 @@ def main() -> int:
                 problems += lost(design, answer)
             design = answer
             good += not problems
+            by_hand = (step or case).get("check_by_hand")
+            saved.append(
+                {"case": label, "problems": problems, "by_hand": by_hand, "design": answer}
+            )
             result = "FAIL" if problems else "ok  "
             print(f"{result} {label} {seconds:.0f}s {len(answer['nodes'])} parts")
             for problem in dict.fromkeys(problems):
                 print(f"     {problem}")
-    print(f"\n{good} of {runs} designs passed")
+            if by_hand:
+                print(f"     check by hand: {by_hand}")
+    if args.save:
+        args.save.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"\n{good} of {runs} designs passed the automatic checks")
     return 0 if good == runs else 1
 
 
