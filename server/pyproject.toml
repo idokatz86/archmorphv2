@@ -9,7 +9,7 @@ dependencies = [
     "fastapi>=0.168,<0.169",
     "mcp>=2,<3",
     "openai>=2,<3",
-    "python-hcl2>=7,<8",
+    "python-hcl2>=7,<9",
     "uvicorn>=0.57,<0.59",
 ]
 
