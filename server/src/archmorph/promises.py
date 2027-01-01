@@ -15,11 +15,12 @@ from archmorph.graph import (
     LinkKind,
     Node,
     follow_requests,
+    location_key,
     parent_path,
     path_shortened_field,
     region_of,
 )
-from archmorph.stress import Failure, _zones, failure_causes
+from archmorph.stress import Failure, _zones, azure_zones, failure_causes
 from archmorph.traffic import POSSIBLE_RECEIVER_CAPABILITIES
 
 router = APIRouter(prefix="/api/promises", tags=["promises"])
@@ -78,6 +79,10 @@ class Loss(BaseModel):
     )
     value: Id | None = Field(
         default=None, description="The part, zone or region that is lost. Not for any_zone."
+    )
+    region: Id | None = Field(
+        default=None,
+        description="Only for an Azure zone, when the design has zones in several Azure regions.",
     )
 
     @model_validator(mode="after")
@@ -328,12 +333,16 @@ def _check_carries_out(graph: Graph, promise: NeverCarriesOut) -> PromiseAnswer:
 
 def _location_known(node: Node, loss: Failure) -> bool:
     if loss.type == "zone":
-        return bool(_zones(node))
+        zones = _zones(node)
+        if node.provider == "azure" and location_key(loss.value) in zones and not node.region:
+            return False
+        return bool(zones)
     if loss.type == "region":
         return node.region is not None and region_of(node.provider, node.region) is not None
     return True
 
 
+_NO_ZONE = Failure(type="zone", value="any")
 # Statuses of the parts that a loss affects, by part ID.
 Statuses = dict[str, str]
 LOST = {"failed", "unreachable"}
@@ -515,28 +524,41 @@ def _check_keeps_working(
 ) -> PromiseAnswer:
     nodes = {node.id: node for node in graph.nodes}
     extra: set[str] = set()
+    known_azure = azure_zones(graph)
     if promise.loss.type == "any_zone":
-        zones = sorted({zone for n in graph.nodes if n.provider != "azure" for zone in _zones(n)})
-        if not zones:
+        zones: list[tuple[str, str | None]] = [
+            (zone, None)
+            for zone in sorted({z for n in graph.nodes if n.provider != "azure" for z in _zones(n)})
+        ]
+        zones += [
+            (zone, region)
+            for region, zone in sorted((r or "", z) for r, z in known_azure)
+            if region
+        ]
+        if not zones and not known_azure:
             raise ValueError(f"Promise {promise.id}: the design has no zone to lose.")
         if len(zones) > MAX_ANY_ZONES:
             raise ValueError(
                 f"Promise {promise.id}: any_zone can lose at most {MAX_ANY_ZONES} zones one at "
                 f"a time; this design has {len(zones)}. Name one zone instead."
             )
-        losses = [Failure(type="zone", value=zone) for zone in zones]
-        # One Azure zone can be named only with its region, so it is not lost here.
-        extra = {n.id for n in graph.nodes if n.provider == "azure" and len(_zones(n)) == 1}
+        losses = [Failure(type="zone", value=zone, region=region) for zone, region in zones]
+        # An Azure zone without a region cannot be named, so each part in one may be lost.
+        extra = {
+            n.id
+            for n in graph.nodes
+            if n.provider == "azure" and len(_zones(n)) == 1 and not n.region
+        }
     else:
         value = promise.loss.value or ""
         if promise.loss.type == "node" and value not in nodes:
             raise ValueError(
                 f"Promise {promise.id}: part {promise.loss.value} is not in the design."
             )
-        losses = [Failure(type=promise.loss.type, value=value)]
+        losses = [Failure(type=promise.loss.type, value=value, region=promise.loss.region)]
 
     def run(case: str, loss: Failure, also_lost: set[str]) -> Run:
-        key = (case, loss.type, loss.value)
+        key = (case, loss.type, loss.value, loss.region or "")
         if key not in cache:
             if case == "best":
                 cache[key] = links.surest(loss)
@@ -579,6 +601,9 @@ def _check_keeps_working(
             elif part in best:
                 weakened.add(part)
 
+    if not losses:
+        for node_id in sorted(extra):
+            missing[(None, node_id)] = _doubt(node_id, None, _NO_ZONE, nodes, True, False, False)
     answer = PromiseAnswer(id=promise.id, kind=promise.kind, answer="holds")
     if broken is not None:
         answer.answer = "broken"
@@ -592,9 +617,8 @@ def _check_keeps_working(
         answer.relies_on = [
             *_relies_on(graph),
             *(
-                ["Losing one Azure zone is not tested, because an Azure zone needs its region."]
-                if promise.loss.type == "any_zone"
-                and any(n.provider == "azure" and n.zones for n in graph.nodes)
+                ["Azure zone numbers are taken to be those of one subscription."]
+                if known_azure and promise.loss.type in {"zone", "any_zone"}
                 else []
             ),
         ]
@@ -633,8 +657,8 @@ def _doubt(
     if azure:
         return Missing(
             node_id=part,
-            fact="Losing one Azure zone cannot be tested yet, because an Azure zone needs "
-            "its region.",
+            fact="The region of this part is not known, and an Azure zone is only known "
+            "together with its region.",
         )
     if not _location_known(nodes[part], loss):
         place = "zone" if loss.type == "zone" else "region"

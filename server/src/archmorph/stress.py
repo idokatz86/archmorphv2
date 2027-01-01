@@ -1,10 +1,10 @@
 import heapq
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Collection, Mapping
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from archmorph.catalog import keeps_what_it_gets
 from archmorph.graph import (
@@ -25,6 +25,12 @@ class Failure(BaseModel):
 
     type: Literal["node", "zone", "region"]
     value: str
+    region: str | None = Field(
+        default=None,
+        exclude_if=lambda region: region is None,
+        description="Only for an Azure zone, which is a number in a region. It may be left out "
+        "when all Azure parts with a zone are in one region.",
+    )
 
     @field_validator("value")
     @classmethod
@@ -77,6 +83,30 @@ def _zones(node: Node) -> set[str]:
     return zones
 
 
+def azure_zones(graph: Graph) -> set[tuple[str | None, str]]:
+    """Return the region and number of each Azure zone; the region is None when not known."""
+    return {
+        (region_of("azure", node.region) if node.region else None, zone)
+        for node in graph.nodes
+        if node.provider == "azure"
+        for zone in _zones(node)
+    }
+
+
+def _azure_region(graph: Graph, failure: Failure, value: str) -> str | None:
+    """Return the region of an Azure zone that fails, or None when the zone is not in Azure."""
+    zones = azure_zones(graph)
+    if not any(zone == value for _, zone in zones):
+        return None
+    if failure.region:
+        return region_of("azure", failure.region)
+    regions = {region for region, _ in zones}
+    region = regions.pop()
+    if regions or region is None:
+        raise ValueError("Azure zone failures require a region; zone-only requests are ambiguous")
+    return region
+
+
 def analyze_failure(
     graph: Graph, failure: Failure, paths: bool = True, also_lost: Collection[str] = ()
 ) -> FailureResult:
@@ -103,10 +133,7 @@ def _analyze(
     graph: Graph, failure: Failure, paths: bool, also_lost: Collection[str]
 ) -> tuple[FailureResult, dict[str, str | None]]:
     value = location_key(failure.value)
-    if failure.type == "zone" and any(
-        node.provider == "azure" and value in _zones(node) for node in graph.nodes
-    ):
-        raise ValueError("Azure zone failures require a region; zone-only requests are ambiguous")
+    azure_region = _azure_region(graph, failure, value) if failure.type == "zone" else None
 
     failed: set[str] = set()
     degraded: set[str] = set()
@@ -125,6 +152,12 @@ def _analyze(
         elif not (zones := _zones(node)):
             unknown.add(node.id)
         elif value in zones:
+            if azure_region and node.provider == "azure":
+                region = region_of("azure", node.region) if node.region else None
+                if region != azure_region:
+                    if region is None:
+                        unknown.add(node.id)
+                    continue
             if zones == {value}:
                 failed.add(node.id)
             else:
@@ -156,7 +189,7 @@ def _spread(
     incoming: dict[str, set[tuple[str, LinkKind]]] = defaultdict(set)
     sends_to: dict[str, set[str]] = defaultdict(set)
     senders: dict[str, set[str]] = defaultdict(set)
-    places: dict[tuple[str, str], int] = defaultdict(int)
+    placed: dict[tuple[str, str], set[str]] = defaultdict(set)
     for link in graph.connections:
         if (link.source, link.kind) in incoming[link.target]:
             continue
@@ -165,7 +198,7 @@ def _spread(
             sends_to[link.source].add(link.target)
             senders[link.target].add(link.source)
         elif link.kind == "placed_in":
-            places[(link.source, kinds[link.target])] += 1
+            placed[(link.source, kinds[link.target])].add(link.target)
     # A queue or a bucket keeps what it gets, so a receiver that stops does not harm it.
     sources = {
         target: sorted(
@@ -202,12 +235,33 @@ def _spread(
                 elif status == "failed" and kind == "placed_in":
                     place = (source, kinds[node_id])
                     lost_places[place] += 1
-                    if lost_places[place] < places[place]:
+                    if lost_places[place] < len(placed[place]):
                         continue
                 heapq.heappush(queue, (depth + 1, source, node_id))
 
+    def shorten(first: set[str]) -> None:
+        """Give each failed part the shortest way back to what was lost. A part that fails
+        when all of several targets have failed got the last of them as its cause."""
+        behind = dict.fromkeys(first, 0)
+        because: dict[str, str | None] = dict.fromkeys(first)
+        queue = deque(sorted(first))
+        while queue:
+            node_id = queue.popleft()
+            for source, kind in sources.get(node_id, []):
+                if source in behind or source not in hit or kind == "unknown":
+                    continue
+                if kind == "sends_to" and not sends_to[source] <= hit:
+                    continue
+                if kind == "placed_in" and not placed[(source, kinds[node_id])] <= hit:
+                    continue
+                behind[source], because[source] = behind[node_id] + 1, node_id
+                queue.append(source)
+        depths.update(behind)
+        parents.update(because)
+
     settle([(0, node_id, "") for node_id in failed], "failed")
     hit = set(statuses)
+    shorten(failed)
 
     # A failed target weakens a load balancer or what is placed in it, unless that fails too.
     weakened = [(0, node_id, "") for node_id in degraded]

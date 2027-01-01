@@ -310,21 +310,34 @@ def test_keeps_working_way_follows_the_rules_of_a_queue() -> None:
     assert answer["ways"] == [{"path": ["worker", "middle", "queue"]}]
 
 
-def test_any_zone_does_not_claim_to_test_azure_zones() -> None:
+def test_any_zone_loses_each_azure_zone_of_each_region() -> None:
+    def vm(name: str, region: str | None, zone: str) -> Json:
+        return part(name, "azurerm_linux_virtual_machine", "azure", region=region, zones=[zone])
+
     graph = {
         "nodes": [
-            part("app", "azurerm_linux_web_app", "azure", region="westeurope", zones=["1"]),
-            part("vm", zones=["us-east-1a", "us-east-1b"]),
+            part("lb", "azurerm_lb", "azure", region="westeurope", zones=["1", "2"]),
+            vm("one", "westeurope", "1"),
+            vm("two", "westeurope", "2"),
+            vm("far", "northeurope", "1"),
         ],
-        "connections": [],
+        "connections": [link("lb", "one", "sends_to"), link("lb", "two", "sends_to")],
     }
-    answer = one(graph, keeps(["app"], "any_zone"))
-    assert answer["answer"] == "cannot_tell"
-    assert "Azure zone" in answer["missing"][0]["fact"]
-
-    answer = one(graph, keeps(["vm"], "any_zone"))
+    answer = one(graph, keeps(["lb"], "any_zone"))
     assert answer["answer"] == "holds"
-    assert any("Azure zone" in item for item in answer["relies_on"])
+    assert any("one subscription" in item for item in answer["relies_on"])
+
+    graph["connections"].append(link("lb", "far", "needs"))
+    answer = one(graph, keeps(["lb"], "any_zone"))
+    assert answer["answer"] == "broken"
+    assert answer["lost"] == {"type": "zone", "value": "1", "region": "northeurope"}
+
+    graph["nodes"][3]["region"] = None
+    answer = one(graph, keeps(["lb"], "any_zone"))
+    assert answer["answer"] == "cannot_tell"
+    assert answer["missing"][0]["node_id"] == "far"
+    only = {"nodes": [graph["nodes"][3]], "connections": []}
+    assert one(only, keeps(["far"], "any_zone"))["answer"] == "cannot_tell"
 
 
 @pytest.mark.parametrize(
@@ -607,19 +620,6 @@ def test_unreachable_way_is_shortest_from_what_was_lost() -> None:
     answer = one(graph, keeps(["t"], "node", "lost"))
     assert answer["status"] == "unreachable"
     assert answer["ways"] == [{"path": ["lost", "m1", "m2", "t"]}]
-
-
-def test_azure_zone_aliases_count_as_one_zone() -> None:
-    graph = {
-        "nodes": [
-            part("app", "azurerm_linux_web_app", "azure", region="westeurope", zones=["1", " 1"]),
-            part("vm", zones=["us-east-1a", "us-east-1b"]),
-        ],
-        "connections": [],
-    }
-    answer = one(graph, keeps(["app"], "any_zone"))
-    assert answer["answer"] == "cannot_tell"
-    assert "Azure zone" in answer["missing"][0]["fact"]
 
 
 def test_a_part_with_a_long_id_can_be_lost() -> None:
