@@ -17,6 +17,7 @@ from archmorph.capture_model import component_id
 from archmorph.design import MAX_CURRENT, MAX_PARTS, PATTERNS, clouds_in, types_for, weaknesses
 from archmorph.graph import Graph
 from archmorph.mcp_server import server
+from archmorph.stress import Failure, analyze_failure
 
 WISH = "Create an agent factory on Azure with a connection to our data centre"
 
@@ -522,3 +523,16 @@ def test_weaknesses_are_warnings_on_every_channel(
             assert warning in str(result.content)
 
     anyio.run(exercise)
+
+
+def test_a_private_line_still_carries_requests_when_the_vpn_fails() -> None:
+    pattern = next(item for item in PATTERNS if item.id == "aws_on_premises")
+    ids = {item.name: component_id(item.name) for item in pattern.parts}
+    design = graph(
+        {ids[item.name]: item.type for item in pattern.parts},
+        [(ids[source], kind, ids[target]) for source, kind, target in pattern.links],
+    )
+    failure = Failure(type="node", value=ids["Encrypted VPN connection"])
+    statuses = {item.node_id: item.status for item in analyze_failure(design, failure).affected}
+    assert statuses[ids["Transit hub"]] == "degraded"
+    assert statuses.get(ids["Company data center"]) != "unreachable"
