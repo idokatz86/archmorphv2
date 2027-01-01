@@ -12,7 +12,6 @@ from archmorph.capture_model import (
 from archmorph.compromise import CompromiseRequest, analyze_compromise
 from archmorph.design import DesignRequest, make_design
 from archmorph.promises import PromiseRequest, check_promises
-from archmorph.repair import RepairRequest, repair_promise
 from archmorph.traffic import TrafficRequest, analyze_traffic
 
 EXAMPLE_GRAPH = {
@@ -41,8 +40,8 @@ FEATURES: dict[str, tuple[str, dict[str, Any]]] = {
     ),
     "check_promises": (
         "Use when checking what must always be true for a graph: never_reaches, "
-        "only_with_approval, still_reaches, never_carries_out or keeps_working. Each answer is "
-        "holds, broken with the shortest way, or cannot_tell with the missing fact. "
+        "only_with_approval, never_carries_out or keeps_working. Each answer is holds, broken "
+        "with the shortest way, or cannot_tell with the missing fact. "
         "Do not use for permissions or network rules, which are not checked.",
         {
             "graph": EXAMPLE_GRAPH,
@@ -54,33 +53,6 @@ FEATURES: dict[str, tuple[str, dict[str, Any]]] = {
                     "loss": {"type": "node", "value": "app"},
                 }
             ],
-        },
-    ),
-    "repair_promise": (
-        "Use when a promise from check_promises is broken and you want at most three repairs of "
-        "one or two changes: an approval, a gateway, a second zone or a removed link. Each one "
-        "makes it hold, checked on the whole changed design, and makes no other promise worse. "
-        "Do not use for permissions, prices or larger changes.",
-        {
-            "graph": {
-                "nodes": [
-                    EXAMPLE_GRAPH["nodes"][0],
-                    {**EXAMPLE_GRAPH["nodes"][0], "id": "db", "name": "Database"},
-                ],
-                "connections": [
-                    {
-                        "id": "app-db",
-                        "source": "app",
-                        "target": "db",
-                        "kind": "needs",
-                        "evidence": {"source": "description", "status": "stated"},
-                    }
-                ],
-            },
-            "promises": [
-                {"id": "apart", "kind": "never_reaches", "sources": ["app"], "targets": ["db"]}
-            ],
-            "promise_id": "apart",
         },
     ),
     "capture_diagram": (
@@ -113,7 +85,7 @@ def run_feature(skill: str, data: object) -> dict[str, Any]:
             and str(exc) == "node_id does not match any node in the graph."
         ):
             raise
-        if skill in {"check_promises", "repair_promise"}:
+        if skill == "check_promises":
             raise
         if skill == "test_traffic" and str(exc) in {
             "node_id does not match any node",
@@ -135,10 +107,6 @@ def _run_feature(skill: str, data: object) -> dict[str, Any]:
     if skill == "check_promises":
         promises = PromiseRequest.model_validate(data)
         return check_promises(promises.graph, promises.promises).model_dump(mode="json")
-    if skill == "repair_promise":
-        repair = RepairRequest.model_validate(data)
-        result_repair = repair_promise(repair.graph, repair.promises, repair.promise_id)
-        return result_repair.model_dump(mode="json")
     if skill == "capture_diagram":
         output = read_diagram(DiagramRequest.model_validate(data))
     elif skill == "capture_description":
@@ -198,16 +166,6 @@ def summarize_feature(skill: str, output: dict[str, Any]) -> str:
             + "."
             + "".join(f" {limit}" for limit in item["relies_on"])
             for item in output["answers"]
-        )
-    if skill == "repair_promise":
-        return " ".join(
-            [
-                *(
-                    f"Repair {number}: {item['action']} {item['cost']}"
-                    for number, item in enumerate(output["repairs"], 1)
-                ),
-                output["note"],
-            ]
         )
     if skill == "design_system":
         notes = output["design"]

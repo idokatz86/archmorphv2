@@ -46,7 +46,6 @@ def test_tools_share_operations_and_return_structured_results() -> None:
                 "test_compromise",
                 "test_traffic",
                 "check_promises",
-                "repair_promise",
                 "capture_diagram",
                 "capture_description",
                 "design_system",
@@ -205,13 +204,6 @@ def test_all_tools_reject_unknown_arguments() -> None:
                     "loss": {"type": "node", "value": "vm"},
                 }
             ],
-        },
-        "repair_promise": {
-            "graph": GRAPH,
-            "promises": [
-                {"id": "up", "kind": "never_reaches", "sources": ["vm"], "targets": ["vm"]}
-            ],
-            "promise_id": "up",
         },
         "capture_diagram": {"name": "diagram.png", "data": "iVBORw0KGgo="},
         "capture_description": {"text": "An application."},
