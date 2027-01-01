@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/promises", tags=["promises"])
 GATEWAY = "archmorph_tool_gateway"
 MAX_REPAIRS = 3
 # Stops in time for an answer within 3 seconds.
-MAX_SECONDS = 2.5
+MAX_SECONDS = 2.0
 # Worse is further down: a promise that held and then cannot be told has got worse.
 RANK = {"holds": 0, "cannot_tell": 1, "broken": 2}
 ChangeType = Literal["approval", "gateway", "second_zone", "remove_link"]
