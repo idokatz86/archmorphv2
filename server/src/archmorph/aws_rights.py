@@ -97,6 +97,7 @@ SERVICES: dict[str, tuple[str, tuple[str, ...], dict[str, RightName]]] = {
         },
     ),
 }
+_ATTACHERS = ("aws_iam_role_policy", "aws_iam_role_policy_attachment", "aws_iam_policy_attachment")
 _SERVICE_OF = {kind: service for service, (_, kinds, _) in SERVICES.items() for kind in kinds}
 
 # A resource in a statement: "*", a part of the design, or None when it is not known.
@@ -129,6 +130,13 @@ class Reader:
         self.resources = {
             f"{kind}.{name}": (filename, body) for filename, _, kind, name, body in resources
         }
+        # The parts that give a role a policy, found once for all agents.
+        self.attachers = [
+            (address, place)
+            for address, place in self.resources.items()
+            if address.split(".", 1)[0] in _ATTACHERS
+        ]
+        self.by_role: dict[str, list[_Statement]] = {}
         self.places = {
             f"{kind}.{name}": f"{filename}:{block.meta.line}"
             for filename, block, kind, name, _ in resources
@@ -366,7 +374,7 @@ class Reader:
                 inner = self._attributes(_children(block, "body")[0])
                 if "policy" in inner:
                     statements.extend(self._policy(inner["policy"], filename))
-        for address, (other_file, other) in self.resources.items():
+        for address, (other_file, other) in self.attachers:
             kind = address.split(".", 1)[0]
             fields = self._attributes(other)
             if kind == "aws_iam_role_policy" and "role" in fields:
@@ -451,7 +459,9 @@ class Reader:
                     "role is not in the files"
                 )
                 continue
-            for statement in self._role_statements(roles[0]):
+            if roles[0] not in self.by_role:
+                self.by_role[roles[0]] = self._role_statements(roles[0])
+            for statement in self.by_role[roles[0]]:
                 self._apply(node.id, statement, certain, unclear)
 
         return self._links(connections, certain, unclear)
