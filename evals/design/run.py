@@ -44,7 +44,7 @@ def check(case: dict[str, Any], design: dict[str, Any]) -> list[str]:
         problems += [
             f"{n['name']} is in {n.get('region')}, not in {case['region']}"
             for n in design["nodes"]
-            if n["kind"] in needed and n.get("region") != case["region"]
+            if (n["kind"] in needed or n.get("region")) and n.get("region") != case["region"]
         ]
     if not design["design"]["questions"]:
         problems.append("no questions")
@@ -107,6 +107,8 @@ def main() -> int:
             label = f"{name}: {step['change']}" if step else name
             if response.status_code != 200:
                 print(f"FAIL {label} {seconds:.0f}s\n     {response.text[:300]}")
+                error = f"HTTP {response.status_code}"
+                saved.append({"case": label, "problems": [error], "design": None})
                 break
             answer = response.json()
             limit = {"most": step["most"]} if step and "most" in step else {}
