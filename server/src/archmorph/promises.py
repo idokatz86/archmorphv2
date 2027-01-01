@@ -211,7 +211,9 @@ def _with_receivers(graph: Graph) -> Graph:
     receivers = [
         link.model_copy(
             update={
-                "id": link.source if link.target not in silent | tunnels else link.target,
+                "id": link.source
+                if link.source in tunnels and link.target not in tunnels
+                else link.target,
                 "source": link.target,
                 "target": link.source,
                 "kind": "unknown",
