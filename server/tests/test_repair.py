@@ -9,6 +9,7 @@ from test_promises import APPROVAL, _needs_oracle, _oracle, keeps, link, one, pa
 from archmorph import repair as repair_module
 from archmorph.app import create_app
 from archmorph.graph import Graph
+from archmorph.repair import RepairRequest
 
 Json = dict[str, Any]
 
@@ -296,6 +297,27 @@ def test_200_parts_and_20_promises_within_3_seconds() -> None:
     result = repair(graph, promises, broken)
     assert perf_counter() - start < 3
     assert result["repairs"] or result["note"].startswith("Not everything was tried")
+
+
+def test_many_second_zones_are_made_only_when_tried() -> None:
+    # 1,111 parts in one zone and 889 parts in ten other zones of the same region give
+    # 11,110,000 second zones: too many to make before the first is tried.
+    def azure(i: int, zones: list[str]) -> Json:
+        return part(f"p{i}", "azurerm_linux_web_app", "azure", region="westeurope", zones=zones)
+
+    nodes = [azure(i, [f"z{i}"]) for i in range(1111)]
+    nodes += [azure(i, [f"d{i}-{k}" for k in range(10)]) for i in range(1111, 2000)]
+    loss = {"type": "zone", "value": "z0", "region": "westeurope"}
+    promise = {"id": "p", "kind": "keeps_working", "parts": ["p0"], "loss": loss}
+    request = RepairRequest.model_validate(
+        {"graph": {"nodes": nodes, "connections": []}, "promises": [promise], "promise_id": "p"}
+    )
+    start = perf_counter()
+    result = repair_module.repair_promise(request.graph, request.promises, "p")
+    assert perf_counter() - start < 3
+    changes = 1111 * 10_000
+    assert result.combinations == changes + changes * (changes - 1) // 2
+    assert [r.changes[0].node_id for r in result.repairs] == ["p0", "p0", "p0"]
 
 
 # Every returned repair is checked again with the slow check of the promise tests.

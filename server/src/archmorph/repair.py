@@ -4,6 +4,7 @@ Each repair is checked with ``check_promises`` on the whole changed design. Code
 never a model.
 """
 
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Iterator
 from itertools import combinations_with_replacement, count
@@ -80,7 +81,75 @@ class _Candidate:
         self.links = 0
 
 
-def _candidates(graph: Graph) -> list[_Candidate]:
+class _Candidates:
+    """Every single change in the order it is tried: by type, then those on the broken way.
+
+    A second zone is made only when it is asked for. A design may give thousands of parts
+    one zone each in a region where thousands of other zones are used, and all of those
+    changes would not fit in the time or the memory.
+    """
+
+    def __init__(self, graph: Graph, near: frozenset[str] = frozenset()) -> None:
+        ends = {link.id: {link.source, link.target} for link in graph.connections}
+        links = _link_candidates(graph)
+
+        def far(candidate: _Candidate) -> int:
+            return 0 if ends[candidate.change.link_id or ""] & near else 1
+
+        def of(kind: str) -> list[_Candidate]:
+            return sorted((c for c in links if c.change.type == kind), key=far)
+
+        self._before = of("approval") + of("gateway")
+        self._after = of("remove_link")
+        self._blocks = sorted(_zone_blocks(graph), key=lambda b: 0 if b[0].id in near else 1)
+        self._starts: list[int] = []
+        self._zones = 0
+        for _, shared, _ in self._blocks:
+            self._starts.append(self._zones)
+            self._zones += len(shared) - 1
+        self.groups: dict[int, range] = {}
+        start = 0
+        for kind, size in (
+            ("approval", len(self._before) // 2),
+            ("gateway", len(self._before) // 2),
+            ("second_zone", self._zones),
+            ("remove_link", len(self._after)),
+        ):
+            if size:
+                self.groups[ORDER[kind]] = range(start, start + size)
+            start += size
+
+    def __len__(self) -> int:
+        return len(self._before) + self._zones + len(self._after)
+
+    def __getitem__(self, index: int) -> _Candidate:
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        if index < len(self._before):
+            return self._before[index]
+        index -= len(self._before)
+        if index >= self._zones:
+            return self._after[index - self._zones]
+        block = bisect_right(self._starts, index) - 1
+        node, shared, own = self._blocks[block]
+        offset = index - self._starts[block]
+        zone = shared[offset + (offset >= own)]
+        return _Candidate(
+            Change(type="second_zone", node_id=node.id, zone=zone),
+            frozenset({f"node:{node.id}"}),
+            f"Give {node.name} a second zone, {zone}.",
+            f"Then {node.name} must run in two zones, which costs more.",
+        )
+
+    def __iter__(self) -> Iterator[_Candidate]:
+        return (self[i] for i in range(len(self)))
+
+
+def _candidates(graph: Graph) -> _Candidates:
+    return _Candidates(graph)
+
+
+def _link_candidates(graph: Graph) -> list[_Candidate]:
     names = {node.id: node.name for node in graph.nodes}
     found: list[_Candidate] = []
     for link in graph.connections:
@@ -104,19 +173,6 @@ def _candidates(graph: Graph) -> list[_Candidate]:
                 f"Then each request from {source} to {target} passes one more part.",
             )
         )
-    for node in graph.nodes:
-        zones = sorted(_zones(node))
-        if len(zones) != 1:
-            continue
-        for zone in _same_region_zones(graph, node, zones[0]):
-            found.append(
-                _Candidate(
-                    Change(type="second_zone", node_id=node.id, zone=zone),
-                    frozenset({f"node:{node.id}"}),
-                    f"Give {node.name} a second zone, {zone}.",
-                    f"Then {node.name} must run in two zones, which costs more.",
-                )
-            )
     pairs = Counter(
         (link.source, link.target, link.kind == "placed_in") for link in graph.connections
     )
@@ -155,30 +211,35 @@ def _cost(chosen: tuple[_Candidate, ...]) -> str:
     return _joined([c.cost for c in chosen])
 
 
-def _same_region_zones(graph: Graph, node: Node, zone: str) -> list[str]:
-    """Zones that another part of the same cloud uses, in the region of ``node``'s zone."""
-    if node.provider == "azure":
-        region = home_region(node)
-        if region is None:
-            return []
-        same = [
-            other
-            for other in graph.nodes
-            if other.provider == "azure" and home_region(other) == region
-        ]
-    else:
-        region = region_of(node.provider, zone)
-        if region is None or region == zone:
-            return []
-        same = [other for other in graph.nodes if other.provider == node.provider]
-    used = {
-        other_zone
-        for other in same
-        if other.id != node.id
-        for other_zone in _zones(other)
-        if node.provider == "azure" or region_of(node.provider, other_zone) == region
-    }
-    return sorted(used - {zone})
+def _region_key(node: Node, zone: str) -> tuple[str, str] | None:
+    """The cloud and region in which ``zone`` of ``node`` is one of the zones."""
+    region = home_region(node) if node.provider == "azure" else region_of(node.provider, zone)
+    return None if region is None else (node.provider, region)
+
+
+def _zone_blocks(graph: Graph) -> list[tuple[Node, list[str], int]]:
+    """Each part in one zone, with the sorted zones its cloud uses in the region of that
+    zone, and where its own zone is among them. The other zones are its second zones."""
+    used: dict[tuple[str, str], set[str]] = {}
+    for node in graph.nodes:
+        for zone in _zones(node):
+            key = _region_key(node, zone)
+            if key is not None:
+                used.setdefault(key, set()).add(zone)
+    shared = {key: sorted(zones) for key, zones in used.items()}
+    blocks = []
+    for node in graph.nodes:
+        zones = _zones(node)
+        if len(zones) != 1:
+            continue
+        (zone,) = zones
+        key = _region_key(node, zone)
+        if key is None or (node.provider != "azure" and key[1] == zone):
+            continue
+        same = shared[key]
+        if len(same) > 1:
+            blocks.append((node, same, bisect_left(same, zone)))
+    return blocks
 
 
 def _apply(graph: Graph, candidates: tuple[_Candidate, ...], prefix: str) -> Graph:
@@ -261,14 +322,8 @@ def repair_promise(graph: Graph, promises: list[Promise], promise_id: str) -> Re
     prefix = next(
         f"repair{i}" for i in count() if not any(t.startswith(f"repair{i}") for t in taken)
     )
-    near = {part for way in before[position].ways for part in way.path}
-    ends = {link.id: {link.source, link.target} for link in graph.connections}
-
-    def far(candidate: _Candidate) -> int:
-        change = candidate.change
-        return 0 if ends.get(change.link_id or "", {change.node_id or ""}) & near else 1
-
-    candidates = sorted(_candidates(graph), key=lambda c: (ORDER[c.change.type], far(c)))
+    near = frozenset(part for way in before[position].ways for part in way.path)
+    candidates = _Candidates(graph, near)
     total = len(candidates) + len(candidates) * (len(candidates) - 1) // 2
     repairs: list[Repair] = []
     repaired: list[set[int]] = []
@@ -278,13 +333,16 @@ def repair_promise(graph: Graph, promises: list[Promise], promise_id: str) -> Re
 
     def combinations() -> Iterator[tuple[int, ...]]:
         yield from ((i,) for i in range(len(candidates)))
-        groups: dict[int, list[int]] = {}
-        for i, candidate in enumerate(candidates):
-            groups.setdefault(ORDER[candidate.change.type], []).append(i)
+        groups = candidates.groups
         for first, second in combinations_with_replacement(sorted(groups), 2):
             for i in groups[first]:
-                for j in groups[second]:
-                    if (first != second or i < j) and not {i, j} & idle:
+                if i in idle:
+                    continue
+                later = groups[second]
+                if first == second:
+                    later = range(i + 1, later.stop)
+                for j in later:
+                    if j not in idle:
                         yield (i, j)
 
     for combination in combinations():
