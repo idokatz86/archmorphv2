@@ -1,9 +1,10 @@
 """Check the designs that the real model makes from wishes. It costs money, so CI does not run it.
 
 In server/, after `az login`, with ARCHMORPH_MODEL_ENDPOINT set:
-uv run python ../evals/design/run.py [wish ...]
+uv run python ../evals/design/run.py [--exam] [case ...]
 """
 
+import argparse
 import json
 import re
 import sys
@@ -11,9 +12,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from archmorph.app import create_app
-from archmorph.catalog import catalog
 from fastapi.testclient import TestClient
+
+from archmorph.catalog import catalog
 
 HERE = Path(__file__).resolve().parent
 KNOWN = {
@@ -38,6 +39,13 @@ def check(case: dict[str, Any], design: dict[str, Any]) -> list[str]:
     problems += [f"not linked: {n['name']}" for n in design["nodes"] if n["id"] not in linked]
     if len(design["nodes"]) > case.get("most", 28):
         problems.append(f"{len(design['nodes'])} parts")
+    if "region" in case:
+        needed = {kind for any_of in case["needs"].values() for kind in any_of}
+        problems += [
+            f"{n['name']} is in {n.get('region')}, not in {case['region']}"
+            for n in design["nodes"]
+            if (n["kind"] in needed or n.get("region")) and n.get("region") != case["region"]
+        ]
     if not design["design"]["questions"]:
         problems.append("no questions")
     if "script" in case and not re.search(case["script"], design["design"]["summary"]):
@@ -56,7 +64,18 @@ def lost(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
 
 
 def main() -> int:
-    cases = json.loads((HERE / "wishes.json").read_text())
+    parser = argparse.ArgumentParser(description="Check designs from the live model.")
+    parser.add_argument("--exam", action="store_true", help="use the held-out exam")
+    parser.add_argument("--save", type=Path, help="write each design to this file, to read it")
+    parser.add_argument("names", nargs="*", metavar="case", help="case names (default: all)")
+    args = parser.parse_args()
+    source = "exam.json" if args.exam else "wishes.json"
+    cases = json.loads((HERE / source).read_text(encoding="utf-8"))
+    if not cases:
+        parser.error(f"{source} has no cases")
+    unknown = set(args.names) - cases.keys()
+    if unknown:
+        parser.error(f"unknown cases in {source}: {', '.join(sorted(unknown))}")
     wanted = {
         kind
         for case in cases.values()
@@ -66,9 +85,13 @@ def main() -> int:
     }
     if wanted - KNOWN:
         print(f"Types that no design may use: {sorted(wanted - KNOWN)}")
+
+    from archmorph.app import create_app
+
     client = TestClient(create_app())
     good = runs = 0
-    for name in sys.argv[1:] or cases:
+    saved: list[dict[str, Any]] = []
+    for name in args.names or cases:
         case = cases[name]
         text, design = case["text"], None
         for step in (None, *case.get("changes", [])):
@@ -84,9 +107,12 @@ def main() -> int:
             label = f"{name}: {step['change']}" if step else name
             if response.status_code != 200:
                 print(f"FAIL {label} {seconds:.0f}s\n     {response.text[:300]}")
+                error = f"HTTP {response.status_code}"
+                saved.append({"case": label, "problems": [error], "design": None})
                 break
             answer = response.json()
-            problems = check(case, answer)
+            limit = {"most": step["most"]} if step and "most" in step else {}
+            problems = check(case | limit, answer)
             if step and design:
                 old = {node["id"] for node in design["nodes"]}
                 new = [node for node in answer["nodes"] if node["id"] not in old]
@@ -98,11 +124,19 @@ def main() -> int:
                 problems += lost(design, answer)
             design = answer
             good += not problems
+            by_hand = (step or case).get("check_by_hand")
+            saved.append(
+                {"case": label, "problems": problems, "by_hand": by_hand, "design": answer}
+            )
             result = "FAIL" if problems else "ok  "
             print(f"{result} {label} {seconds:.0f}s {len(answer['nodes'])} parts")
             for problem in dict.fromkeys(problems):
                 print(f"     {problem}")
-    print(f"\n{good} of {runs} designs passed")
+            if by_hand:
+                print(f"     check by hand: {by_hand}")
+    if args.save:
+        args.save.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"\n{good} of {runs} designs passed the automatic checks")
     return 0 if good == runs else 1
 
 

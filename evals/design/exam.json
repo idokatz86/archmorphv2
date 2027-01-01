@@ -1,0 +1,92 @@
+{
+  "hybrid-dns-aws": {
+    "text": "aws vpc apps cant look up our internal names at the datacenter. PCs there need to resolve our AWS private names too",
+    "needs": {
+      "hybrid DNS forwarding endpoints": [
+        "aws_route53_resolver_endpoint"
+      ],
+      "private network path": [
+        "aws_vpn_connection",
+        "aws_dx_connection",
+        "aws_dx_transit_virtual_interface"
+      ],
+      "data centre network": [
+        "archmorph_on_premises"
+      ],
+      "rule that forwards data centre names": [
+        "aws_route53_resolver_rule"
+      ]
+    },
+    "avoid": [
+      "aws_cloudfront_distribution",
+      "aws_globalaccelerator_accelerator",
+      "aws_internet_gateway"
+    ],
+    "most": 12,
+    "why": "Inbound and outbound Resolver endpoints serve opposite query directions and rely on private connectivity between the VPC and the data centre: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver.html"
+  },
+  "nightly-csv-aws": {
+    "text": "aws, once a night make a totals csv from the csvs in s3 and drop it back there. cheap pls nothing running all day",
+    "needs": {
+      "schedule": [
+        "aws_scheduler_schedule",
+        "aws_cloudwatch_event_rule"
+      ],
+      "on-demand compute": [
+        "aws_lambda_function",
+        "aws_glue_job",
+        "aws_batch_job_definition",
+        "aws_athena_workgroup"
+      ],
+      "CSV storage": [
+        "aws_s3_bucket"
+      ]
+    },
+    "avoid": [
+      "aws_instance",
+      "aws_eks_cluster",
+      "aws_db_instance",
+      "aws_redshift_cluster"
+    ],
+    "most": 9,
+    "why": "A timer can invoke a pay-for-use target for the nightly work without keeping a worker running all day: https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html",
+    "changes": [
+      {
+        "change": "Email finance if the report job fails. Keep the nightly schedule, the CSV job and the S3 storage.",
+        "needs": {
+          "email notification": [
+            "aws_sns_topic_subscription",
+            "aws_ses_domain_identity",
+            "aws_sesv2_email_identity"
+          ]
+        },
+        "check_by_hand": "A failed job reaches an email address of finance. A sender identity alone, or a subscription that is not email, does not.",
+        "most": 11
+      }
+    ]
+  },
+  "sensor-replay-aws": {
+    "text": "aws for sensor readings. two teams read the same feed at their own pace, keep the raw readings in s3 too. no warehouse yet",
+    "needs": {
+      "replayable stream with independent consumers": [
+        "aws_kinesis_stream",
+        "aws_msk_cluster",
+        "aws_msk_serverless_cluster"
+      ],
+      "delivery to the archive": [
+        "aws_kinesis_firehose_delivery_stream",
+        "aws_lambda_function",
+        "aws_glue_job"
+      ],
+      "raw S3 archive": [
+        "aws_s3_bucket"
+      ]
+    },
+    "avoid": [
+      "aws_redshift_cluster",
+      "aws_emr_cluster"
+    ],
+    "most": 10,
+    "why": "A retained event stream lets separate consumers read the same records independently while a delivery consumer writes a longer-lived copy to S3: https://docs.aws.amazon.com/streams/latest/dev/introduction.html"
+  }
+}

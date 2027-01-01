@@ -8,9 +8,38 @@ export ARCHMORPH_MODEL_ENDPOINT=https://NAME.openai.azure.com/openai/v1/
 uv run python ../evals/design/run.py
 ```
 
-`wishes.json` holds six wishes and three changes. A design passes when it has a part for each thing the wish asks for, every part is linked, it is not too large, it asks a question, and it answers in the language of the wish. A change passes when it adds what was asked, keeps every part with its ID and type, and loses or changes at most one link.
+`wishes.json` holds six wishes with three changes, and the nine requests that failed the held-out exam. A design passes when it has a part for each thing the wish asks for, every part is linked, it is not too large, it asks a question, and it answers in the language of the wish. A change passes when it adds what was asked, keeps every part with its ID and type, and loses or changes at most one link.
 
-## Results
+## Held-out exam
+
+Twelve requests and two changes were written by someone who did not write the instructions. Nine requests failed and moved to `wishes.json`, so `exam.json` holds three. **That is too few for another exam: add new independent requests first,** and report the result of the new requests apart from these three, which are known to have passed once. Run the exam separately from the wishes:
+
+```bash
+uv run python ../evals/design/run.py --exam
+uv run python ../evals/design/run.py --exam hybrid-dns-aws
+```
+
+The score counts only what the program can check. Add `--save FILE` to keep each design with its questions, and read it before you publish a result; the run also prints what to check by hand.
+
+**Nobody may use the exam to improve the model instructions.** If a request fails, move the whole case (including its checks and any follow-up) to `wishes.json` and remove it from `exam.json` before anyone works on the failure. It is then a regression case, not held-out evidence.
+
+The same runner checks both sets. The `why` field gives the vendor-backed reason for the rubric; it is for the reviewer, not sent to the model. When a request is too vague to justify a product, `needs` is empty: the reviewer should check that the questions clarify the workload rather than inventing it. Also review what type checks cannot prove, such as both directions of hybrid DNS, private access, actual data location, or approval before a refund.
+
+### Exam result
+
+| Date | Rounds | Passed |
+|---|---|---|
+| 1 Jan 2027 | 1 | 4 of 14 |
+
+Model: `gpt-6.2-sol`, version 2026-11-17, medium reasoning, with the code of commit `6a31eb0` and the checks as they were written in #146. Passed: `hybrid-dns-aws`, `nightly-csv-aws` and its change, `sensor-replay-aws`. After the run a code review asked for fairer checks: some more products count, and hybrid DNS also needs a forwarding rule. The result above was not calculated again. The designs were not saved, so nobody has checked the four passes by hand.
+
+- **Too large: 9 of the 10 failures.** A design had 11 to 14 parts where the exam allows 7 to 13. In all of these every needed part was there. One also had a part outside the cloud that the request ruled out.
+- **Too vague to design: 2 of those 9.** "Boss says we need something in the cloud" got 11 parts, and "need gcp for the team by friday" got 7. The exam expects questions and at most 3 parts.
+- **Missing: 1.** A nightly export from a SQL Server in the company's own data centre had no product that the check accepted for the scheduled pull. The check then missed two kinds of function app, so this one may be the fault of the check.
+
+The wishes did not show this, because they allow 28 parts. The exam is right to be stricter: a design that is larger than needed costs money and hides what matters.
+
+## Results for wishes
 
 | Date | Rounds | Passed |
 |---|---|---|
