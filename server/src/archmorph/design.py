@@ -533,6 +533,13 @@ def design_from_answer(
                 continue
         else:
             ids[part.id] = unique_component_id(component_id(part.name), used, suffixes)
+        # A new type brings its own guesses, but a mark that was read or stated stays.
+        kept = (
+            [mark for mark in before.marks if mark.evidence.status != "inferred"] if before else []
+        )
+        guessed = [
+            mark for mark in guessed_marks(part.type) if mark.name not in {m.name for m in kept}
+        ]
         node = Node(
             id=ids[part.id],
             name=part.name.strip()[:100],
@@ -540,7 +547,7 @@ def design_from_answer(
             provider=main_cloud if part.type in AGENT_PARTS else _provider(part.type),
             region=(part.region or "").strip()[:100] or None,
             area=part.area.strip()[:100],
-            marks=guessed_marks(part.type),
+            marks=[*kept, *guessed],
             evidence=_proposal(part.reason),
         )
         nodes.append(_with_engine(node, part.engine))

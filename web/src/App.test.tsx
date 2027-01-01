@@ -1195,6 +1195,44 @@ test("newer files stay comparable after files without parts became the design", 
   expect(screen.getByRole("navigation", { name: "System tools" })).toBeTruthy();
 });
 
+test("a mark that a person removed stays removed after the next correction", async () => {
+  const part = {
+    id: "gate",
+    name: "Gate",
+    kind: "custom_thing",
+    provider: "other",
+    region: null,
+    marks: [{ name: "sensitive", evidence: { source: "Guessed.", status: "inferred" } }],
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  const ok = (data: unknown) => ({ ok: true, headers: new Headers(), json: async () => data });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ok({ nodes: [part], connections: [], warnings: [] })),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Terraform" }), {
+    target: { value: 'resource "custom_thing" "gate" {}' },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show my system" }));
+  await screen.findByRole("navigation", { name: "System tools" });
+  await waitFor(() => expect(document.querySelector(".graph-canvas")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+  fireEvent.click(screen.getByRole("button", { name: "View as a list" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Gate/ }));
+  expect(document.querySelector(".part-mark-sources")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Correct this" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Sensitive/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  await waitFor(() => expect(document.querySelector(".part-mark-sources")).toBeNull());
+
+  fireEvent.click(await screen.findByRole("button", { name: "Correct this" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Door" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save correction" }));
+  await screen.findByRole("heading", { level: 3, name: "Door" });
+  expect(document.querySelector(".part-mark-sources")).toBeNull();
+});
+
 test("an Undo while newer files are shown goes back to the design it changes", async () => {
   const part = {
     id: "gate",

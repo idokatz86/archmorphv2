@@ -44,6 +44,8 @@ export function layoutAreas(
   card: { width: number; height: number },
   aspect: number,
   oneColumn: boolean,
+  /** Room under each card, such as for marks that take a second line below it. */
+  below = 0,
 ): AreaLayout {
   const flow = flowOrder(nodes, connections);
   const members = new Map<string, GraphNode[]>();
@@ -61,7 +63,7 @@ export function layoutAreas(
       parts,
       across,
       width: across * card.width + (across - 1) * gapX + 2 * padding,
-      height: heading + down * card.height + (down - 1) * gapY + padding,
+      height: heading + down * card.height + (down - 1) * (gapY + below) + padding + below,
       // Parts without an area come last.
       order: name === otherArea ? Infinity : reach,
       index,
@@ -109,7 +111,7 @@ export function layoutAreas(
       area.parts.forEach((part, place) => {
         positions.set(part.id, {
           x: x + padding + (place % area.across) * (card.width + gapX),
-          y: y + heading + Math.floor(place / area.across) * (card.height + gapY),
+          y: y + heading + Math.floor(place / area.across) * (card.height + gapY + below),
         });
       });
       y += area.height + areaGapY;

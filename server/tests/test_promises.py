@@ -958,6 +958,42 @@ def test_a_mark_that_no_part_has_cannot_tell_never_holds() -> None:
     assert one(graph, promise)["answer"] == "cannot_tell"
 
 
+def test_a_marked_source_may_be_reached_by_another_source() -> None:
+    graph = {
+        "nodes": [
+            part("a", marks=marks("sensitive")),
+            part("b", marks=marks("sensitive")),
+            part("c"),
+        ],
+        "connections": [link("a", "b", "sends_to")],
+    }
+    promise = {
+        "kind": "never_reaches",
+        "sources": ["a", "b", "c"],
+        "targets": {"mark": "sensitive"},
+    }
+    answer = one(graph, promise)
+    assert answer["answer"] == "broken"
+    assert answer["ways"] == [{"path": ["a", "b"]}]
+
+    graph["connections"] = [link("c", "a", "unknown", "why")]
+    answer = one(graph, promise)
+    assert answer["answer"] == "cannot_tell"
+    assert [item["link_id"] for item in answer["missing"]] == ["why"]
+
+    graph["connections"] = []
+    answer = one(graph, promise)
+    assert answer["answer"] == "holds"
+    assert answer["checked_parts"] == 3
+
+
+def test_guessed_marks_are_counted_as_guessed_facts() -> None:
+    graph = {"nodes": [part("a"), part("b", marks=marks("way_out", status="inferred"))]}
+    answer = one(graph, reach("never_reaches", ["a"], ["b"]))
+    assert answer["answer"] == "holds"
+    assert "1 of 3 facts in the design were guessed" in answer["relies_on"][0]
+
+
 def test_marks_are_checked_like_every_other_fact() -> None:
     with pytest.raises(ValueError, match="each mark only once"):
         Graph.model_validate({"nodes": [part("a", marks=marks("way_out", "way_out"))]})

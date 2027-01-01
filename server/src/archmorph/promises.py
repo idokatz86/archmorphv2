@@ -197,8 +197,12 @@ def _full_path(node_id: str, parents: Mapping[str, str | None]) -> list[str]:
 
 
 def _relies_on(graph: Graph) -> list[str]:
-    facts = len(graph.nodes) + 2 * len(graph.connections)
-    guessed = sum(node.evidence.status == "inferred" for node in graph.nodes) + sum(
+    facts = sum(1 + len(node.marks) for node in graph.nodes) + 2 * len(graph.connections)
+    guessed = sum(
+        (node.evidence.status == "inferred")
+        + sum(mark.evidence.status == "inferred" for mark in node.marks)
+        for node in graph.nodes
+    ) + sum(
         (link.evidence.status == "inferred") + (link.kind_status == "inferred")
         for link in graph.connections
     )
@@ -351,6 +355,36 @@ def _check_reach(
     answer.checked_parts, answer.checked_ways = reach.counts()
     answer.relies_on = facts
     return answer
+
+
+def _check_each_source(graph: Graph, promise: NeverReaches, facts: list[str]) -> PromiseAnswer:
+    """Check each source against the targets other than itself, when a mark made a source
+    also a target. A source does not reach itself, but it may reach another marked source."""
+    targets = _parts(promise.targets)
+    if not set(targets) & set(promise.sources):
+        return _check_reach(graph, promise, facts)
+    answers = [
+        _check_reach(
+            graph, promise.model_copy(update={"sources": [source], "targets": others}), facts
+        )
+        for source in sorted(set(promise.sources))
+        if (others := [target for target in targets if target != source])
+    ]
+    if broken := [answer for answer in answers if answer.answer == "broken"]:
+        return min(broken, key=lambda answer: len(answer.ways[0].path))
+    if unknown := [answer for answer in answers if answer.answer == "cannot_tell"]:
+        missing = {
+            (item.link_id, item.node_id, item.fact): item
+            for answer in unknown
+            for item in answer.missing
+        }
+        return unknown[0].model_copy(update={"missing": list(missing.values())})
+    return answers[0].model_copy(
+        update={
+            "checked_parts": sum(answer.checked_parts for answer in answers),
+            "checked_ways": sum(answer.checked_ways for answer in answers),
+        }
+    )
 
 
 def _check_carries_out(graph: Graph, promise: NeverCarriesOut, facts: list[str]) -> PromiseAnswer:
@@ -805,14 +839,18 @@ def _resolve_marks(
             continue
         words = MARK_WORDS[group.mark]
         parts = marked(graph, group.mark)
-        if isinstance(promise, NeverReaches):
-            # A part does not reach itself; with a list of parts that is refused.
-            parts = [part for part in parts if part not in promise.sources]
-        if not parts:
+        # A part does not reach itself, so for never_reaches a marked source counts only for
+        # the other sources; ``_check_each_source`` checks it so.
+        usable = any(
+            not isinstance(promise, NeverReaches)
+            or any(part != source for source in promise.sources)
+            for part in parts
+        )
+        if not usable:
             missing.append(
                 Missing(
                     fact=f"No part in the design is marked {words}"
-                    + (", other than the sources" if marked(graph, group.mark) else "")
+                    + (", other than the sources" if parts else "")
                     + ". Mark the parts that are, or name them."
                 )
             )
@@ -846,6 +884,8 @@ def check_promises(graph: Graph, promises: list[Promise]) -> PromiseResult:
             answers.append(_check_keeps_working(graph, promise, links, cache))
         elif isinstance(promise, NeverCarriesOut):
             answers.append(_check_carries_out(requests, promise, [*mark_facts, *facts]))
+        elif isinstance(promise, NeverReaches):
+            answers.append(_check_each_source(requests, promise, [*mark_facts, *facts]))
         else:
             answers.append(_check_reach(requests, promise, [*mark_facts, *facts]))
     return PromiseResult(answers=answers)

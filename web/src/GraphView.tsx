@@ -256,6 +256,8 @@ function fixedHandles(width: number): NodeHandle[] {
 }
 
 const panelWidth = 400;
+/** The room that a second line of marks takes below a card, beyond the usual gap. */
+const markRoom = 12;
 
 function layoutNodes(
   nodes: GraphNode[],
@@ -266,6 +268,8 @@ function layoutNodes(
   const roomAcross = Math.max(1, window.innerWidth - fitPadding.left - fitPadding.right);
   const aspect = roomAcross / roomDown;
   const card = { width: vertical ? phoneNodeWidth : nodeWidth, height: nodeHeight };
+  // Two marks or more may take a second line below a narrow card, which needs the wider gap.
+  const twoLines = nodes.some((node) => (node.marks?.length ?? 0) > 1);
   const areas = hasAreas(nodes)
     ? layoutAreas(
         nodes,
@@ -274,14 +278,13 @@ function layoutNodes(
         // A design is mostly read beside its open panel.
         Math.max(roomAcross / 2, roomAcross - panelWidth) / roomDown,
         vertical,
+        twoLines ? markRoom : 0,
       )
     : null;
 
   const layout = new dagre.graphlib.Graph();
   const layoutIds = new Map(nodes.map((node, index) => [node.id, String(index)]));
   layout.setDefaultEdgeLabel(() => ({}));
-  // Two marks or more may take a second line below a narrow card, which needs the wider gap.
-  const twoLines = nodes.some((node) => (node.marks?.length ?? 0) > 1);
   layout.setGraph({ rankdir: "LR", nodesep: vertical && !twoLines ? 24 : 36, ranksep: 76 });
 
   for (const node of nodes) {
