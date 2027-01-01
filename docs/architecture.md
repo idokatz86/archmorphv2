@@ -65,6 +65,17 @@ A person can turn a link around, remove it, add one and say what it means, in th
 
 Identity and permissions have no kind yet. They need an analysis of their own. Until then a link to them is `needs`, marked as inferred, as in a design without kinds.
 
+### What an agent on AWS may do
+
+Decided in issue #155. For an `aws_bedrockagentcore_agent_runtime` and an `aws_lambda_function`, `server/src/archmorph/aws_rights.py` reads the role and its policies in the files: `aws_iam_role_policy`, `aws_iam_policy` with `aws_iam_role_policy_attachment` or `aws_iam_policy_attachment`, `inline_policy`, `managed_policy_arns` and `data "aws_iam_policy_document"`. Only code decides.
+
+- A right links the agent to the part that the policy names, with `rights` (`read`, `write`, `send`) and the file and line of the statement as evidence. A new link is `needs`, marked as inferred. A link that exists gets the rights and is not doubled.
+- One small table says what an action means, for Amazon S3, DynamoDB, SQS, SNS, SES, Secrets Manager, Lambda and the RDS Data API, with the address of the AWS Service Authorization Reference next to each service. An action that reads and writes is `write`. An action with `*` gets every right that the table has for its service.
+- `*` as a resource gives the right to every part of that service in the design, with a warning that says so.
+- A variable, a condition, `NotAction`, `NotResource`, an action that the table does not know, a policy managed by AWS, a permissions boundary, a policy or document that is not in the files, and every `Deny` give a warning and a link of kind `unknown` without rights, to the parts that the statement may touch. A `Deny` never makes anything hold.
+- `only_with_approval` skips only links whose rights are known and are all `read`.
+- An agent whose role is not in the files gets a warning and no links, as before. Actions of services that the table does not know are reported and not linked.
+
 ## Promises
 
 `POST /api/promises/check`, and `check_promises` over MCP and A2A, take a graph and 1 to 20 promises: what must always be true. Code answers, never a model. Decided on 31 December 2026 in issue #150.

@@ -260,6 +260,28 @@ test("a person adds and removes marks; an added mark is stated, a kept guess sta
   expect(JSON.parse(JSON.stringify(none)).nodes[0]).not.toHaveProperty("marks");
 });
 
+test("saved rights must be known names, each once", () => {
+  const evidence = { source: "iam.tf:3", status: "observed" };
+  const linked = (rights: unknown) => ({
+    nodes: [reading.nodes[0], { ...(reading.nodes[0] as GraphNode), id: "other" }],
+    connections: [
+      { id: "l", source: (reading.nodes[0] as GraphNode).id, target: "other", evidence, rights },
+    ],
+  });
+  expect(isGraph(linked(undefined))).toBe(true);
+  expect(isGraph(linked([{ name: "read", evidence }]))).toBe(true);
+  expect(isGraph(linked([]))).toBe(false);
+  expect(isGraph(linked([{ name: "admin", evidence }]))).toBe(false);
+  expect(
+    isGraph(
+      linked([
+        { name: "read", evidence },
+        { name: "read", evidence },
+      ]),
+    ),
+  ).toBe(false);
+});
+
 test("saved marks must be known names, each once", () => {
   const ok = { name: "jobs", kind: "unknown", provider: "azure" };
   expect(isCorrections({ vm: { ...ok, marks: [] } }, reading)).toBe(true);
