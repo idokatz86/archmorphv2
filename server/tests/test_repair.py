@@ -8,6 +8,7 @@ from test_promises import APPROVAL, _oracle, keeps, link, one, part, reach
 
 from archmorph import repair as repair_module
 from archmorph.app import create_app
+from archmorph.graph import Graph
 
 Json = dict[str, Any]
 
@@ -126,6 +127,23 @@ def test_a_second_zone_for_a_zone_given_as_location() -> None:
     app = next(n for n in first["graph"]["nodes"] if n["id"] == "app")
     assert app["zones"] == ["us-east-1a", "us-east-1b"]
     assert [a["answer"] for a in first["answers"]] == ["holds"]
+
+
+def test_a_second_zone_stays_within_the_zone_limit() -> None:
+    same = ["us-east-1a", *(["US-EAST-1A "] * 9)]
+    graph = {
+        "nodes": [
+            part("app", zones=same, region="us-east-1"),
+            part("db", zones=["us-east-1a", "us-east-1b"], region="us-east-1"),
+        ],
+        "connections": [link("app", "db")],
+    }
+    result = repair(graph, [{"id": "p", **keeps(["app"], "zone", "us-east-1a")}])
+    first = result["repairs"][0]
+    assert first["changes"] == [{"type": "second_zone", "node_id": "app", "zone": "us-east-1b"}]
+    app = next(n for n in first["graph"]["nodes"] if n["id"] == "app")
+    assert app["zones"] == ["us-east-1a", "us-east-1b"]
+    Graph.model_validate(first["graph"])
 
 
 def test_a_new_part_keeps_the_cloud_of_the_part_before_it() -> None:

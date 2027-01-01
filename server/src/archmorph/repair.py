@@ -159,8 +159,11 @@ def _apply(graph: Graph, candidates: tuple[_Candidate, ...], prefix: str) -> Gra
     for index, candidate in enumerate(candidates):
         change = candidate.change
         if change.type == "second_zone":
+            # The part has one zone, maybe written several ways; keep one spelling of it.
             nodes = [
-                node.model_copy(update={"zones": [*(node.zones or _zones(node)), change.zone]})
+                node.model_copy(
+                    update={"zones": [*(node.zones[:1] or sorted(_zones(node))), change.zone]}
+                )
                 if node.id == change.node_id
                 else node
                 for node in nodes
