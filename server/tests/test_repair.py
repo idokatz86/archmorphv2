@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from test_promises import APPROVAL, _oracle, keeps, link, one, part, reach
+from test_promises import APPROVAL, _needs_oracle, _oracle, keeps, link, one, part, reach
 
 from archmorph import repair as repair_module
 from archmorph.app import create_app
@@ -352,5 +352,50 @@ def test_every_repair_of_random_small_designs_is_checked_again(seed: int) -> Non
             assert after[before.index("broken")] == "holds", case
             assert all(RANK[a] <= RANK[b] for a, b in zip(after, before, strict=True)), case
             assert 1 <= len(found["changes"]) <= 2
+            Graph.model_validate(found["graph"])
+            repaired += 1
+    assert repaired >= 10
+
+
+def _slow_keeps(graph: Json, promise: Json) -> str:
+    links = [(c["source"], c["target"], c["kind"]) for c in graph["connections"]]
+    if promise["kind"] == "keeps_working":
+        (target,) = promise["parts"]
+        return _needs_oracle(links, promise["loss"]["value"], target)
+    return _slow(graph, promise)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_every_repair_that_keeps_parts_working_is_checked_again(seed: int) -> None:
+    rng = random.Random(1530 + seed)  # noqa: S311
+    repaired = designs = 0
+    while designs < 25:
+        ids = [f"p{i}" for i in range(rng.randint(3, 6))]
+        links = [
+            (s, t, rng.choice(["needs", "needs", "unknown"]))
+            for _ in range(rng.randint(1, 7))
+            if (s := rng.choice(ids)) != (t := rng.choice(ids))
+        ]
+        graph = {
+            "nodes": [part(n) for n in ids],
+            "connections": [link(s, t, kind, f"l{i}") for i, (s, t, kind) in enumerate(links)],
+        }
+        lost, target = rng.sample(ids, 2)
+        promises = [{"id": "k", **keeps([target], "node", lost)}]
+        for i in range(2):
+            chosen = rng.sample(ids, 2)
+            kind = rng.choice(["never_reaches", "still_reaches"])
+            promises.append({"id": f"q{i}", **reach(kind, chosen[:1], chosen[1:])})
+        before = [_slow_keeps(graph, p) for p in promises]
+        if before[0] != "broken":
+            continue
+        designs += 1
+        result = repair(graph, promises, "k")
+        for found in result["repairs"]:
+            after = [_slow_keeps(found["graph"], p) for p in promises]
+            case = (graph, promises, found["changes"])
+            assert after[0] == "holds", case
+            assert all(RANK[a] <= RANK[b] for a, b in zip(after, before, strict=True)), case
+            Graph.model_validate(found["graph"])
             repaired += 1
     assert repaired >= 10
