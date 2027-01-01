@@ -127,9 +127,7 @@ def agents_api(method: str, path: str, payload: dict[str, Any] | None = None) ->
         with urllib.request.urlopen(request, timeout=60) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
-        raise RuntimeError(
-            f"agent tasks: {error.code} {error.read().decode()[:300]}"
-        ) from error
+        raise RuntimeError(f"agent tasks: {error.code} {error.read().decode()[:300]}") from error
     except OSError as error:
         raise RuntimeError(f"agent tasks: {error}") from error
 
@@ -148,9 +146,7 @@ def may_resolve(thread: dict[str, Any], head: str) -> bool:
         and len(comments) < PAGE  # a full page may hide a person's answer
         and authors[:1] == [f"{REVIEWER}[bot]"]
         and set(authors) <= {f"{REVIEWER}[bot]", f"{AGENT}[bot]"}
-        and all(
-            (c["originalCommit"] or {}).get("oid") not in (None, head) for c in reviewed
-        )
+        and all((c["originalCommit"] or {}).get("oid") not in (None, head) for c in reviewed)
         and (thread["isOutdated"] or authors[-1] == f"{AGENT}[bot]")
     )
 
@@ -159,9 +155,7 @@ def unfinished(pr: PullRequest, protected: list[str]) -> list[str]:
     """What an agent can repair, in words it can act on."""
     found = []
     failing = {
-        c["name"]
-        for c in pr.checks
-        if c["conclusion"] in ("failure", "timed_out", "cancelled")
+        c["name"] for c in pr.checks if c["conclusion"] in ("failure", "timed_out", "cancelled")
     }
     if failing:
         found.append(f"Failing checks: {', '.join(sorted(failing))}.")
@@ -178,18 +172,22 @@ def unfinished(pr: PullRequest, protected: list[str]) -> list[str]:
     return found
 
 
+def review_pending(pr: PullRequest) -> str:
+    """For protected files, CI may wait for the owner, but a run or a review that goes on counts."""
+    if any(c["conclusion"] in ("queued", "in_progress") for c in pr.checks):
+        return "checks are running"
+    return "" if pr.head in pr.reviewed_heads else "Copilot has not reviewed the newest commit"
+
+
 def waiting(pr: PullRequest, protected: list[str]) -> str:
     """What GitHub still has to do before anyone can judge the newest commit."""
     # GitHub starts no checks for these two, so there is nothing to wait for.
-    if pr.mergeable == "CONFLICTING" or any(
-        is_protected(f, protected) for f in pr.files
-    ):
+    if pr.mergeable == "CONFLICTING" or any(is_protected(f, protected) for f in pr.files):
         return ""
     running = [
         c["name"]
         for c in pr.checks
-        if c["conclusion"]
-        in ("queued", "in_progress", "waiting", "pending", "action_required")
+        if c["conclusion"] in ("queued", "in_progress", "waiting", "pending", "action_required")
     ]
     if running:
         return f"checks are running ({', '.join(sorted(running)[:3])})"
@@ -254,24 +252,14 @@ class TaskQueue:
             f"Remove the `{HUMAN_LABEL}` label to resume. @{self.owner}",
         )
 
-    def start(
-        self, issue: dict[str, Any], agent: str, prompt: str, branch: str = ""
-    ) -> str:
+    def start(self, issue: dict[str, Any], agent: str, prompt: str, branch: str = "") -> str:
         """Note the start before making it, so that a crash can never cause endless starts."""
         if self.starts_today() >= STARTS_PER_DAY:
-            return (
-                f"waiting: {STARTS_PER_DAY} sessions were started in the last 24 hours"
-            )
-        payload: dict[str, Any] = {
-            "prompt": prompt,
-            "custom_agent": agent,
-            "base_ref": "main",
-        }
+            return f"waiting: {STARTS_PER_DAY} sessions were started in the last 24 hours"
+        payload: dict[str, Any] = {"prompt": prompt, "custom_agent": agent, "base_ref": "main"}
         payload |= {"head_ref": branch} if branch else {"create_pull_request": True}
         if self.github.dry_run:
-            print(
-                f"  dry run, would start {agent} for #{issue['number']} on {branch or 'main'}"
-            )
+            print(f"  dry run, would start {agent} for #{issue['number']} on {branch or 'main'}")
             return "would start"
         note = self.github.write(
             f"repos/{self.repo}/issues/{issue['number']}/comments",
@@ -310,9 +298,7 @@ class TaskQueue:
                     "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id})"
                     " { clientMutationId } }"
                 )
-                self.github.write(
-                    "graphql", "-f", f"query={mutation}", "-f", f"id={thread['id']}"
-                )
+                self.github.write("graphql", "-f", f"query={mutation}", "-f", f"id={thread['id']}")
             else:
                 still_open = True
         return still_open
@@ -337,25 +323,12 @@ class TaskQueue:
         last = starts[-1] if starts else None
         task = next((t for t in tasks if last and t["id"] == last.task), {})
 
-        ours = {
-            a["data"].get("id")
-            for a in task.get("artifacts", [])
-            if a["type"] == "pull"
-        }
+        ours = {a["data"].get("id") for a in task.get("artifacts", []) if a["type"] == "pull"}
         pr = next(
-            (
-                p
-                for p in pulls
-                if p.by_agent and (number in p.closes or p.database_id in ours)
-            ),
-            None,
+            (p for p in pulls if p.by_agent and (number in p.closes or p.database_id in ours)), None
         )
-        active = [
-            a for t in tasks if t["state"] in ACTIVE for a in t.get("artifacts", [])
-        ]
-        busy = {
-            a["data"].get("head_ref") or a["data"].get("id") for a in active
-        } | self.busy
+        active = [a for t in tasks if t["state"] in ACTIVE for a in t.get("artifacts", [])]
+        busy = {a["data"].get("head_ref") or a["data"].get("id") for a in active} | self.busy
         if pr and HUMAN_LABEL in pr.labels:
             return f"**needs you** (#{pr.number})"
         if pr and number not in pr.closes:
@@ -369,12 +342,7 @@ class TaskQueue:
             )
         if task.get("state") in ACTIVE or (pr and busy & {pr.branch, pr.database_id}):
             return f"`{agent}` is working" + (f" on #{pr.number}" if pr else "")
-        if (
-            last
-            and last.task == "pending"
-            and not task
-            and self.now() - last.at < STUCK
-        ):
+        if last and last.task == "pending" and not task and self.now() - last.at < STUCK:
             return "waiting: GitHub did not confirm the last session"
 
         since = max(self.resumed_at(n) for n in {number, pr.number if pr else number})
@@ -383,17 +351,15 @@ class TaskQueue:
             if main != "success":
                 return f"waiting: main is {main}"
             if len(used) >= MAX_STARTS:
-                self.ask_for_human(
-                    number, f"{len(used)} sessions gave no pull request."
-                )
+                self.ask_for_human(number, f"{len(used)} sessions gave no pull request.")
                 return "**needs you**"
             prompt = NEW_TASK.format(number=number, title=title, body=body)
             return self.start(issue, agent, prompt)
 
         allowed = ALLOWED in body.lower()
         pause = waiting(pr, self.github.protected)
-        if allowed and not pause and pr.head not in pr.reviewed_heads:
-            pause = "Copilot has not reviewed the newest commit"
+        if allowed and not pause:
+            pause = review_pending(pr)
         times = [
             pr.pushed_at,
             last.at if last else None,
@@ -411,26 +377,22 @@ class TaskQueue:
         if allowed and not reasons:
             self.ask_for_human(
                 pr.number,
-                "It changes protected files, as the task asks. Review and merge it.",
+                "It changes protected files, as the task asks. Review and merge it."
+                + (f" For 90 minutes: {pause}." if pause else ""),
             )
             return f"**needs you** (#{pr.number})"
         if pause:
             reasons.append(f"For 90 minutes: {pause}.")
         if not reasons:
-            bad = {
-                c["name"] for c in pr.checks if c["conclusion"] not in GOOD_CONCLUSIONS
-            }
+            bad = {c["name"] for c in pr.checks if c["conclusion"] not in GOOD_CONCLUSIONS}
             return f"#{pr.number}: " + (
-                f"unclear checks ({', '.join(sorted(bad))})"
-                if bad
-                else "ready to merge"
+                f"unclear checks ({', '.join(sorted(bad))})" if bad else "ready to merge"
             )
         if main == "failure":
             return f"#{pr.number}: waiting, main is broken"
         if len(used) >= MAX_STARTS:
             self.ask_for_human(
-                pr.number,
-                f"{len(used)} sessions did not finish it. {' '.join(reasons)}",
+                pr.number, f"{len(used)} sessions did not finish it. {' '.join(reasons)}"
             )
             return f"**needs you** (#{pr.number})"
         prompt = NEXT_ROUND.format(
@@ -449,17 +411,13 @@ class TaskQueue:
         """Finish what has begun, even if an older issue joins the lane later."""
         for issue in issues:
             number = issue["number"]
-            if any(p.by_agent and number in p.closes for p in pulls) or self.starts(
-                number
-            ):
+            if any(p.by_agent and number in p.closes for p in pulls) or self.starts(number):
                 return [issue, *(i for i in issues if i is not issue)]
         return issues
 
     def lanes(self) -> dict[str, list[dict[str, Any]]]:
         """Only the owner's issues count. Anyone can open one here, but not label it."""
-        issues = self.github.get_all(
-            f"issues?labels={TASK_LABEL}&state=open&per_page=100"
-        )
+        issues = self.github.get_all(f"issues?labels={TASK_LABEL}&state=open&per_page=100")
         found: dict[str, list[dict[str, Any]]] = {}
         for issue in sorted(issues, key=lambda i: i["number"]):
             if "pull_request" in issue or issue["user"]["login"] != self.owner:
@@ -481,9 +439,7 @@ class TaskQueue:
         own = next((i for i in issues if i["user"]["login"] == BOT), None)
         base = f"repos/{self.repo}/issues"
         if own:
-            self.github.write(
-                f"{base}/{own['number']}", "-X", "PATCH", "-f", f"body={body}"
-            )
+            self.github.write(f"{base}/{own['number']}", "-X", "PATCH", "-f", f"body={body}")
         else:
             label = f"labels[]={STATUS_LABEL}"
             self.github.write(
@@ -495,9 +451,7 @@ class TaskQueue:
         try:
             tasks = self.agents("GET", "tasks?per_page=100&sort=created_at")["tasks"]
         except RuntimeError as error:
-            self.report(
-                ["**The queue has stopped.** GitHub refuses the token or is down.", ""]
-            )
+            self.report(["**The queue has stopped.** GitHub refuses the token or is down.", ""])
             raise RuntimeError(str(error)) from error
         main, _ = self.github.main_status()
         pulls = self.github.pull_requests()
@@ -510,16 +464,11 @@ class TaskQueue:
                 print(f"::warning::{lane}: {error}")
                 state = "an error occurred; trying again later"
             lines += [f"### {lane}", "", f"1. #{issues[0]['number']}: {state}"]
-            lines += [
-                f"{i}. #{issue['number']}: next"
-                for i, issue in enumerate(issues[1:], 2)
-            ]
+            lines += [f"{i}. #{issue['number']}: next" for i, issue in enumerate(issues[1:], 2)]
             lines.append("")
         if not lanes:
             lines += ["All tasks are done.", ""]
-        count = (
-            f"Sessions in the last 24 hours: {self.starts_today()} of {STARTS_PER_DAY}."
-        )
+        count = f"Sessions in the last 24 hours: {self.starts_today()} of {STARTS_PER_DAY}."
         self.report([f"`main`: {main}. {count}", "", *lines])
 
 

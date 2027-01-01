@@ -16,17 +16,11 @@ ALIASES = {"aws_alb": "aws_lb"}
 
 def catalog_types(catalog: dict) -> set[str]:
     services = [s for c in catalog["capabilities"] for s in c["services"].values()]
-    types = {
-        t
-        for s in services
-        for t in (s["terraform_type"], *(s.get("other_types") or []))
-    }
+    types = {t for s in services for t in (s["terraform_type"], *(s.get("other_types") or []))}
     # Helpers can also belong to Terraform itself, which these providers do not document.
     helpers = {t for h in catalog.get("helpers", []) for t in h["terraform_types"]}
     types |= {t for t in helpers if t.startswith(("aws_", "azurerm_", "google_"))}
-    return types | {
-        t for p in catalog.get("products", []) for t in p["terraform_types"]
-    }
+    return types | {t for p in catalog.get("products", []) for t in p["terraform_types"]}
 
 
 def is_documented(terraform_type: str) -> bool:
@@ -34,19 +28,13 @@ def is_documented(terraform_type: str) -> bool:
     provider, name = terraform_type.split("_", 1)
     # A few pages keep the provider prefix in the file name.
     pages = [name, terraform_type]
-    if provider == "google" and name.endswith(
-        ("_iam_policy", "_iam_binding", "_iam_member")
-    ):
+    if provider == "google" and name.endswith(("_iam_policy", "_iam_binding", "_iam_member")):
         pages.append(name.rsplit("_", 1)[0])
     for page in pages:
         try:
-            with urllib.request.urlopen(
-                DOCS.format(provider, page), timeout=20
-            ) as response:
+            with urllib.request.urlopen(DOCS.format(provider, page), timeout=20) as response:
                 # A shared page, such as compute_instance_iam, does not name its own file as a type.
-                if re.search(
-                    rf"\b{re.escape(terraform_type)}\b", response.read().decode()
-                ):
+                if re.search(rf"\b{re.escape(terraform_type)}\b", response.read().decode()):
                     return True
         except urllib.error.HTTPError as error:
             if error.code != 404:

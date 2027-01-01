@@ -38,9 +38,7 @@ def check_agent(path: Path, skills: set[str]) -> list[str]:
     meta, body = load(path)
     problems = []
     if not re.fullmatch(r"[A-Za-z0-9._-]+\.agent\.md", path.name):
-        problems.append(
-            "GitHub allows only letters, digits, '.', '-' and '_' in the file name"
-        )
+        problems.append("GitHub allows only letters, digits, '.', '-' and '_' in the file name")
     if not meta.get("name") or not meta.get("description"):
         problems.append("name and description are required")
     if not meta.get("tools") or set(meta["tools"]) - TOOLS:
@@ -93,9 +91,7 @@ def main() -> int:
     failed = not skill_files or not agent_files
     for path in [*agent_files, *skill_files]:
         try:
-            problems = (
-                check_agent(path, names) if path in agent_files else check_skill(path)
-            )
+            problems = check_agent(path, names) if path in agent_files else check_skill(path)
         except (ValueError, KeyError, TypeError, yaml.YAMLError) as error:
             problems = [f"cannot be read: {error}"]
         for problem in problems:

@@ -43,24 +43,11 @@ def test_complete_evidence_has_no_problem() -> None:
     ("sources", "evidence", "problem"),
     [
         ([], {}, "no evidence"),
-        (
-            [URL, "https://docs.aws.amazon.com/other"],
-            {"queue aws-azure": PROOF},
-            "differ",
-        ),
+        ([URL, "https://docs.aws.amazon.com/other"], {"queue aws-azure": PROOF}, "differ"),
+        ([URL], {"queue aws-azure": PROOF, "gone aws-gcp": PROOF}, "not in the catalog"),
         (
             [URL],
-            {"queue aws-azure": PROOF, "gone aws-gcp": PROOF},
-            "not in the catalog",
-        ),
-        (
-            [URL],
-            {
-                "queue aws-azure": {
-                    "text": TEXT,
-                    "claims": [CLAIM | {"quote": "14 days"}],
-                }
-            },
+            {"queue aws-azure": {"text": TEXT, "claims": [CLAIM | {"quote": "14 days"}]}},
             "too short",
         ),
         (
@@ -78,16 +65,12 @@ def test_complete_evidence_has_no_problem() -> None:
 def test_a_comparison_without_good_evidence_is_found(
     sources: list[str], evidence: dict, problem: str
 ) -> None:
-    assert any(
-        problem in item for item in check_sources.mismatches(catalog(sources), evidence)
-    )
+    assert any(problem in item for item in check_sources.mismatches(catalog(sources), evidence))
 
 
 def test_a_fact_cannot_change_without_its_proof() -> None:
     changed = ["Amazon SQS keeps messages for up to 140 days."]
-    problems = check_sources.mismatches(
-        catalog([URL], changed), {"queue aws-azure": PROOF}
-    )
+    problems = check_sources.mismatches(catalog([URL], changed), {"queue aws-azure": PROOF})
     assert problems == [
         "queue aws-azure: no quote has the number 140",
         "queue aws-azure: the text changed; check it again and update its evidence",
@@ -101,12 +84,8 @@ def test_an_engine_with_a_difference_needs_a_source() -> None:
     assert "engine mysql: no evidence" in problems
 
 
-def test_a_sentence_is_found_whatever_the_layout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    page = (
-        "<p>The <code>queue</code>'s maximum\n  <b>retention</b> is&nbsp;14 days.</p>"
-    )
+def test_a_sentence_is_found_whatever_the_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = "<p>The <code>queue</code>'s maximum\n  <b>retention</b> is&nbsp;14 days.</p>"
     monkeypatch.setattr(check_sources, "fetch", lambda url: page)
     assert check_sources.outdated({"queue aws-azure": PROOF}) == []
     monkeypatch.setattr(check_sources, "fetch", lambda url: page.replace("14", "30"))
