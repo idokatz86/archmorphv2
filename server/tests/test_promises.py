@@ -622,6 +622,28 @@ def test_unreachable_way_is_shortest_from_what_was_lost() -> None:
     assert answer["ways"] == [{"path": ["lost", "m1", "m2", "t"]}]
 
 
+def test_stand_ins_never_share_an_id_with_a_part() -> None:
+    graph = {
+        "nodes": [part("app"), part("spare0:receiver"), part("survivor")],
+        "connections": [
+            link("app", "spare0:receiver", "sends_to"),
+            link("app", "survivor", "unknown", "ref"),
+        ],
+    }
+    answer = one(graph, keeps(["app"], "node", "spare0:receiver"))
+    assert answer["answer"] == "cannot_tell"
+    assert answer["missing"][0]["link_id"] == "ref"
+
+
+def test_a_proof_counts_only_the_facts_of_the_design() -> None:
+    graph = {
+        "nodes": [part("a"), part("lb", "aws_lb"), part("b")],
+        "connections": [link("a", "lb")],
+    }
+    answer = one(graph, reach("never_reaches", ["b"], ["a"]))
+    assert answer["relies_on"][0].startswith("0 of 5 facts")
+
+
 def test_a_part_with_a_long_id_can_be_lost() -> None:
     long_id = "n" * 200
     graph = {"nodes": [part(long_id), part("app")], "connections": [link("app", long_id)]}

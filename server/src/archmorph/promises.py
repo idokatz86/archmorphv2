@@ -281,7 +281,9 @@ class _Reach:
         return found
 
 
-def _check_reach(graph: Graph, promise: NeverReaches | OnlyWithApproval) -> PromiseAnswer:
+def _check_reach(
+    graph: Graph, promise: NeverReaches | OnlyWithApproval, facts: list[str]
+) -> PromiseAnswer:
     avoid: set[str] = set()
     if promise.kind == "only_with_approval":
         avoid = {node.id for node in graph.nodes if node.kind == APPROVAL}
@@ -296,11 +298,11 @@ def _check_reach(graph: Graph, promise: NeverReaches | OnlyWithApproval) -> Prom
         answer.missing = missing
         return answer
     answer.checked_parts, answer.checked_ways = reach.counts()
-    answer.relies_on = _relies_on(graph)
+    answer.relies_on = facts
     return answer
 
 
-def _check_carries_out(graph: Graph, promise: NeverCarriesOut) -> PromiseAnswer:
+def _check_carries_out(graph: Graph, promise: NeverCarriesOut, facts: list[str]) -> PromiseAnswer:
     answer = PromiseAnswer(id=promise.id, kind=promise.kind, answer="holds")
     best: tuple[int, list[str], list[str]] | None = None
     missing: list[Missing] = []
@@ -327,7 +329,7 @@ def _check_carries_out(graph: Graph, promise: NeverCarriesOut) -> PromiseAnswer:
         answer.missing = missing
     else:
         answer.checked_parts, answer.checked_ways = parts, ways
-        answer.relies_on = _relies_on(graph)
+        answer.relies_on = facts
     return answer
 
 
@@ -379,8 +381,11 @@ class _Links:
 
         self.graph = graph
         self.unknown = [link for link in graph.connections if link.kind == "unknown"]
-        taken = {node.id for node in graph.nodes}
-        self.spare = next(f"spare{i}" for i in count() if f"spare{i}" not in taken)
+        # No part may have an ID that begins like those of the stand-ins.
+        taken = [node.id for node in graph.nodes]
+        self.spare = next(
+            f"spare{i}" for i in count() if not any(n.startswith(f"spare{i}") for n in taken)
+        )
 
     def _helped(self, known: Statuses) -> Graph:
         """The design in which each link of unknown meaning helps as much as it can: a part
@@ -696,14 +701,15 @@ def check_promises(graph: Graph, promises: list[Promise]) -> PromiseResult:
     links: _Links | None = None
     answers = []
     requests = _with_receivers(graph)
+    facts = _relies_on(graph)
     for promise in promises:
         if isinstance(promise, KeepsWorking):
             links = links or _Links(graph)
             answers.append(_check_keeps_working(graph, promise, links, cache))
         elif isinstance(promise, NeverCarriesOut):
-            answers.append(_check_carries_out(requests, promise))
+            answers.append(_check_carries_out(requests, promise, facts))
         else:
-            answers.append(_check_reach(requests, promise))
+            answers.append(_check_reach(requests, promise, facts))
     return PromiseResult(answers=answers)
 
 
