@@ -545,6 +545,49 @@ def test_second_opinion_on_random_small_designs(seed: int) -> None:
             assert answer["answer"] == "holds"
 
 
+def test_azure_zones_without_any_known_region() -> None:
+    def vm(name: str, *zones: str) -> Json:
+        return part(name, "azurerm_linux_virtual_machine", "azure", zones=list(zones))
+
+    graph = {
+        "nodes": [
+            vm("both", "1", "2"),
+            vm("one", "1"),
+            vm("app"),
+            vm("user"),
+            vm("fine", "1", "2"),
+        ],
+        "connections": [link("user", "app"), link("fine", "both")],
+    }
+    for name, place in (("one", "one"), ("app", "app"), ("user", "user")):
+        answer = one(graph, keeps([name], "any_zone"))
+        assert answer["answer"] == "cannot_tell", name
+        assert place in {m["node_id"] for m in answer["missing"]}
+    # No single zone stops a part in two zones, whatever their region is.
+    for loss in (("any_zone", None), ("zone", "1")):
+        graph["nodes"][4]["region"] = "westeurope" if loss[1] else None
+        if loss[1]:
+            promise = keeps(["fine"], "zone", "1")
+            promise["loss"]["region"] = "westeurope"
+        else:
+            promise = keeps(["fine"], "any_zone")
+        assert one(graph, promise)["answer"] == "holds", loss
+
+
+def test_a_blank_region_of_a_zone_is_refused() -> None:
+    nodes = [
+        part(name, "azurerm_linux_virtual_machine", "azure", region=name, zones=["1"])
+        for name in ("westeurope", "northeurope")
+    ]
+    promise = keeps(["westeurope"], "zone", "1")
+    promise["loss"]["region"] = " "
+    with TestClient(create_app()) as client:
+        body = {"graph": {"nodes": nodes, "connections": []}, "promises": [{"id": "p", **promise}]}
+        response = client.post("/api/promises/check", json=body)
+    assert response.status_code == 422
+    assert "blank" in response.json()["detail"]
+
+
 def test_keeps_working_does_not_hold_on_a_hidden_doubt() -> None:
     # A load balancer that is only weakened, with a link of unknown meaning to a lost part.
     graph = {

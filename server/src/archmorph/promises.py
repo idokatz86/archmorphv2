@@ -336,7 +336,7 @@ def _check_carries_out(graph: Graph, promise: NeverCarriesOut, facts: list[str])
 def _location_known(node: Node, loss: Failure) -> bool:
     if loss.type == "zone":
         zones = _zones(node)
-        if node.provider == "azure" and location_key(loss.value) in zones and not node.region:
+        if node.provider == "azure" and not node.region and zones == {location_key(loss.value)}:
             return False
         return bool(zones)
     if loss.type == "region":
@@ -344,6 +344,8 @@ def _location_known(node: Node, loss: Failure) -> bool:
     return True
 
 
+# Stands for the zones of a design that has only Azure zones without a region. No part is
+# lost for certain then, but the parts with an unknown place may be.
 _NO_ZONE = Failure(type="zone", value="any")
 # Statuses of the parts that a loss affects, by part ID.
 Statuses = dict[str, str]
@@ -548,6 +550,7 @@ def _check_keeps_working(
                 f"a time; this design has {len(zones)}. Name one zone instead."
             )
         losses = [Failure(type="zone", value=zone, region=region) for zone, region in zones]
+        losses = losses or [_NO_ZONE]
         # An Azure zone without a region cannot be named, so each part in one may be lost.
         extra = {
             n.id
@@ -578,7 +581,7 @@ def _check_keeps_working(
     missing: dict[tuple[str | None, str | None], Missing] = {}
     weakened: set[str] = set()
     for loss in losses:
-        best, parents = run("plain", loss, set())
+        best, parents = ({}, {}) if loss is _NO_ZONE else run("plain", loss, set())
         # Help only saves parts, so without a loss here nothing is lost for certain.
         if links.unknown and any(best.get(part) in LOST for part in promise.parts):
             best, parents = run("best", loss, set())
@@ -595,6 +598,8 @@ def _check_keeps_working(
         if broken is not None:
             continue
         lost = {n.id for n in graph.nodes if not _location_known(n, loss)} | extra
+        if loss is _NO_ZONE and not lost:
+            continue
         worst = links.possible(run("any_zone" if extra else "worst", loss, lost)[0])
         for part in promise.parts:
             if worst.get(part) in LOST:
@@ -606,9 +611,6 @@ def _check_keeps_working(
             elif part in best:
                 weakened.add(part)
 
-    if not losses:
-        for node_id in sorted(extra):
-            missing[(None, node_id)] = _doubt(node_id, None, _NO_ZONE, nodes, True, False, False)
     answer = PromiseAnswer(id=promise.id, kind=promise.kind, answer="holds")
     if broken is not None:
         answer.answer = "broken"

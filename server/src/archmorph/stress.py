@@ -98,8 +98,11 @@ def _azure_region(graph: Graph, failure: Failure, value: str) -> str | None:
     zones = azure_zones(graph)
     if not any(zone == value for _, zone in zones):
         return None
-    if failure.region:
-        return region_of("azure", failure.region)
+    if failure.region is not None:
+        region = region_of("azure", failure.region)
+        if region is None:
+            raise ValueError("The region of the zone that fails must not be blank")
+        return region
     regions = {region for region, _ in zones}
     region = regions.pop()
     if regions or region is None:
@@ -163,7 +166,7 @@ def _analyze(
             else:
                 degraded.add(node.id)
 
-    if not failed and not degraded:
+    if not failed and not degraded and not also_lost:
         raise ValueError("failure does not match any node")
     failed |= set(also_lost)
     degraded -= failed
