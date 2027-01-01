@@ -322,6 +322,33 @@ def check_size(graph: Graph) -> None:
         )
 
 
+# Parts that connect a cloud to the company's data centre, or a hub that may carry that link.
+HYBRID_LINKS = frozenset(
+    {
+        "aws_customer_gateway",
+        "aws_dx_connection",
+        "aws_dx_gateway",
+        "aws_dx_transit_virtual_interface",
+        "aws_ec2_transit_gateway",
+        "aws_ec2_transit_gateway_vpc_attachment",
+        "aws_vpn_connection",
+        "aws_vpn_gateway",
+        "azurerm_express_route_circuit",
+        "azurerm_local_network_gateway",
+        "azurerm_virtual_network_gateway",
+        "azurerm_virtual_network_gateway_connection",
+        "google_compute_ha_vpn_gateway",
+        "google_compute_interconnect",
+        "google_compute_interconnect_attachment",
+        "google_compute_router",
+        "google_compute_vpn_gateway",
+        "google_compute_vpn_tunnel",
+        "google_network_connectivity_hub",
+        "google_network_connectivity_spoke",
+    }
+)
+
+
 def follow_requests(
     graph: Graph, *starts: str, avoid: Collection[str] = ()
 ) -> tuple[dict[str, str | None], list[str]]:

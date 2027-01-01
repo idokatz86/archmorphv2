@@ -848,6 +848,30 @@ def test_a_load_balancer_that_does_not_say_where_it_sends_requests() -> None:
     assert one(graph, reach("never_reaches", ["user"], ["db"]))["answer"] == "holds"
 
 
+def test_a_link_to_a_data_centre_carries_requests_both_ways() -> None:
+    graph = {
+        "nodes": [
+            part("agent"),
+            part("vpn", "azurerm_virtual_network_gateway", "azure"),
+            part("tunnel", "azurerm_virtual_network_gateway_connection", "azure"),
+            part("company", "archmorph_on_premises", "other"),
+            part("other"),
+        ],
+        "connections": [
+            link("agent", "vpn", "sends_to"),
+            link("tunnel", "vpn", "needs"),
+            link("tunnel", "company", "sends_to"),
+        ],
+    }
+    answer = one(graph, reach("never_reaches", ["agent"], ["company"]))
+    assert answer["answer"] == "cannot_tell"
+    assert [item["node_id"] for item in answer["missing"]] == ["vpn"]
+    assert "both ways" in answer["missing"][0]["fact"]
+    assert one(graph, reach("never_reaches", ["company"], ["other"]))["answer"] == "holds"
+    graph["connections"].append(link("vpn", "tunnel", "sends_to"))
+    assert one(graph, reach("never_reaches", ["agent"], ["company"]))["answer"] == "broken"
+
+
 def test_summary_of_a_holding_promise_names_its_limits() -> None:
     graph = {"nodes": [part("a"), part("b")], "connections": []}
     output = {"answers": check(graph, {"id": "p", **reach("never_reaches", ["a"], ["b"])})}
