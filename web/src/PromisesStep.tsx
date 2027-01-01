@@ -29,6 +29,7 @@ import {
   togglePart,
   type Verdict,
   waySteps,
+  wordsBetween,
 } from "./promises";
 import type { PromiseAnswers } from "./usePromises";
 
@@ -77,12 +78,18 @@ function Editor({
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const pickerTitle = useRef<HTMLHeadingElement>(null);
+  const sentence = useRef<HTMLParagraphElement>(null);
   const { blank } = draft;
   const shownBlank = useRef<Blank | null>(null);
   useEffect(() => {
     if (shownBlank.current !== blank) {
       setQuery("");
       if (blank) pickerTitle.current?.focus();
+      // The picker closes after a choice, so the focus goes back to what was filled in.
+      else
+        sentence.current
+          ?.querySelector<HTMLElement>(`[data-blank="${shownBlank.current}"]`)
+          ?.focus();
     }
     shownBlank.current = blank;
   }, [blank]);
@@ -123,14 +130,16 @@ function Editor({
       className="promise-editor"
       aria-label={draft.id ? "Change the promise" : "New promise"}
     >
-      <p className="promise-draft">
+      <p className="promise-draft" ref={sentence}>
         {sentences[draft.kind].map((piece) => {
-          if (typeof piece === "string") return <Fragment key={piece}>{piece}</Fragment>;
+          if (typeof piece === "string")
+            return <Fragment key={piece}>{wordsBetween(piece, draft)}</Fragment>;
           const [key, empty] = piece;
           const filled = blankWords(draft, key, name);
           return (
             <button
               key={key}
+              data-blank={key}
               type="button"
               className={`promise-blank${filled ? "" : " empty"}`}
               aria-pressed={blank === key}

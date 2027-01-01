@@ -63,6 +63,10 @@ test("writes a promise as one sentence", () => {
     name,
   );
   expect(sentence).toBe("A or B can never read C and send it to D");
+  // The promise breaks when one of them stops, so the sentence says "and".
+  expect(promiseSentence({ ...keeps, parts: ["a", "b"] } as PromiseItem, name)).toBe(
+    "A and B keep working when any one zone is lost",
+  );
   expect(
     promiseSentence({ ...keeps, loss: { type: "zone", value: "1", region: "westeurope" } }, name),
   ).toBe("SHOP keeps working when zone 1 of westeurope is lost");
@@ -105,6 +109,18 @@ test("explains each step of a failure by what the link means", () => {
   expect(steps(["db", "shop", "lb"], "failed").at(-1)).toBe(
     "Lb sends its requests only to parts that stop, such as Shop, so it stops.",
   );
+});
+
+test("does not invent a link where a long way was cut", () => {
+  const ids = Array.from({ length: 20 }, (_, index) => `n${index}`);
+  const graph: GraphData = { nodes: ids.map((id) => node(id)), connections: [] };
+  const way = { path: ids, path_shortened: true };
+  const reach: PromiseItem = { id: "p", kind: "never_reaches", sources: ["n0"], targets: ["n19"] };
+  const texts = (promise: PromiseItem) =>
+    waySteps(graph, promise, answer({ status: "failed" }), way).map((step) => step.text);
+  expect(texts(reach)[10]).toBe("After several more parts, the way goes on to N10.");
+  expect(texts(reach)[9]).toBe("N8 leads to N9.");
+  expect(texts(keeps)[10]).toBe("After several more parts, N10 is hit too.");
 });
 
 test("names the missing fact and the part where it can be added", () => {
@@ -189,6 +205,8 @@ test("refuses saved promises that are not as the server takes them", () => {
     [{ ...keeps, parts: [] }],
     [{ ...keeps, parts: ["a", "a"] }],
     [{ ...keeps, extra: 1 }],
+    [{ ...keeps, id: "x".repeat(257) }],
+    [{ ...keeps, parts: ["א".repeat(129)] }],
     [{ ...keeps, loss: { type: "zone" } }],
     [{ ...keeps, loss: { type: "any_zone", value: "1" } }],
     [{ ...keeps, loss: { type: "region", value: "a", region: "b" } }],

@@ -127,6 +127,16 @@ test("a promise whose part is gone says so and can get another part or be brough
   expect(screen.getByText("Agent can never reach Other")).toBeTruthy();
 });
 
+test("the focus goes back to the sentence after a place was chosen", () => {
+  slowServer();
+  render(<Screen graph={graphOf("agent", "data")} first={[]} />);
+  fireEvent.click(screen.getByRole("button", { name: "… keeps working when … is lost" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "What is lost? Data" }));
+});
+
 test("a promise that was brought back leaves no room for one more", async () => {
   slowServer();
   const many = Array.from({ length: 20 }, (_, index) => ({

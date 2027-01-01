@@ -12,7 +12,12 @@ import {
 /** The same limits as the server. */
 export const maxPromises = 20;
 export const maxPromiseParts = 20;
-const maxId = 500;
+const maxIdBytes = 256;
+/** An ID as the server takes it. It counts the bytes of the ID as written in JSON. */
+const isId = (value: unknown): value is string =>
+  typeof value === "string" &&
+  !!value.trim() &&
+  new TextEncoder().encode(JSON.stringify(value)).length - 2 <= maxIdBytes;
 
 export type Loss = {
   type: "node" | "zone" | "region" | "any_zone";
@@ -98,9 +103,9 @@ export function lossWords(loss: Loss, name: (id: string) => string) {
   return loss.region ? `${place} of ${loss.region}` : place;
 }
 
-function listWords(names: string[]) {
+function listWords(names: string[], word: "and" | "or") {
   return names.length > 1
-    ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`
+    ? `${names.slice(0, -1).join(", ")} ${word} ${names[names.length - 1]}`
     : (names[0] ?? "");
 }
 
@@ -111,7 +116,13 @@ export function blankWords(
   name: (id: string) => string,
 ) {
   if (blank === "loss") return value.loss ? lossWords(value.loss, name) : "";
-  return listWords((value.lists[blank] ?? []).map(name));
+  // One of the parts is enough to break a promise, so all of them must keep working.
+  return listWords((value.lists[blank] ?? []).map(name), blank === "parts" ? "and" : "or");
+}
+
+/** The words between the blanks, for one part or for several. */
+export function wordsBetween(piece: string, value: { lists: Draft["lists"] }) {
+  return (value.lists.parts?.length ?? 0) > 1 ? piece.replace("keeps", "keep") : piece;
 }
 
 export function draftOf(promise: PromiseItem): Draft {
@@ -127,7 +138,9 @@ export function draftOf(promise: PromiseItem): Draft {
 export function promiseSentence(promise: PromiseItem, name: (id: string) => string) {
   const draft = draftOf(promise);
   return sentences[promise.kind]
-    .map((piece) => (typeof piece === "string" ? piece : blankWords(draft, piece[0], name)))
+    .map((piece) =>
+      typeof piece === "string" ? wordsBetween(piece, draft) : blankWords(draft, piece[0], name),
+    )
     .join("");
 }
 
@@ -301,10 +314,14 @@ export function waySteps(
   };
   const [start, ...rest] = way.path;
   if (start === undefined) return [];
+  // The server leaves out the middle of a long way, so the parts around it have no link.
+  const afterGap = way.path_shortened ? way.path.length / 2 - 1 : -1;
   if (promise.kind !== "keeps_working") {
     return [
       { id: start, text: `It starts at ${name(start)}.` },
       ...rest.map((id, index) => {
+        if (index === afterGap)
+          return { id, text: `After several more parts, the way goes on to ${name(id)}.` };
         const before = way.path[index] as string;
         const direct = kindOf(before, id);
         const verb = direct.includes("sends_to")
@@ -324,6 +341,8 @@ export function waySteps(
   return [
     { id: start, text: first.replace(/^./, (letter) => letter.toLocaleUpperCase()) },
     ...rest.map((id, index) => {
+      if (index === afterGap)
+        return { id, text: `After several more parts, ${name(id)} is hit too.` };
       const before = way.path[index] as string;
       const last = index === rest.length - 1;
       const needs = kindOf(id, before);
@@ -461,7 +480,7 @@ const isIds = (value: unknown) =>
   value.length > 0 &&
   value.length <= maxPromiseParts &&
   new Set(value).size === value.length &&
-  value.every((item) => typeof item === "string" && !!item.trim() && item.length <= maxId);
+  value.every(isId);
 
 /** Promises as a saved design may hold them. A part may be gone; the person is told. */
 export function isPromises(value: unknown): value is PromiseItem[] {
@@ -469,8 +488,8 @@ export function isPromises(value: unknown): value is PromiseItem[] {
     Array.isArray(value) &&
     value.length <= maxPromises &&
     value.every((item) => {
-      if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim()) return false;
-      if (item.id.length > maxId || !kinds.includes(item.kind as PromiseKind)) return false;
+      if (!isRecord(item) || !isId(item.id)) return false;
+      if (!kinds.includes(item.kind as PromiseKind)) return false;
       const blanks = blanksOf(item.kind as PromiseKind);
       if (Object.keys(item).some((key) => !["id", "kind", ...blanks].includes(key))) return false;
       return blanks.every((blank) => {
@@ -482,9 +501,8 @@ export function isPromises(value: unknown): value is PromiseItem[] {
         if (loss.type === "any_zone") return loss.value === undefined && loss.region === undefined;
         return (
           ["node", "zone", "region"].includes(loss.type as string) &&
-          typeof loss.value === "string" &&
-          !!loss.value.trim() &&
-          (loss.region === undefined || (loss.type === "zone" && typeof loss.region === "string"))
+          isId(loss.value) &&
+          (loss.region === undefined || (loss.type === "zone" && isId(loss.region)))
         );
       });
     }) &&
