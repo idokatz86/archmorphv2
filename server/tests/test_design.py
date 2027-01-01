@@ -502,7 +502,8 @@ def test_the_check_is_fast_for_a_large_design() -> None:
 
 def test_a_runtime_in_the_company_that_calls_the_cloud_needs_no_vpn() -> None:
     parts = {"runtime": "archmorph_on_premises", "copy": "azurerm_data_factory"}
-    calls = weaknesses(graph(parts, [("runtime", "sends_to", "copy")]))
+    both = [("runtime", "sends_to", "copy"), ("copy", "needs", "runtime")]
+    calls = weaknesses(graph(parts, both))
     assert not [w for w in calls if "data centre" in w]
     # Another part that the cloud calls still needs a way to it.
     parts |= {"gateway": "azurerm_api_management", "erp": "archmorph_on_premises"}

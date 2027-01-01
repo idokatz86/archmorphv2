@@ -124,7 +124,11 @@ def has_embedded_evidence(nodes: list[dict[str, Any]], alternatives: dict[str, s
                     re.I,
                 ):
                     continue
-                if re.match(r"\s*,?\s*(?:only\s+)?(?:if|unless)\b", clause[match.end() :], re.I):
+                if re.match(
+                    r"\s*,?\s*(?:only\s+)?(?:if|unless|when(?:ever)?\s+(?:available|possible|needed)|where\s+(?:available|possible))\b",
+                    clause[match.end() :],
+                    re.I,
+                ):
                     continue
                 # "Uses a key without granting delete access" still affirms use of the key.
                 return True

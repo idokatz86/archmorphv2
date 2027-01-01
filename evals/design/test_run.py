@@ -274,6 +274,7 @@ class RetryTests(unittest.TestCase):
             ("Deploys without rebuilding via cross-account roles.", True),
             ("Deploys without cross-account roles.", False),
             ("Never deploys via cross-account roles.", False),
+            ("Deploys via cross-account roles when available.", False),
         ):
             with self.subTest(reason=reason):
                 nodes = [{"kind": "aws_ecs_service", "evidence": {"source": reason}}]
