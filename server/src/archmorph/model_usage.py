@@ -43,8 +43,7 @@ class DailyUsage:
     @classmethod
     def configured(cls) -> DailyUsage | None:
         address = os.environ.get("ARCHMORPH_USAGE_BLOB")
-        daily_tokens = os.environ.get("ARCHMORPH_DAILY_TOKENS")
-        if address is None and daily_tokens is None:
+        if address is None:
             return None
         match = re.fullmatch(
             r"https://([a-z0-9]{3,24}\.blob\.core\.windows\.net)"
@@ -52,7 +51,7 @@ class DailyUsage:
             (address or "").strip(),
         )
         try:
-            limit = int(daily_tokens or "")
+            limit = int(os.environ.get("ARCHMORPH_DAILY_TOKENS", ""))
         except ValueError:
             raise UsageUnavailable from None
         if not match or limit <= 0:

@@ -238,22 +238,28 @@ def test_unavailable_reconciliation_preserves_the_charge(
     assert blobs.usage() == Usage(1, RESERVED)
 
 
-@pytest.mark.parametrize("missing", ["ARCHMORPH_USAGE_BLOB", "ARCHMORPH_DAILY_TOKENS"])
-def test_partial_quota_configuration_prevents_paid_call(
-    missing: str, monkeypatch: pytest.MonkeyPatch, blobs: Blobs, model: SimpleNamespace
+def test_configured_address_requires_a_token_limit(
+    monkeypatch: pytest.MonkeyPatch, blobs: Blobs, model: SimpleNamespace
 ) -> None:
-    monkeypatch.delenv(missing)
+    monkeypatch.delenv("ARCHMORPH_DAILY_TOKENS")
     with pytest.raises(models.ModelError, match="The AI limit could not be checked"):
         read()
     assert model.calls == 0
     assert not blobs.data
 
 
-def test_no_quota_configuration_bypasses_budget(
-    monkeypatch: pytest.MonkeyPatch, blobs: Blobs, model: SimpleNamespace
+@pytest.mark.parametrize("token_limit", [None, "1"])
+def test_no_usage_address_bypasses_budget(
+    token_limit: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    blobs: Blobs,
+    model: SimpleNamespace,
 ) -> None:
     monkeypatch.delenv("ARCHMORPH_USAGE_BLOB")
-    monkeypatch.delenv("ARCHMORPH_DAILY_TOKENS")
+    if token_limit is None:
+        monkeypatch.delenv("ARCHMORPH_DAILY_TOKENS")
+    else:
+        monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", token_limit)
     assert read() == "ok"
     assert model.retries == [1]
     assert not blobs.data
