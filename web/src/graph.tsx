@@ -837,8 +837,18 @@ function correctLinks(connections: GraphConnection[], links: LinkCorrections) {
       const link = Object.hasOwn(links, connection.id) ? links[connection.id] : undefined;
       if (!link) return [connection];
       if (link.removed) return [];
+      // Rights belong to the two ends they were read for, so a link with new ends loses them.
+      const { rights, ...rest } = connection;
+      const sameEnds = link.source === connection.source && link.target === connection.target;
       return [
-        { ...connection, source: link.source, target: link.target, kind: link.kind, ...stated },
+        {
+          ...rest,
+          ...(sameEnds && rights ? { rights } : {}),
+          source: link.source,
+          target: link.target,
+          kind: link.kind,
+          ...stated,
+        },
       ];
     }),
     ...Object.entries(links)
