@@ -868,6 +868,13 @@ def test_a_link_to_a_data_centre_carries_requests_both_ways() -> None:
     assert [item["node_id"] for item in answer["missing"]] == ["vpn"]
     assert "both ways" in answer["missing"][0]["fact"]
     assert one(graph, reach("never_reaches", ["company"], ["other"]))["answer"] == "holds"
+    # The company's side may also send requests into the cloud.
+    back = one(graph, reach("never_reaches", ["company"], ["agent"]))
+    assert back["answer"] == "cannot_tell"
+    assert {item["node_id"] for item in back["missing"]} <= {"vpn", "tunnel"}
+    graph["connections"][1]["kind"] = "unknown"
+    assert one(graph, reach("never_reaches", ["agent"], ["company"]))["answer"] == "cannot_tell"
+    graph["connections"][1]["kind"] = "needs"
     graph["connections"].append(link("vpn", "tunnel", "sends_to"))
     assert one(graph, reach("never_reaches", ["agent"], ["company"]))["answer"] == "broken"
 
