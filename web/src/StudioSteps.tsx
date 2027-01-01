@@ -353,12 +353,14 @@ export function PictureStep({ ready, name }: { ready: boolean; name: string }) {
       const { blob, size } = await graphPicture(canvas);
       const file = pictureName(name);
       download(file, blob);
+      // The name is isolated, so that a Hebrew name does not move ".png" in the sentence.
+      const shown = `\u2068${file}\u2069`;
       const pixels = `${size.width} × ${size.height} pixels`;
       setRequest({
         loading: false,
         message: size.reduced
-          ? `${file} was downloaded. The system is very large, so the picture is scaled down to ${pixels}. Small text may be hard to read; zoom in on the slide or show a part of the system.`
-          : `${file} was downloaded, ${pixels}.`,
+          ? `${shown} was downloaded. The system is very large, so the picture is scaled down to ${pixels}. Small text may be hard to read; zoom in on the slide or show a part of the system.`
+          : `${shown} was downloaded, ${pixels}.`,
       });
     } catch (error) {
       const reason =
