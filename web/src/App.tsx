@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import {
   Component,
   lazy,
@@ -42,6 +43,8 @@ import {
   type NodeAnnotation,
   newLinkId,
 } from "./graph";
+import { PromisesStep } from "./PromisesStep";
+import { type Draft, type PromiseItem, promiseMarks, togglePart } from "./promises";
 import { type Question, StressStep, type TestStage, validMultiplier } from "./StressStep";
 import {
   type Cloud,
@@ -52,6 +55,7 @@ import {
   type ShipResult,
   ShipStep,
 } from "./StudioSteps";
+import { usePromises } from "./usePromises";
 import { type Panel, Workspace } from "./Workspace";
 
 const loadGraphView = () =>
@@ -116,6 +120,7 @@ type Operation = "design" | "capture" | "newer" | "morph" | "stress" | "ship" | 
 const emptyRequest: RequestState = { loading: false, message: "" };
 const noCorrections: Corrections = {};
 const noLinks: LinkCorrections = {};
+const noPromises: PromiseItem[] = [];
 type Edits = { parts: Corrections; links: LinkCorrections };
 /** Everything that "Use the newer files from now on" replaces, so it can be undone. */
 type Adopted = {
@@ -196,6 +201,9 @@ export function App() {
   const [stress, setStress] = useState<Answer | null>(null);
   const [testStage, setTestStage] = useState<TestStage>("choose");
   const [focusLine, setFocusLine] = useState<Line | null>(null);
+  const [promises, setPromises] = useState<PromiseItem[]>(noPromises);
+  const [promiseDraft, setPromiseDraft] = useState<Draft | null>(null);
+  const [openPromise, setOpenPromise] = useState<string | null>(null);
   const [ship, setShip] = useState<ShipResult | null>(null);
   const [graphRevision, setGraphRevision] = useState(0);
   const [GraphView, setGraphView] = useState(loadGraphView);
@@ -245,6 +253,11 @@ export function App() {
       : version === "variant" && variant
         ? variant.graph
         : corrected;
+  const promiseAnswers = usePromises(graph, shown, promises);
+  const brokenPromises = promises.filter((promise) => {
+    const answer = promiseAnswers.answerOf(promise);
+    return answer && !answer.old && answer.verdict.answer === "broken";
+  }).length;
   const uncertain =
     corrected?.nodes.filter(
       (node) => node.evidence.status === "inferred" || node.kind === "unknown",
@@ -446,11 +459,19 @@ export function App() {
     });
   }
 
-  function clearTest(stage: TestStage = "choose") {
+  /** Promises are checked again by themselves, so a change of the design does not close them. */
+  function clearTest(stage?: TestStage) {
     invalidate("stress");
     setStress(null);
     setFocusLine(null);
-    setTestStage(stage);
+    setTestStage((current) => stage ?? (current === "promises" ? current : "choose"));
+  }
+
+  function setAllPromises(next: PromiseItem[]) {
+    promiseAnswers.forget();
+    setPromises(next);
+    setPromiseDraft(null);
+    setOpenPromise(null);
   }
 
   function runStress(value: string, type: FailureType = "node") {
@@ -552,6 +573,7 @@ export function App() {
     setMultiplier(design.multiplier ?? "2");
     setFailureType(design.failureType);
     setFailureValue(design.failureValue);
+    setAllPromises(design.promises ?? noPromises);
     setSelection(null);
     setPanel(null);
     setGraphRevision((revision) => revision + 1);
@@ -879,10 +901,23 @@ export function App() {
       };
     }
   }
-  const summary =
-    graph && stress && (panel === "test" || panel === "details" || panel === "list")
-      ? summarize(graph, stress)
+  const marksShown = panel === "test" || panel === "details" || panel === "list";
+  const marked =
+    testStage === "promises" && marksShown && !promiseDraft
+      ? promises.find((promise) => promise.id === openPromise)
+      : undefined;
+  const markedAnswer = marked && promiseAnswers.answerOf(marked);
+  const marks =
+    graph &&
+    marked &&
+    markedAnswer &&
+    !markedAnswer.old &&
+    markedAnswer.verdict.answer !== "no_answer"
+      ? promiseMarks(graph, marked, markedAnswer.verdict)
       : null;
+  for (const { id, ...mark } of marks?.lines ?? [])
+    annotations[id] = { ...annotations[id], ...mark };
+  const summary = graph && stress && marksShown ? summarize(graph, stress) : null;
   const paths: HighlightPath[] = [];
   for (const line of summary?.groups.flatMap((group) => group.lines) ?? []) {
     if (!line.tag) continue;
@@ -899,6 +934,19 @@ export function App() {
       ? { path: focusLine.path, tone: focusLine.tag ? tagInfo[focusLine.tag].tone : "info" }
       : null;
 
+  const blank = promiseDraft?.blank;
+  const pickForPromise =
+    panel === "test" && testStage === "promises" && blank
+      ? (id: string) =>
+          setPromiseDraft(
+            (draft) =>
+              draft &&
+              (blank === "loss"
+                ? { ...draft, loss: { type: "node", value: id }, blank: null }
+                : togglePart(draft, blank, id)),
+          )
+      : undefined;
+
   function startOver(clearInput: boolean) {
     if (original && !window.confirm("Start again? Unsaved work will be lost.")) return;
     invalidate("design", "capture", "morph", "stress", "ship");
@@ -909,7 +957,8 @@ export function App() {
     setDesignChange(null);
     resetCorrections();
     setVariant(null);
-    clearTest();
+    clearTest("choose");
+    setAllPromises(noPromises);
     setWarnings([]);
     setSelection(null);
     setPanel(null);
@@ -930,6 +979,23 @@ export function App() {
         {/* The same words again must still change the region, so a screen reader repeats them. */}
         {announcement.count % 2 ? "\u00a0" : ""}
       </p>
+      {promiseAnswers.changed && !(panel === "test" && testStage === "promises") && (
+        <div className="design-file-message promise-notice">
+          <p role="status">{promiseAnswers.changed}</p>
+          <button
+            type="button"
+            onClick={() => {
+              clearTest("promises");
+              setPanel("test");
+            }}
+          >
+            Show promises
+          </button>
+          <button type="button" aria-label="Close message" onClick={promiseAnswers.seen}>
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <div className="design-file-controls">
         <DesignFiles
           ref={designFiles}
@@ -952,6 +1018,7 @@ export function App() {
             multiplier,
             failureType,
             failureValue,
+            promises,
           }}
           onOpen={openDesign}
         />
@@ -1029,6 +1096,7 @@ export function App() {
           }}
           warningCount={warnings.length + uncertain.length}
           hasDesign={!!proposal}
+          brokenPromises={brokenPromises}
           onNew={() => startOver(true)}
           onOtherText={() => startOver(false)}
           onOpen={() => designFiles.current?.open()}
@@ -1094,7 +1162,29 @@ export function App() {
                   request={requests.morph}
                 />
               </div>
-              <div hidden={panel !== "test"}>
+              {panel === "test" && testStage === "promises" && graph && (
+                <PromisesStep
+                  graph={graph}
+                  catalog={catalog}
+                  promises={promises}
+                  onPromises={setPromises}
+                  answers={promiseAnswers}
+                  draft={promiseDraft}
+                  onDraft={setPromiseDraft}
+                  opened={openPromise}
+                  onOpen={setOpenPromise}
+                  canCorrect={shown === "original"}
+                  onPart={(id) => {
+                    setSelection((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
+                    setPanel("details");
+                  }}
+                  onBack={() => {
+                    setPromiseDraft(null);
+                    clearTest("choose");
+                  }}
+                />
+              )}
+              <div hidden={panel !== "test" || testStage === "promises"}>
                 <StressStep
                   graph={graph}
                   catalog={catalog}
@@ -1108,13 +1198,14 @@ export function App() {
                     }
                     setQuestion(value);
                   }}
-                  onBack={() => clearTest()}
+                  onPromises={() => clearTest("promises")}
+                  onBack={() => clearTest("choose")}
                   multiplier={multiplier}
                   onMultiplier={setMultiplier}
                   onPick={runStress}
                   onReceiver={(id) => runStress(id)}
                   onTryAnother={() => clearTest("pick")}
-                  onClear={() => clearTest()}
+                  onClear={() => clearTest("choose")}
                   focus={focusLine?.id ?? null}
                   onFocusLine={(line) =>
                     setFocusLine((current) => (current?.id === line.id ? null : line))
@@ -1288,12 +1379,12 @@ export function App() {
                   key={`${graphRevision}-${shown}-${selection?.revision ?? 0}`}
                   graph={graph}
                   annotations={annotations}
-                  paths={summary ? paths : undefined}
+                  paths={marks?.lines.length ? marks.paths : summary ? paths : undefined}
                   focusPath={focusPath}
                   onPick={
                     panel === "test" && testStage === "pick" && graph
                       ? (id) => runStress(id)
-                      : undefined
+                      : pickForPromise
                   }
                   initialSelectedId={selection?.id}
                   panelMode={

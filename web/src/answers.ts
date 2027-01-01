@@ -5,10 +5,12 @@ import {
   Gauge,
   Lock,
   type LucideIcon,
+  Play,
   Power,
   Route,
   Settings,
   ShieldAlert,
+  Target,
   TriangleAlert,
   Unlink,
 } from "lucide-react";
@@ -68,7 +70,10 @@ export type TagKind =
   | "unknownType"
   | "bottleneck"
   | "setting"
-  | "cope";
+  | "cope"
+  | "start"
+  | "onTheWay"
+  | "reached";
 
 export const tagInfo: Record<TagKind, { label: string; tone: Tone }> = {
   off: { label: "Off", tone: "bad" },
@@ -84,6 +89,9 @@ export const tagInfo: Record<TagKind, { label: string; tone: Tone }> = {
   bottleneck: { label: "Will not keep up", tone: "bad" },
   setting: { label: "Needs a setting", tone: "warn" },
   cope: { label: "Should cope", tone: "good" },
+  start: { label: "Starts here", tone: "warn" },
+  onTheWay: { label: "On the way", tone: "warn" },
+  reached: { label: "Reached", tone: "bad" },
 };
 
 export const tagIcons: Record<TagKind, LucideIcon> = {
@@ -100,6 +108,9 @@ export const tagIcons: Record<TagKind, LucideIcon> = {
   bottleneck: Gauge,
   setting: Settings,
   cope: Check,
+  start: Play,
+  onTheWay: Route,
+  reached: Target,
 };
 
 export const toneIcons: Record<Tone, LucideIcon> = {

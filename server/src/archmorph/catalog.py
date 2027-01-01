@@ -300,6 +300,7 @@ KEEPING_TYPES = frozenset(
         "azurerm_eventhub_namespace",
         "azurerm_servicebus_namespace",
         "azurerm_servicebus_subscription",
+        "azurerm_storage_account",
         "azurerm_storage_queue",
         "google_eventarc_trigger",
         "google_pubsub_subscription",

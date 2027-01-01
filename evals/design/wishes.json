@@ -2,63 +2,370 @@
   "agents-azure": {
     "text": "Create for me an agent factory on Azure with connectivity to the on-prem",
     "needs": {
-      "agent platform": ["azurerm_cognitive_account", "azurerm_cognitive_account_project"],
-      "gateway for tools": ["azurerm_api_management"],
-      "link to the data centre": ["azurerm_virtual_network_gateway", "azurerm_express_route_circuit"],
-      "company side": ["archmorph_on_premises"],
-      "logs": ["azurerm_log_analytics_workspace", "azurerm_application_insights"]
+      "agent platform": [
+        "azurerm_cognitive_account",
+        "azurerm_cognitive_account_project"
+      ],
+      "gateway for tools": [
+        "azurerm_api_management"
+      ],
+      "link to the data centre": [
+        "azurerm_virtual_network_gateway",
+        "azurerm_express_route_circuit"
+      ],
+      "company side": [
+        "archmorph_on_premises"
+      ],
+      "logs": [
+        "azurerm_log_analytics_workspace",
+        "azurerm_application_insights"
+      ]
     },
     "changes": [
       {
         "change": "Send an email to the owner when an agent fails",
-        "needs": {"alert or messages": ["azurerm_monitor_action_group", "azurerm_monitor_metric_alert", "azurerm_monitor_scheduled_query_rules_alert_v2", "azurerm_logic_app_workflow", "azurerm_logic_app_standard", "azurerm_communication_service", "azurerm_email_communication_service"]}
+        "needs": {
+          "alert or messages": [
+            "azurerm_monitor_action_group",
+            "azurerm_monitor_metric_alert",
+            "azurerm_monitor_scheduled_query_rules_alert_v2",
+            "azurerm_logic_app_workflow",
+            "azurerm_logic_app_standard",
+            "azurerm_communication_service",
+            "azurerm_email_communication_service"
+          ]
+        }
       }
     ]
   },
   "agents-aws": {
     "text": "We need a platform on AWS where five teams run their own AI agents, and the agents must call our SAP system in our own building",
     "needs": {
-      "agent platform": ["aws_bedrockagentcore_agent_runtime"],
-      "gateway for tools": ["aws_bedrockagentcore_gateway"],
-      "link to the building": ["aws_vpn_connection", "aws_dx_connection", "aws_dx_gateway"],
-      "company side": ["archmorph_on_premises"]
+      "agent platform": [
+        "aws_bedrockagentcore_agent_runtime"
+      ],
+      "gateway for tools": [
+        "aws_bedrockagentcore_gateway"
+      ],
+      "link to the building": [
+        "aws_vpn_connection",
+        "aws_dx_connection",
+        "aws_dx_gateway"
+      ],
+      "company side": [
+        "archmorph_on_premises"
+      ]
     }
   },
   "files-gcp": {
     "text": "Design a system on Google Cloud that receives 200,000 invoices a day as PDF files, reads them and stores the amounts for reports",
     "needs": {
-      "file storage": ["google_storage_bucket"],
-      "queue": ["google_pubsub_topic", "google_pubsub_subscription", "google_cloud_tasks_queue"],
-      "something that runs": ["google_cloud_run_v2_service", "google_cloudfunctions2_function", "google_cloud_run_service"],
-      "data for reports": ["google_bigquery_dataset", "google_bigquery_table", "google_sql_database_instance"]
+      "file storage": [
+        "google_storage_bucket"
+      ],
+      "queue": [
+        "google_pubsub_topic",
+        "google_pubsub_subscription",
+        "google_cloud_tasks_queue"
+      ],
+      "something that runs": [
+        "google_cloud_run_v2_service",
+        "google_cloudfunctions2_function",
+        "google_cloud_run_service"
+      ],
+      "data for reports": [
+        "google_bigquery_dataset",
+        "google_bigquery_table",
+        "google_sql_database_instance"
+      ]
     }
   },
   "small-site": {
     "text": "I want a small website for my bakery with opening hours and a contact form",
     "needs": {
-      "website": ["azurerm_static_web_app", "azurerm_linux_web_app", "azurerm_container_app"]
+      "website": [
+        "azurerm_static_web_app",
+        "azurerm_linux_web_app",
+        "azurerm_container_app"
+      ]
     },
-    "avoid": ["azurerm_firewall", "azurerm_kubernetes_cluster", "azurerm_virtual_network_gateway", "azurerm_api_management"],
+    "avoid": [
+      "azurerm_firewall",
+      "azurerm_kubernetes_cluster",
+      "azurerm_virtual_network_gateway",
+      "azurerm_api_management"
+    ],
     "most": 14
   },
   "mysql-shop": {
     "text": "Build an online shop on AWS that must use MySQL and survive the loss of one availability zone",
     "engine": "mysql",
     "needs": {
-      "database": ["aws_db_instance", "aws_rds_cluster"],
-      "entry": ["aws_lb", "aws_alb", "aws_cloudfront_distribution"]
+      "database": [
+        "aws_db_instance",
+        "aws_rds_cluster"
+      ],
+      "entry": [
+        "aws_lb",
+        "aws_alb",
+        "aws_cloudfront_distribution"
+      ]
     },
     "changes": [
-      {"change": "Add a cache for product pages", "needs": {"cache": ["aws_elasticache_replication_group", "aws_elasticache_serverless_cache", "aws_elasticache_cluster", "aws_cloudfront_distribution"]}},
-      {"change": "Send order emails to customers", "needs": {"email": ["aws_ses_domain_identity", "aws_sesv2_email_identity"]}}
+      {
+        "change": "Add a cache for product pages",
+        "needs": {
+          "cache": [
+            "aws_elasticache_replication_group",
+            "aws_elasticache_serverless_cache",
+            "aws_elasticache_cluster",
+            "aws_cloudfront_distribution"
+          ]
+        }
+      },
+      {
+        "change": "Send order emails to customers",
+        "needs": {
+          "email": [
+            "aws_ses_domain_identity",
+            "aws_sesv2_email_identity"
+          ]
+        }
+      }
     ]
   },
   "hebrew": {
     "text": "אני צריך מערכת ב-Azure לניהול תורים במרפאה, עם תזכורות ב-SMS",
     "script": "[\\u0590-\\u05ff]",
     "needs": {
-      "database": ["azurerm_mssql_database", "azurerm_postgresql_flexible_server", "azurerm_cosmosdb_account", "azurerm_mysql_flexible_server"],
-      "messages": ["azurerm_communication_service", "azurerm_email_communication_service", "archmorph_external"]
+      "database": [
+        "azurerm_mssql_database",
+        "azurerm_postgresql_flexible_server",
+        "azurerm_cosmosdb_account",
+        "azurerm_mysql_flexible_server"
+      ],
+      "messages": [
+        "azurerm_communication_service",
+        "azurerm_email_communication_service",
+        "archmorph_external"
+      ]
     }
+  },
+  "donation-webhooks-azure": {
+    "text": "azure pls. donation webhooks time out when we tally them, can we ack fast and do the tally later? cant drop any",
+    "needs": {
+      "webhook handler": [
+        "azurerm_linux_function_app",
+        "azurerm_function_app_flex_consumption",
+        "azurerm_container_app",
+        "azurerm_linux_web_app",
+        "azurerm_windows_function_app",
+        "azurerm_windows_web_app"
+      ],
+      "durable work queue": [
+        "azurerm_servicebus_queue",
+        "azurerm_storage_queue"
+      ]
+    },
+    "avoid": [
+      "azurerm_kubernetes_cluster",
+      "azurerm_synapse_workspace"
+    ],
+    "most": 8,
+    "why": "A durable queue lets the receiver acknowledge after enqueueing rather than waiting for the tally, while the worker handles retries and deduplicates deliveries: https://learn.microsoft.com/en-us/azure/architecture/patterns/queue-based-load-leveling",
+    "check_by_hand": "Something reads the queue and does the tally. One function app may do both."
+  },
+  "expenses-azure": {
+    "text": "ב-Azure צריך טופס הוצאות פנימי עם היסטוריה. הכל באזור אחד בלבד, בלי גישה מהאינטרנט",
+    "script": "[\\u0590-\\u05ff]",
+    "needs": {
+      "internal web app": [
+        "azurerm_linux_web_app",
+        "azurerm_windows_web_app",
+        "azurerm_container_app"
+      ],
+      "expense history": [
+        "azurerm_mssql_database",
+        "azurerm_postgresql_flexible_server",
+        "azurerm_mysql_flexible_server",
+        "azurerm_cosmosdb_account"
+      ],
+      "private entry": [
+        "azurerm_private_endpoint",
+        "azurerm_container_app_environment",
+        "azurerm_application_gateway"
+      ]
+    },
+    "avoid": [
+      "azurerm_cdn_frontdoor_profile",
+      "azurerm_traffic_manager_profile",
+      "azurerm_public_ip"
+    ],
+    "most": 12,
+    "why": "Regional app and data services with private ingress keep an internal expenses app off public endpoints, provided that public access is disabled: https://learn.microsoft.com/en-us/azure/app-service/overview-private-endpoint"
+  },
+  "warehouse-export-azure": {
+    "text": "need nightly extracts from our warehouse SQL Server (in our datacentre) into files in Azure for analysts. no inbound from internet to our building",
+    "needs": {
+      "source in the data centre": [
+        "archmorph_on_premises"
+      ],
+      "scheduled pull from SQL Server": [
+        "azurerm_data_factory",
+        "azurerm_logic_app_standard",
+        "azurerm_logic_app_workflow",
+        "azurerm_linux_function_app",
+        "azurerm_windows_function_app",
+        "azurerm_function_app_flex_consumption"
+      ],
+      "file destination": [
+        "azurerm_storage_share",
+        "azurerm_storage_container"
+      ]
+    },
+    "avoid": [
+      "azurerm_kubernetes_cluster",
+      "azurerm_cdn_frontdoor_profile",
+      "azurerm_eventhub"
+    ],
+    "most": 13,
+    "why": "A scheduled pull needs a private route or an on-site runtime that initiates the connection outbound instead of opening SQL Server to the internet: https://learn.microsoft.com/en-us/azure/data-factory/create-self-hosted-integration-runtime"
+  },
+  "office-cloud-unspecified": {
+    "text": "boss says we need somethng in the cloud for the office idk",
+    "needs": {},
+    "avoid": [
+      "azurerm_kubernetes_cluster",
+      "azurerm_firewall",
+      "azurerm_express_route_circuit",
+      "azurerm_synapse_workspace",
+      "azurerm_cognitive_account"
+    ],
+    "most": 3,
+    "why": "Without a business outcome or workload, ask what people are trying to do before committing them to a platform: https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/strategy/"
+  },
+  "handbook-agent-aws": {
+    "text": "AWS agent for staff questions, answers from the handbook only. no edits, HR tools or chat memory. log lookup errors",
+    "needs": {
+      "agent hosting": [
+        "aws_bedrockagent_agent",
+        "aws_bedrockagentcore_agent_runtime"
+      ],
+      "handbook retrieval": [
+        "aws_bedrockagent_knowledge_base",
+        "aws_opensearch_domain"
+      ],
+      "scoped workload permissions": [
+        "aws_iam_role",
+        "aws_iam_role_policy",
+        "aws_iam_policy"
+      ],
+      "lookup failure log sink": [
+        "aws_cloudwatch_log_group",
+        "aws_s3_bucket"
+      ]
+    },
+    "avoid": [
+      "aws_bedrockagentcore_memory",
+      "aws_iam_user",
+      "aws_eks_cluster"
+    ],
+    "most": 10,
+    "why": "Give the agent permission to retrieve approved handbook content but no action-group or mutation permissions, and route lookup failures to a log sink: https://docs.aws.amazon.com/bedrock/latest/userguide/agents-permissions.html"
+  },
+  "refund-approval-gcp": {
+    "text": "ב-GCP צריך סוכן שמציע זיכוי על החזרה, אבל אסור להוציא זיכוי בלי אישור של מנהל. תשמרו מי אישר, לא את השיחה",
+    "script": "[\\u0590-\\u05ff]",
+    "needs": {
+      "agent hosting": [
+        "google_vertex_ai_reasoning_engine",
+        "google_cloud_run_v2_service",
+        "google_cloud_run_service"
+      ],
+      "approval before refund": [
+        "archmorph_approval_step",
+        "google_workflows_workflow"
+      ],
+      "approval audit record": [
+        "google_logging_project_bucket_config",
+        "google_firestore_database",
+        "google_sql_database_instance"
+      ]
+    },
+    "avoid": [
+      "google_vertex_ai_index",
+      "google_vertex_ai_rag_corpus",
+      "google_container_cluster"
+    ],
+    "most": 11,
+    "why": "Hold the refund in a workflow until an authorized manager responds and retain the decision and approver separately from the conversation: https://docs.cloud.google.com/workflows/docs/creating-callback-endpoints"
+  },
+  "regional-meter-sql-gcp": {
+    "text": "gcp meter readings, analysts just need sql for daily totals. everything including results stays in europe-west3 only, no exports",
+    "needs": {
+      "regional SQL analysis and storage": [
+        "google_bigquery_dataset",
+        "google_sql_database_instance",
+        "google_alloydb_cluster"
+      ]
+    },
+    "avoid": [
+      "google_compute_global_forwarding_rule",
+      "archmorph_external",
+      "google_dataproc_cluster"
+    ],
+    "most": 7,
+    "why": "Choose Frankfurt explicitly for SQL data and processing rather than assuming the EU multi-region restricts them to Frankfurt: https://docs.cloud.google.com/bigquery/docs/locations",
+    "region": "europe-west3"
+  },
+  "thumbnails-gcp": {
+    "text": "gcp uploads photos, make thumbails in the background. originals must stay even if a worker gets retried",
+    "needs": {
+      "original and thumbnail storage": [
+        "google_storage_bucket"
+      ],
+      "asynchronous trigger or queue": [
+        "google_eventarc_trigger",
+        "google_pubsub_topic",
+        "google_cloud_tasks_queue"
+      ],
+      "image worker": [
+        "google_cloud_run_v2_service",
+        "google_cloud_run_service",
+        "google_cloudfunctions2_function"
+      ]
+    },
+    "avoid": [
+      "google_container_cluster",
+      "google_dataproc_cluster",
+      "google_bigquery_dataset"
+    ],
+    "most": 10,
+    "why": "An upload event can trigger a separate worker that writes thumbnails independently so a retry does not modify the original: https://docs.cloud.google.com/run/docs/function-triggers",
+    "changes": [
+      {
+        "change": "Add a database so the site can tell which uploads are pending, done or failed. Keep the original and thumbnail storage, trigger and image worker.",
+        "needs": {
+          "per-image status database": [
+            "google_firestore_database",
+            "google_sql_database_instance",
+            "google_alloydb_cluster"
+          ]
+        },
+        "most": 12
+      }
+    ]
+  },
+  "team-deadline-gcp": {
+    "text": "need gcp for the team by friday. can you sketch it",
+    "needs": {},
+    "avoid": [
+      "google_container_cluster",
+      "google_compute_interconnect",
+      "google_bigquery_dataset",
+      "google_vertex_ai_reasoning_engine"
+    ],
+    "most": 3,
+    "why": "A deadline names no workload, so ask what the team must deliver by Friday before choosing production infrastructure: https://docs.cloud.google.com/architecture/framework"
   }
 }

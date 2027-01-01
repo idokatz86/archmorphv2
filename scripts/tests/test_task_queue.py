@@ -187,6 +187,34 @@ def test_sends_the_agent_back_to_the_same_branch(
     assert expected in world.started[0]["prompt"]
 
 
+def test_a_task_that_needs_protected_files_keeps_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    def world(**changes: Any) -> World:
+        body = "**Agent:** `bug-master`\n\nFix it. This changes protected files."
+        pull = replace(PR, files=["evals/new.json"], **changes)
+        given = {"issues": [issue(body=body)], "notes": [note("t1")], "tasks": [task()]}
+        return World(monkeypatch, **given, pulls=[pull])
+
+    broken = world(mergeable="CONFLICTING", reviewed_heads=set(), pushed_at=NOW)
+    broken.run()
+    prompt = broken.started[0]["prompt"]
+    assert "keep them" in prompt
+    assert "Undo" not in prompt and "Protected files were changed" not in prompt
+
+    ready = world()
+    assert "needs you" in ready.run()
+    assert not ready.started
+    assert "needs-human" in str(ready.writes)
+
+    # CI does not start by itself here, but a review or a run that goes on is worth waiting for.
+    for early in (
+        {"checks": [], "reviewed_heads": set()},
+        {"checks": [{**CI_OK, "conclusion": "in_progress"}]},
+    ):
+        waits = world(**early, pushed_at=NOW)
+        waits.run()
+        assert not waits.started and "needs-human" not in str(waits.writes)
+
+
 @pytest.mark.parametrize(
     "changes",
     [

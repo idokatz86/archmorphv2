@@ -23,6 +23,7 @@ from archmorph.errors import VALIDATION_MESSAGES
 from archmorph.graph import Graph, limit_message
 from archmorph.models import ModelError
 from archmorph.morph import MorphResult, morph_cloud
+from archmorph.promises import PromiseRequest
 from archmorph.ship import ship_graph
 from archmorph.stress import Failure, analyze_failure
 from archmorph.traffic import TrafficRequest
@@ -70,6 +71,9 @@ NodeIdInput = Annotated[Any, WithJsonSchema({"type": "string"}, mode="validation
 MultiplierInput = Annotated[
     Any, WithJsonSchema(TrafficRequest.model_json_schema()["properties"]["multiplier"])
 ]
+_PROMISES_SCHEMA = _inline_refs(PromiseRequest.model_json_schema())["properties"]["promises"]
+_PROMISES_SCHEMA["items"].pop("discriminator")  # its mapping points at removed definitions
+PromisesInput = Annotated[Any, WithJsonSchema(_PROMISES_SCHEMA, mode="validation")]
 DiagramNameInput = Annotated[
     Any, WithJsonSchema(DiagramRequest.model_json_schema()["properties"]["name"])
 ]
@@ -424,6 +428,18 @@ async def test_traffic_tool(
         _feature_result,
         "test_traffic",
         {"graph": graph, "node_id": node_id, "multiplier": multiplier},
+    )
+
+
+@server.tool(
+    name="check_promises",
+    title="Check promises",
+    description=FEATURES["check_promises"][0] + GRAPH_HANDOFF,
+    annotations=READ_ONLY,
+)
+async def check_promises_tool(graph: GraphInput, promises: PromisesInput) -> CallToolResult:
+    return await run_in_threadpool(
+        _feature_result, "check_promises", {"graph": graph, "promises": promises}
     )
 
 

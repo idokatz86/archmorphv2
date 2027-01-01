@@ -217,9 +217,19 @@ def test_a_source_that_only_looks_like_an_address_is_text() -> None:
 def test_places_that_were_not_tested_are_named() -> None:
     azure = part("vm", kind="azurerm_linux_virtual_machine", provider="azure", zones=["1"])
     many = [part(f"p{n}", region=f"r{n}") for n in range(23)]
-    text = text_of([azure, *many])
-    assert "The failure of one Azure zone was not tested." in text
-    assert "3 more places were not tested." in text
+    # The Azure zone has no region here, so it is one of the places.
+    assert "4 more places were not tested." in text_of([azure, *many])
+
+
+def test_an_azure_zone_is_tested_in_its_region() -> None:
+    azure = part(
+        "vm",
+        kind="azurerm_linux_virtual_machine",
+        provider="azure",
+        zones=["1"],
+        region="westeurope",
+    )
+    assert "Zone 1 in westeurope" in text_of([azure])
 
 
 def test_open_points_that_are_not_shown_still_count() -> None:

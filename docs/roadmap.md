@@ -47,6 +47,20 @@ Rules for this feature:
 
 Each step is useful without the next one.
 
+### The first people it is for: solution engineers
+
+Decided on 1 January 2027. A solution engineer must show a customer that a design does what was agreed, before anyone builds it. So promises are also **the technical proof in a sale**: the success criteria of a proof of concept, written as sentences that hold, are broken, or cannot be told yet.
+
+This adds no new product, only three things in the steps above:
+
+1. **Step 1:** the decision report lists the promises with their answers, so it can go to the customer meeting (#158).
+2. **Step 2:** a promise can have a note of who asked for it and when, so the report reads like the agreed criteria.
+3. **Step 5:** at least two of the five watched sessions are with solution engineers, on a made-up or cleared design.
+
+We looked at Opine, Avoma and Replicated on 1 January, on their public pages only. They help with the deal, the meeting and the installation. None of them says that it checks a design. Opine is the closest, so we look again at each step.
+
+We do not build meeting notes, a CRM, buyer portals or an installer. Taking requirements from such tools comes later, if people ask for it.
+
 ## Goal
 
 By 22 March 2027, at least three of five outside platform architects find a broken promise in their own design that they did not know about, and at least one comes back with another design within 14 days. Someone who did not build Archmorph judges what is correct.
