@@ -9,7 +9,7 @@ from lark import Token, Tree
 from lark.exceptions import UnexpectedInput
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from archmorph import link_rules
+from archmorph import aws_rights, link_rules
 from archmorph.graph import (
     MAX_CONNECTIONS,
     MAX_LABEL_LENGTH,
@@ -1482,6 +1482,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
     resources: list[tuple[str, Tree[Any], str, str, Tree[Any]]] = []
     seen: set[str] = set()
     local_definitions: dict[str, dict[str, tuple[str, Tree[Any]]]] = {}
+    documents: dict[str, tuple[str, Tree[Any]]] = {}
     for filename, block in blocks:
         block_type = _identifier(_children(block, "identifier")[0])
         labels = [
@@ -1491,7 +1492,11 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
         ]
         body = _children(block, "body")[0]
         location = f"{filename}:{block.meta.line}"
-        if block_type in ("module", "data"):
+        if block_type == "data" and labels[:1] == ["aws_iam_policy_document"]:
+            if len(labels) != 2 or not labels[1] or labels[1] in documents:
+                raise CaptureError(f"{location}: Invalid or duplicate policy document")
+            documents[labels[1]] = (filename, body)
+        elif block_type in ("module", "data"):
             warnings.append(f"{location}: {block_type} block was not expanded")
         elif block_type == "locals":
             folder = filename.rsplit("/", 1)[0] if "/" in filename else ""
@@ -1634,6 +1639,7 @@ def _capture(files: Mapping[str, str]) -> tuple[Graph, list[str]]:
                 )
 
     connections = _links(references_by_path, types)
+    connections = aws_rights.Reader(resources, documents, nodes, warnings).read(connections)
     graph = Graph(nodes=nodes, connections=connections)
     return graph, warnings
 

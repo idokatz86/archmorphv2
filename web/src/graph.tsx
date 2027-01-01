@@ -119,8 +119,14 @@ export type GraphConnection = {
   target: string;
   kind?: ConnectionKind;
   kind_status?: EvidenceStatus;
+  /** What the source may do to the target, read from its permissions. Left out when unknown. */
+  rights?: Right[];
   evidence: Evidence;
 };
+
+export type RightName = "read" | "write" | "send";
+const rightNames: RightName[] = ["read", "write", "send"];
+export type Right = { name: RightName; evidence: Evidence };
 
 export type GraphData = {
   nodes: GraphNode[];
@@ -435,6 +441,24 @@ function isMarks(value: unknown): value is Mark[] {
   return new Set(value.map((mark) => mark.name)).size === value.length;
 }
 
+/** Rights as the server allows them: at least one, known names, each once. */
+function isRights(value: unknown): value is Right[] {
+  if (value === undefined) return true;
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    !value.every(
+      (right) =>
+        isRecord(right) &&
+        hasOnlyKeys(right, ["name", "evidence"]) &&
+        rightNames.includes(right.name as RightName) &&
+        isEvidence(right.evidence),
+    )
+  )
+    return false;
+  return new Set(value.map((right) => right.name)).size === value.length;
+}
+
 /** The server's limit on settings for one part. */
 const maxSettings = 200;
 
@@ -529,7 +553,8 @@ export function isGraph(value: unknown): value is GraphData {
   for (const item of value.connections) {
     if (
       !isRecord(item) ||
-      !hasOnlyKeys(item, ["id", "source", "target", "kind", "kind_status", "evidence"]) ||
+      !hasOnlyKeys(item, ["id", "source", "target", "kind", "kind_status", "rights", "evidence"]) ||
+      !isRights(item.rights) ||
       !(item.kind === undefined || connectionKinds.includes(item.kind as ConnectionKind)) ||
       !(item.kind_status === undefined || statuses.includes(item.kind_status as EvidenceStatus)) ||
       typeof item.id !== "string" ||
