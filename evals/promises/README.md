@@ -108,6 +108,7 @@ The random mistake says "cannot tell" where "broken" is certain.
 
 - The first sitting stopped at the refused question, after 17 of the 24 answers. The runner now counts a refusal as a mistake, and the second sitting asked the same product all questions.
 - Before the exam, and without sending it to the product, an independent agent corrected rules of the solver that differed from `docs/architecture.md`: what an unknown link, an unknown zone and a closed loop can mean. Differences on random systems showed the need. The person who built the checker did not see the exam, and the agent reported only counts.
+- After the exam, a review found that the solver ignored the region in a zone name such as `us-east-1a`. With that corrected, no answer in the key changes.
 - The exam is now used. Later runs show that nothing broke, not how good the checker is. A new claim needs new questions.
 
 ## Held-out exam: owner only

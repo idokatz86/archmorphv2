@@ -119,6 +119,8 @@ def wire(promise: Record) -> Record:
 
 def read(answer: Record, promise: Record, links: dict[str, list[str]]) -> Record:
     """Write an answer of the product as this evaluation states one."""
+    if answer["answer"] not in {"holds", "broken", "cannot_tell"}:
+        raise ValueError(f"unknown answer {answer['answer']!r}")
     result: Record = {"status": answer["answer"]}
     if answer["answer"] == "broken":
         result["paths"] = [way["path"] for way in answer["ways"]]
@@ -131,7 +133,9 @@ def read(answer: Record, promise: Record, links: dict[str, list[str]]) -> Record
     if answer["answer"] == "cannot_tell":
         place = promise.get("failure", {}).get("type", "sends_to").removeprefix("any_")
         result["missing"] = [
-            links[item["link_id"]] if "link_id" in item else [item["node_id"], place]
+            links[item["link_id"]]
+            if item.get("link_id")
+            else [item["node_id"], "region" if "region of this part" in item["fact"] else place]
             for item in answer["missing"]
         ]
     return result

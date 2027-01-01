@@ -1,6 +1,7 @@
 """Independent promises oracle; it imports no server code."""
 
 import json
+import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -253,6 +254,18 @@ def fresh(labels: set[str]) -> str:
     )
 
 
+def zone_region(zone: str) -> str:
+    """The region in an AWS or Google Cloud zone name, or nothing for another name."""
+    match = re.fullmatch(r"([a-z]+(?:-[a-z]+)+-\d+)[a-z]|([a-z]+-[a-z]+\d+)-[a-z]", zone)
+    return (match[1] or match[2]) if match else ""
+
+
+def home(location: str) -> str:
+    """The region of a recorded location, which may be the name of a zone."""
+    key = location_key(location)
+    return zone_region(key) or key
+
+
 def zone_events(
     all_nodes: dict[str, Record], nodes: dict[str, Record], failure: Record, *, azure: bool
 ) -> list[Event]:
@@ -271,6 +284,10 @@ def zone_events(
         for part in nodes:
             zs, r = zones[part], regions[part]
             if (zs and zs != {number}) or (azure and r and r != region):
+                continue
+            # A zone name of AWS or Google Cloud holds its region: us-east-1a, us-central1-a.
+            place = "" if azure else zone_region(number)
+            if place and all_nodes[part]["region"] and home(all_nodes[part]["region"]) != place:
                 continue
             facts = {(part, "zone")} if not zs else set()
             if azure and not r:
@@ -357,7 +374,9 @@ def survival(case: Record, promise: Record) -> list[Record]:
         events = [
             Event(
                 failure,
-                frozenset(p for p, n in nodes.items() if location_key(n["region"]) == region),
+                frozenset(
+                    p for p, n in nodes.items() if n["region"] and home(n["region"]) == region
+                ),
                 {p: {(p, "region")} for p, n in nodes.items() if not n["region"]},
             )
         ]

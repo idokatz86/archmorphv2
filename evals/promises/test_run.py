@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
-from run import ENDPOINT, Report, post_check, random_cases, run
+from run import ENDPOINT, Report, post_check, random_cases, read, run
 from solver import agrees
 
 CASE = {
@@ -24,6 +24,14 @@ CASE = {
 
 
 class RunnerTests(TestCase):
+    def test_an_unknown_answer_is_an_error_and_a_region_gap_stays_a_region_gap(self):
+        promise = {"kind": "keeps_working", "target": "a", "failure": {"type": "any_zone"}}
+        with self.assertRaises(ValueError):
+            read({"answer": "perhaps"}, promise, {})
+        fact = "The region of this part is not known, and an Azure zone is only known with it."
+        answer = {"answer": "cannot_tell", "missing": [{"node_id": "b", "fact": fact}]}
+        self.assertEqual(read(answer, promise, {})["missing"], [["b", "region"]])
+
     def test_absent_route_is_an_error_not_an_answer(self):
         client = Mock(spec=TestClient)
         client.post.return_value.status_code = 404

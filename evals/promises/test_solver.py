@@ -164,6 +164,23 @@ class SurvivalTests(TestCase):
             [{"status": "cannot_tell", "missing": [["a", "zone"], ["b", "zone"]]}],
         )
 
+    def test_aws_and_gcp_zone_names_hold_their_region(self):
+        for cloud, here, away in (
+            ("aws", ["us-east-1a", "us-east-1b"], "us-west-2"),
+            ("gcp", ["us-central1-a", "us-central1-b"], "europe-west1"),
+        ):
+            home = here[0].removesuffix("a").removesuffix("-")
+            links = [["app", "needs", "dep"]]
+            lost = {"type": "zone", "value": here[0]}
+            for region, status in ((away, "holds"), (home, "cannot_tell")):
+                with self.subTest(cloud=cloud, region=region):
+                    parts = {"app": {"zones": here}, "dep": {"region": region}}
+                    self.assertEqual(failure(parts, links, "app", lost, cloud)[0]["status"], status)
+            with self.subTest(cloud=cloud, case="the region is written as a zone"):
+                parts = {"app": {"region": here[0]}}
+                lost = {"type": "region", "value": home}
+                self.assertEqual(failure(parts, [], "app", lost, cloud)[0]["status"], "broken")
+
 
 class ReachTests(TestCase):
     def test_missing_includes_non_shortest_routes_and_routes_to_either_goal(self):
