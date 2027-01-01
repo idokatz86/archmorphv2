@@ -238,10 +238,22 @@ def test_unavailable_reconciliation_preserves_the_charge(
     assert blobs.usage() == Usage(1, RESERVED)
 
 
-def test_no_address_bypasses_budget(
+@pytest.mark.parametrize("missing", ["ARCHMORPH_USAGE_BLOB", "ARCHMORPH_DAILY_TOKENS"])
+def test_partial_quota_configuration_prevents_paid_call(
+    missing: str, monkeypatch: pytest.MonkeyPatch, blobs: Blobs, model: SimpleNamespace
+) -> None:
+    monkeypatch.delenv(missing)
+    with pytest.raises(models.ModelError, match="The AI limit could not be checked"):
+        read()
+    assert model.calls == 0
+    assert not blobs.data
+
+
+def test_no_quota_configuration_bypasses_budget(
     monkeypatch: pytest.MonkeyPatch, blobs: Blobs, model: SimpleNamespace
 ) -> None:
     monkeypatch.delenv("ARCHMORPH_USAGE_BLOB")
+    monkeypatch.delenv("ARCHMORPH_DAILY_TOKENS")
     assert read() == "ok"
     assert model.retries == [1]
     assert not blobs.data
