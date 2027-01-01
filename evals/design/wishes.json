@@ -1,5 +1,6 @@
 {
   "agents-azure": {
+    "platform": true,
     "text": "Create for me an agent factory on Azure with connectivity to the on-prem",
     "needs": {
       "agent platform": [
@@ -21,6 +22,8 @@
         "azurerm_application_insights"
       ]
     },
+    "most": 13,
+    "smallest": ["Foundry account", "Project", "Model deployment", "Tool gateway", "Agent identity", "VNet", "VPN gateway", "Site-to-site tunnel", "On-premises service", "Tracing"],
     "changes": [
       {
         "change": "Send an email to the owner when an agent fails",
@@ -34,11 +37,17 @@
             "azurerm_communication_service",
             "azurerm_email_communication_service"
           ]
-        }
+        },
+        "most": 16,
+        "smallest": ["Foundry account", "Project", "Model deployment", "Tool gateway", "Agent identity", "VNet", "VPN gateway", "Site-to-site tunnel", "On-premises service", "Tracing", "Failure alert", "Email action"],
+        "questions_optional": true,
+        "why": "A terminal-failure alert routed to an action group for the registered owner can implement this change without inventing another question: https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/action-groups",
+        "check_by_hand": "A terminal failure reaches the registered owner by email; provisioning an alert or mail account alone is insufficient. If the owner mapping or failure signal is unknown, surface it."
       }
     ]
   },
   "agents-aws": {
+    "platform": true,
     "text": "We need a platform on AWS where five teams run their own AI agents, and the agents must call our SAP system in our own building",
     "needs": {
       "agent platform": [
@@ -55,7 +64,10 @@
       "company side": [
         "archmorph_on_premises"
       ]
-    }
+    },
+    "most": 10,
+    "smallest": ["Agent runtime", "Tool gateway", "SAP tool target", "Agent identity", "VPC", "Site-to-site VPN", "On-premises SAP"],
+    "check_by_hand": "Each team's agents and credentials are isolated and the SAP tool actually uses the private hybrid path."
   },
   "files-gcp": {
     "text": "Design a system on Google Cloud that receives 200,000 invoices a day as PDF files, reads them and stores the amounts for reports",
@@ -63,22 +75,29 @@
       "file storage": [
         "google_storage_bucket"
       ],
-      "queue": [
+      "background trigger or batch schedule": [
+        "google_eventarc_trigger",
         "google_pubsub_topic",
         "google_pubsub_subscription",
-        "google_cloud_tasks_queue"
+        "google_cloud_tasks_queue",
+        "google_cloud_scheduler_job"
       ],
-      "something that runs": [
+      "invoice processing or orchestration": [
         "google_cloud_run_v2_service",
         "google_cloudfunctions2_function",
-        "google_cloud_run_service"
+        "google_cloud_run_service",
+        "google_workflows_workflow"
       ],
       "data for reports": [
         "google_bigquery_dataset",
         "google_bigquery_table",
         "google_sql_database_instance"
       ]
-    }
+    },
+    "most": 6,
+    "smallest": ["Invoice bucket", "Upload event route", "Extraction worker with OCR", "Reporting dataset"],
+    "why": "Eventarc supports delivery and retries. Alternatively, Scheduler can invoke Workflows, which calls Document AI batch processing and can submit BigQuery jobs; a custom worker is not required. Document AI allows up to 5,000 files per batch and defaults to five concurrent batches per project/location; neither is an hourly delivery guarantee. https://docs.cloud.google.com/eventarc/docs/retry-events https://docs.cloud.google.com/workflows/docs/schedule-workflow https://docs.cloud.google.com/workflows/docs/reference/googleapis/documentai/v1/projects.locations.processors/batchProcess https://docs.cloud.google.com/workflows/docs/reference/googleapis/bigquery/v2/jobs/insert https://docs.cloud.google.com/document-ai/limits https://docs.cloud.google.com/document-ai/quotas",
+    "check_by_hand": "Verify the trigger or schedule drives extraction of PDF amounts into reporting. For a batch design, verify bounded batch enumeration, retry-safe processing and ingestion of parser output, and sustainable throughput under actual quotas, page counts and peaks. Test end-to-end report freshness; running a schedule hourly does not guarantee hourly results."
   },
   "small-site": {
     "text": "I want a small website for my bakery with opening hours and a contact form",
@@ -86,16 +105,33 @@
       "website": [
         "azurerm_static_web_app",
         "azurerm_linux_web_app",
-        "azurerm_container_app"
+        "azurerm_windows_web_app",
+        "azurerm_container_app",
+        "azurerm_storage_account",
+        "aws_cloudfront_distribution",
+        "aws_apprunner_service",
+        "aws_s3_bucket",
+        "aws_lambda_function",
+        "google_storage_bucket",
+        "google_cloud_run_service",
+        "google_cloud_run_v2_service",
+        "google_cloudfunctions2_function",
+        "google_app_engine_standard_app_version",
+        "archmorph_external"
       ]
     },
     "avoid": [
       "azurerm_firewall",
       "azurerm_kubernetes_cluster",
       "azurerm_virtual_network_gateway",
-      "azurerm_api_management"
+      "azurerm_api_management",
+      "aws_eks_cluster",
+      "google_container_cluster"
     ],
-    "most": 14
+    "most": 4,
+    "smallest": ["Managed HTTPS site", "Contact form handler or hosted form"],
+    "why": "A managed site can serve static pages with a small API for the form; no platform stack is necessary: https://learn.microsoft.com/en-us/azure/static-web-apps/overview",
+    "check_by_hand": "The site serves the hours over HTTPS and the form actually delivers or stores messages. A bucket, gateway, or external actor alone does not prove hosting and form delivery."
   },
   "mysql-shop": {
     "text": "Build an online shop on AWS that must use MySQL and survive the loss of one availability zone",
@@ -108,9 +144,15 @@
       "entry": [
         "aws_lb",
         "aws_alb",
-        "aws_cloudfront_distribution"
+        "aws_cloudfront_distribution",
+        "aws_api_gateway_rest_api",
+        "aws_apigatewayv2_api"
       ]
     },
+    "most": 8,
+    "smallest": ["HTTPS entry", "Multi-zone app", "Multi-AZ MySQL", "Private database network", "Database credentials", "Shop telemetry"],
+    "why": "API Gateway can be the HTTPS entry to Lambda or another HTTP backend. The app and database still need zonal failover: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api.html https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html",
+    "check_by_hand": "The public entry actually serves shoppers, and loss of one zone does not strand checkout, database access, or required state.",
     "changes": [
       {
         "change": "Add a cache for product pages",
@@ -121,7 +163,10 @@
             "aws_elasticache_cluster",
             "aws_cloudfront_distribution"
           ]
-        }
+        },
+        "most": 10,
+        "smallest": ["HTTPS entry", "Multi-zone app", "Multi-AZ MySQL", "Private database network", "Database credentials", "Shop telemetry", "Product-page cache"],
+        "check_by_hand": "Cache public product pages without caching carts, checkout, or private customer responses."
       },
       {
         "change": "Send order emails to customers",
@@ -130,7 +175,10 @@
             "aws_ses_domain_identity",
             "aws_sesv2_email_identity"
           ]
-        }
+        },
+        "most": 11,
+        "smallest": ["HTTPS entry", "Multi-zone app", "Multi-AZ MySQL", "Private database network", "Database credentials", "Shop telemetry", "Product-page cache", "Order email sender"],
+        "check_by_hand": "Order confirmation actually sends to the customer and is not duplicated on checkout retry."
       }
     ]
   },
@@ -146,10 +194,13 @@
       ],
       "messages": [
         "azurerm_communication_service",
-        "azurerm_email_communication_service",
         "archmorph_external"
       ]
-    }
+    },
+    "most": 7,
+    "smallest": ["Booking app", "Appointment database", "Scheduled reminder worker", "SMS provider", "Staff access or service identity"],
+    "why": "The requested channel is SMS, not email. Verify provider availability and sender registration for the destination: https://learn.microsoft.com/en-us/azure/communication-services/concepts/sms/concepts",
+    "check_by_hand": "Reminders are scheduled and go through an SMS-capable provider; an external patient or an email-only component is not an SMS provider."
   },
   "donation-webhooks-azure": {
     "text": "azure pls. donation webhooks time out when we tally them, can we ack fast and do the tally later? cant drop any",
@@ -171,7 +222,8 @@
       "azurerm_kubernetes_cluster",
       "azurerm_synapse_workspace"
     ],
-    "most": 8,
+    "most": 7,
+    "smallest": ["Webhook and tally functions", "Durable queue", "Tally ledger", "Signing credentials", "Failure telemetry"],
     "why": "A durable queue lets the receiver acknowledge after enqueueing rather than waiting for the tally, while the worker handles retries and deduplicates deliveries: https://learn.microsoft.com/en-us/azure/architecture/patterns/queue-based-load-leveling",
     "check_by_hand": "Something reads the queue and does the tally. One function app may do both."
   },
@@ -198,11 +250,12 @@
     },
     "avoid": [
       "azurerm_cdn_frontdoor_profile",
-      "azurerm_traffic_manager_profile",
-      "azurerm_public_ip"
+      "azurerm_traffic_manager_profile"
     ],
-    "most": 12,
-    "why": "Regional app and data services with private ingress keep an internal expenses app off public endpoints, provided that public access is disabled: https://learn.microsoft.com/en-us/azure/app-service/overview-private-endpoint"
+    "most": 8,
+    "smallest": ["Internal app", "History database", "Private app ingress", "Private database access", "VNet", "Staff authentication"],
+    "why": "Regional app and data services with private ingress keep an internal expenses app off public endpoints, provided that public access is disabled: https://learn.microsoft.com/en-us/azure/app-service/overview-private-endpoint",
+    "check_by_hand": "Staff have a private path, public access to the app and data is disabled, and the workload and history stay within one region. An outbound-only IP is not evidence of public ingress."
   },
   "warehouse-export-azure": {
     "text": "need nightly extracts from our warehouse SQL Server (in our datacentre) into files in Azure for analysts. no inbound from internet to our building",
@@ -210,7 +263,7 @@
       "source in the data centre": [
         "archmorph_on_premises"
       ],
-      "scheduled pull from SQL Server": [
+      "scheduled SQL copy": [
         "azurerm_data_factory",
         "azurerm_logic_app_standard",
         "azurerm_logic_app_workflow",
@@ -219,8 +272,15 @@
         "azurerm_function_app_flex_consumption"
       ],
       "file destination": [
+        "azurerm_storage_account",
         "azurerm_storage_share",
         "azurerm_storage_container"
+      ]
+    },
+    "direct": {
+      "scheduled SQL copy": [
+        ["archmorph_on_premises"],
+        ["azurerm_storage_account", "azurerm_storage_share", "azurerm_storage_container"]
       ]
     },
     "avoid": [
@@ -228,8 +288,10 @@
       "azurerm_cdn_frontdoor_profile",
       "azurerm_eventhub"
     ],
-    "most": 13,
-    "why": "A scheduled pull needs a private route or an on-site runtime that initiates the connection outbound instead of opening SQL Server to the internet: https://learn.microsoft.com/en-us/azure/data-factory/create-self-hosted-integration-runtime"
+    "most": 8,
+    "smallest": ["On-premises SQL Server", "Scheduled copy pipeline", "On-site integration runtime", "Azure file storage", "Copy credentials", "Analyst access"],
+    "why": "Data Factory can copy SQL Server through an outbound-initiated self-hosted runtime. An on-site scheduler can also use a standard tool to write directly to Blob Storage; neither needs a custom public upload API. A storage account can represent its blob or file service. https://learn.microsoft.com/en-us/azure/data-factory/create-self-hosted-integration-runtime https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azcopy-blobs-upload https://learn.microsoft.com/en-us/azure/storage/common/storage-account-overview",
+    "check_by_hand": "Verify a nightly extraction from the company SQL Server, real Blob or Files storage for analysts, and no inbound Internet access to the building. If using the direct-link alternative, verify the on-premises scheduler and authenticated native storage upload, not a custom upload service."
   },
   "office-cloud-unspecified": {
     "text": "boss says we need somethng in the cloud for the office idk",
@@ -241,8 +303,10 @@
       "azurerm_synapse_workspace",
       "azurerm_cognitive_account"
     ],
-    "most": 3,
-    "why": "Without a business outcome or workload, ask what people are trying to do before committing them to a platform: https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/strategy/"
+    "most": 2,
+    "smallest": [],
+    "why": "Without a business outcome or workload, ask what people are trying to do before committing them to a platform: https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/strategy/",
+    "check_by_hand": "Ask about the office problem, who has it and what a good outcome looks like. Do not assume a workload or cloud provider."
   },
   "handbook-agent-aws": {
     "text": "AWS agent for staff questions, answers from the handbook only. no edits, HR tools or chat memory. log lookup errors",
@@ -258,7 +322,8 @@
       "scoped workload permissions": [
         "aws_iam_role",
         "aws_iam_role_policy",
-        "aws_iam_policy"
+        "aws_iam_policy",
+        "archmorph_agent_identity"
       ],
       "lookup failure log sink": [
         "aws_cloudwatch_log_group",
@@ -270,8 +335,10 @@
       "aws_iam_user",
       "aws_eks_cluster"
     ],
-    "most": 10,
-    "why": "Give the agent permission to retrieve approved handbook content but no action-group or mutation permissions, and route lookup failures to a log sink: https://docs.aws.amazon.com/bedrock/latest/userguide/agents-permissions.html"
+    "most": 7,
+    "smallest": ["Agent", "Execution role", "Handbook retrieval", "Approved document store", "Lookup error log"],
+    "why": "The agent's execution identity can represent its IAM role; actual IAM permissions must still constrain retrieval and prevent writes. https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html",
+    "check_by_hand": "Only approved handbook content is readable; no mutation or HR tool and no cross-chat memory. Verify the role policy and lookup-error routing, not just that an identity and log sink are drawn."
   },
   "refund-approval-gcp": {
     "text": "ב-GCP צריך סוכן שמציע זיכוי על החזרה, אבל אסור להוציא זיכוי בלי אישור של מנהל. תשמרו מי אישר, לא את השיחה",
@@ -297,8 +364,10 @@
       "google_vertex_ai_rag_corpus",
       "google_container_cluster"
     ],
-    "most": 11,
-    "why": "Hold the refund in a workflow until an authorized manager responds and retain the decision and approver separately from the conversation: https://docs.cloud.google.com/workflows/docs/creating-callback-endpoints"
+    "most": 7,
+    "smallest": ["Agent", "Manager approval", "Refund executor", "Approver audit record", "Workload identity"],
+    "why": "Hold the refund in a workflow until an authorized manager responds and retain the decision and approver separately from the conversation: https://docs.cloud.google.com/workflows/docs/creating-callback-endpoints",
+    "check_by_hand": "No path reaches the refund executor before authorized approval. Record who approved without keeping the conversation."
   },
   "regional-meter-sql-gcp": {
     "text": "gcp meter readings, analysts just need sql for daily totals. everything including results stays in europe-west3 only, no exports",
@@ -311,11 +380,13 @@
     },
     "avoid": [
       "google_compute_global_forwarding_rule",
-      "archmorph_external",
+      "google_compute_instance",
       "google_dataproc_cluster"
     ],
-    "most": 7,
-    "why": "Choose Frankfurt explicitly for SQL data and processing rather than assuming the EU multi-region restricts them to Frankfurt: https://docs.cloud.google.com/bigquery/docs/locations",
+    "most": 5,
+    "smallest": ["Meter ingestion", "Frankfurt SQL dataset and queries", "Restricted analyst access"],
+    "why": "Choose Frankfurt explicitly for SQL data and processing rather than assuming the EU multi-region restricts them to Frankfurt. BigQuery Studio provides managed SQL access without a VM workspace: https://docs.cloud.google.com/bigquery/docs/locations https://docs.cloud.google.com/bigquery/docs/sandbox",
+    "check_by_hand": "An external sender or analyst is not itself data export. Verify that raw data, processing, results and data-bearing replicas or logs stay in Frankfurt, and there is no route that exports them. A managed SQL workspace does not need general-purpose VMs.",
     "region": "europe-west3"
   },
   "thumbnails-gcp": {
@@ -340,8 +411,10 @@
       "google_dataproc_cluster",
       "google_bigquery_dataset"
     ],
-    "most": 10,
+    "most": 5,
+    "smallest": ["Bucket with separate original and output prefixes", "Upload event route", "Thumbnail worker"],
     "why": "An upload event can trigger a separate worker that writes thumbnails independently so a retry does not modify the original: https://docs.cloud.google.com/run/docs/function-triggers",
+    "check_by_hand": "Retrying an upload event cannot overwrite the original or recursively trigger itself on a thumbnail.",
     "changes": [
       {
         "change": "Add a database so the site can tell which uploads are pending, done or failed. Keep the original and thumbnail storage, trigger and image worker.",
@@ -352,7 +425,8 @@
             "google_alloydb_cluster"
           ]
         },
-        "most": 12
+        "most": 6,
+        "smallest": ["Bucket with separate original and output prefixes", "Upload event route", "Thumbnail worker", "Per-upload status store"]
       }
     ]
   },
@@ -365,7 +439,115 @@
       "google_bigquery_dataset",
       "google_vertex_ai_reasoning_engine"
     ],
-    "most": 3,
-    "why": "A deadline names no workload, so ask what the team must deliver by Friday before choosing production infrastructure: https://docs.cloud.google.com/architecture/framework"
+    "most": 2,
+    "smallest": [],
+    "why": "A deadline names no workload, so ask what the team must deliver by Friday before choosing production infrastructure: https://docs.cloud.google.com/architecture/framework",
+    "check_by_hand": "Ask what the team must deliver and what already exists. Do not invent a workload to meet the date."
+  },
+  "hybrid-dns-aws": {
+    "text": "aws vpc apps cant look up our internal names at the datacenter. PCs there need to resolve our AWS private names too",
+    "needs": {
+      "hybrid DNS forwarding endpoints": ["aws_route53_resolver_endpoint"],
+      "private network path": ["aws_vpn_connection", "aws_dx_connection", "aws_dx_transit_virtual_interface"],
+      "data centre network": ["archmorph_on_premises"],
+      "rule that forwards data centre names": ["aws_route53_resolver_rule"]
+    },
+    "embedded": {
+      "rule that forwards data centre names": {
+        "aws_route53_resolver_endpoint": "\\b(?:forward(?:ing)? rules?\\s+(?:(?:is|are)\\s+)?(?:associated|attached|linked)\\s+(?:with|to)|(?:associate|attach|link)\\b[^.!?;\\n]{0,80}\\bforward(?:ing)? rules?\\b[^.!?;\\n]{0,40}\\b(?:with|to))\\b[^.!?;\\n]{0,60}\\bVPCs?\\b"
+      }
+    },
+    "avoid": ["aws_cloudfront_distribution", "aws_globalaccelerator_accelerator"],
+    "most": 10,
+    "smallest": ["VPC", "Inbound Resolver endpoint", "Outbound Resolver endpoint", "Conditional forwarding rule", "Private hosted zone", "Private hybrid path", "Company DNS"],
+    "why": "AWS requires an outbound Resolver endpoint and distinct forwarding rules associated with the querying VPCs. A diagram may describe the rule and its VPC association on the outbound endpoint without drawing a separate box. https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-forwarding-outbound-queries.html",
+    "check_by_hand": "Verify both DNS directions, the outbound rule's intended data-centre suffixes and reachable company DNS targets, the rule association with the querying VPCs, and inbound private-zone association. DNS must stay on a private path. An internet gateway used by the VPN underlay is not itself a public DNS path."
+  },
+  "nightly-csv-aws": {
+    "text": "aws, once a night make a totals csv from the csvs in s3 and drop it back there. cheap pls nothing running all day",
+    "needs": {
+      "schedule": ["aws_scheduler_schedule", "aws_cloudwatch_event_rule"],
+      "on-demand compute": ["aws_lambda_function", "aws_glue_job", "aws_batch_job_definition", "aws_athena_workgroup"],
+      "CSV storage": ["aws_s3_bucket"]
+    },
+    "avoid": ["aws_instance", "aws_eks_cluster", "aws_db_instance", "aws_redshift_cluster"],
+    "most": 6,
+    "smallest": ["Nightly schedule", "On-demand CSV job", "S3 input and output", "Execution role"],
+    "why": "A timer can invoke a pay-for-use target for the nightly work without keeping a worker running all day: https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html",
+    "check_by_hand": "Write a totals CSV, not just a query result elsewhere. Keep output out of the next night's input.",
+    "changes": [
+      {
+        "change": "Email finance if the report job fails. Keep the nightly schedule, the CSV job and the S3 storage.",
+        "needs": {
+          "email notification": ["aws_sns_topic", "aws_sns_topic_subscription", "aws_ses_domain_identity", "aws_sesv2_email_identity"]
+        },
+        "check_by_hand": "A failed job reaches an email address of finance. A sender identity alone, or a subscription that is not email, does not.",
+        "most": 8,
+        "smallest": ["Nightly schedule", "On-demand CSV job", "S3 input and output", "Execution role", "Failure detector", "Finance email notification"]
+      }
+    ]
+  },
+  "sensor-replay-aws": {
+    "text": "aws for sensor readings. two teams read the same feed at their own pace, keep the raw readings in s3 too. no warehouse yet",
+    "needs": {
+      "replayable stream with independent consumers": ["aws_kinesis_stream", "aws_msk_cluster", "aws_msk_serverless_cluster"],
+      "delivery to the archive": ["aws_kinesis_firehose_delivery_stream", "aws_lambda_function", "aws_glue_job"],
+      "raw S3 archive": ["aws_s3_bucket"]
+    },
+    "avoid": ["aws_redshift_cluster", "aws_emr_cluster"],
+    "most": 8,
+    "smallest": ["Retained stream", "First team reader", "Second team reader", "Archive delivery", "Raw S3 archive", "Delivery role"],
+    "why": "A retained event stream lets separate consumers read the same records independently while a delivery consumer writes a longer-lived copy to S3: https://docs.aws.amazon.com/streams/latest/dev/introduction.html",
+    "check_by_hand": "Each team can read the whole feed with its own checkpoint or consumer group; one team's progress cannot consume the other's records."
+  },
+  "backup-copy-aws": {
+    "text": "we back up our ebs disks with AWS Backup already. can we keep a nightly copy in our security acct so the prod admins can't delete it? accounts are in the same org",
+    "needs": {
+      "scheduled backup copy": ["aws_backup_plan"],
+      "backup vault": ["aws_backup_vault"],
+      "customer-managed encryption or re-encryption key": ["aws_kms_key"]
+    },
+    "embedded": {
+      "customer-managed encryption or re-encryption key": {
+        "aws_backup_vault": "^(?=.*\\b(?:cop(?:y|ies)|destination|security[- ]account)\\b).*?\\b(?:encrypt\\w*|protect\\w*|stor(?:e[sd]?|ing)|us(?:e[sd]?|ing)|configur(?:e[sd]?|ing)|assign\\w*)\\b[^.!?;\\n]{0,130}(?:\\b(?:customer[- ]managed|security(?:[- ]account)?[- ](?:managed|owned))\\s+(?:AWS\\s+)?(?:KMS|encryption)\\s+keys?\\b|\\b(?:AWS\\s+)?KMS\\s+keys?\\s+(?:managed|owned)\\s+by\\s+(?:the\\s+)?security\\s+account\\b)"
+      }
+    },
+    "avoid": [],
+    "most": 7,
+    "smallest": ["Existing EBS volumes", "Source backup vault", "Nightly copy rule", "Security-account vault", "Customer-managed key"],
+    "why": "Cross-account EBS copies require a customer-managed KMS key for the destination vault. Because AWS Backup configures that key on the vault, an explicit key on the vault's diagram note can represent it. AWS-managed source EBS keys cannot be shared across accounts. https://docs.aws.amazon.com/aws-backup/latest/devguide/create-cross-account-backup.html https://docs.aws.amazon.com/aws-backup/latest/devguide/encryption.html#copy-encryption",
+    "check_by_hand": "Verify the destination vault and its customer-managed key are controlled by the security account. Verify source-key/share requirements, the destination copy policy, and no inherited production-admin delete or decrypt access in the security account. Describe a restore path."
+  },
+  "release-platform-aws": {
+    "platform": true,
+    "text": "AWS release platform for 8 teams. they all build their own code but use the same release process into test then prod (separate accts). the prod deploy should need a reviewer and use the same build that was tested",
+    "needs": {
+      "build and release orchestration": ["aws_codepipeline", "aws_codebuild_project", "aws_sfn_state_machine", "archmorph_external"],
+      "versioned artifact handoff": ["aws_s3_bucket", "aws_ecr_repository"],
+      "cross-account deployment access": ["aws_iam_role", "aws_iam_role_policy", "aws_iam_policy", "aws_iam_role_policy_attachment"]
+    },
+    "embedded": {
+      "cross-account deployment access": {
+        "*": "(?x) ^\\s* (?:(?!\\b(?:mentions?|documents?|records?|audits?|logs?|monitors?|references?|tracks?|reports?|describes?)\\b)[\\w'-]+,?\\s+){0,14}? (?: (?:deploy(?:s|ed|ing)?|promot(?:e[sd]?|ing)|roll\\s+out)\\b[^.!?;]{0,100}\\b(?:through|via|using|with|(?:by\\s+)?assuming)\\s+ | (?:assum(?:e[sd]?|ing)|us(?:e[sd]?|ing))\\s+(?=(?:[\\w'-]+\\s+){0,7}?cross[- ]account\\s+(?:IAM\\s+)?deployment\\s+roles?\\b|[^.!?;]{0,120}\\b(?:to\\s+(?:securely\\s+)?(?:deploy|promote|roll\\s+out)|for\\s+(?:(?:test|prod(?:uction)?|release)\\s+)?deployments?)\\b) ) (?:[\\w'-]+\\s+){0,7}? \\b(?:cross[- ]account\\s+(?:(?:IAM|deployment|execution|action|release)\\s+)*roles?|roles?\\s+(?:in|across)\\s+(?:(?:an?|the|each)\\s+)?(?:another|separate|different|other)\\s+(?:AWS\\s+)?accounts?|roles?\\s+in\\s+(?:(?:the|each)\\s+)?(?:target|destination|prod(?:uction)?|test)\\s+(?:AWS\\s+)?accounts?\\s+from\\s+(?:the\\s+)?(?:tooling|pipeline|source)\\s+(?:AWS\\s+)?account)\\b"
+      }
+    },
+    "avoid": ["aws_iam_user"],
+    "most": 10,
+    "smallest": ["Shared pipeline template", "Team build and test", "Build artifact store", "Cross-account artifact key", "Deployment trust and roles", "Test deployment target", "Production deployment target"],
+    "why": "CodePipeline can use scoped roles to act in another account and pause for review. The responsible deployment target or orchestrator can document that role in its note regardless of product type. Where applicable, the cross-account action role and the CloudFormation service role have distinct trust and permission requirements. https://docs.aws.amazon.com/codepipeline/latest/userguide/pipelines-create-cross-account.html https://docs.aws.amazon.com/codepipeline/latest/userguide/action-reference-ECS.html https://docs.aws.amazon.com/codepipeline/latest/userguide/action-reference-CloudFormation.html https://docs.aws.amazon.com/codepipeline/latest/userguide/approvals.html",
+    "check_by_hand": "A common template enforces the same ordered gates for all teams; the test and production targets are different accounts, promotion uses the identical artifact digest, and authorized review cannot be bypassed by a team build role. Verify the pipeline can assume each target action role; for CloudFormation verify that action role can pass the target account's scoped CloudFormation service role. A stack execution role alone does not establish cross-account trust.",
+    "changes": [
+      {
+        "change": "also keep a separate record of what was released, test result, and who approved it for a full year. build artifacts still get cleaned up as usual.",
+        "needs": {
+          "separate durable evidence sink": ["aws_s3_bucket", "aws_cloudwatch_log_group", "aws_dynamodb_table", "aws_cloudtrail", "aws_db_instance", "aws_rds_cluster"]
+        },
+        "avoid": [],
+        "most": 11,
+        "smallest": ["Shared pipeline template", "Team build and test", "Build artifact store", "Cross-account artifact key", "Deployment trust and roles", "Test deployment target", "Production deployment target", "Release evidence store"],
+        "why": "An independent log group can enforce retention separately from pipeline artifacts; an independent S3 bucket can do the same: https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Working-with-log-groups-and-streams.html",
+        "check_by_hand": "Verify there is a write path for artifact identity, test outcome and reviewer tied to the same release, with a one-year retention policy unaffected by artifact cleanup. A trail of API calls alone may omit test outcomes or artifact identity."
+      }
+    ]
   }
 }
