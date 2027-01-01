@@ -11,7 +11,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 from archmorph import models
 from archmorph.catalog import catalog, resolve_terraform_type
 from archmorph.errors import problem
-from archmorph.graph import Connection, Evidence, Graph, Node, guessed_marks, link_id
+from archmorph.graph import Connection, Evidence, Graph, Node, link_id
 
 router = APIRouter()
 MAX_IMAGE = 5 * 1024 * 1024
@@ -180,7 +180,6 @@ def graph_from_answer(answer: str, *, name: str | None, text: str | None) -> dic
                 name=node.name,
                 kind=node.kind or "unknown",
                 provider=match[1] if match else "other",
-                marks=guessed_marks(node.kind) if node.kind else [],
                 evidence=evidence(node, name=name, text=text),
             )
         )
