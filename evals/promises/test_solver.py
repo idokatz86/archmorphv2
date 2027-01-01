@@ -178,8 +178,13 @@ class SurvivalTests(TestCase):
                     self.assertEqual(failure(parts, links, "app", lost, cloud)[0]["status"], status)
             with self.subTest(cloud=cloud, case="the region is written as a zone"):
                 parts = {"app": {"region": here[0]}}
-                lost = {"type": "region", "value": home}
-                self.assertEqual(failure(parts, [], "app", lost, cloud)[0]["status"], "broken")
+                for lost in ({"type": "region", "value": home}, {"type": "zone", "value": here[0]}):
+                    self.assertEqual(failure(parts, [], "app", lost, cloud)[0]["status"], "broken")
+            with self.subTest(cloud=cloud, case="only the zones are written"):
+                parts = {"app": {"region": None, "zones": here}}
+                for region, status in ((home, "broken"), (away, "holds")):
+                    lost = {"type": "region", "value": region}
+                    self.assertEqual(failure(parts, [], "app", lost, cloud)[0]["status"], status)
 
 
 class ReachTests(TestCase):

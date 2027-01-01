@@ -84,7 +84,7 @@ client; they exercise the runner and adapter, not the product checker.
   `"region"` for a missing location.
 - `holds`: the oracle checks the verdict. The hand-written sentence gives the
   reason; review the product's displayed proof separately, since this adapter
-  does not grade proof prose.
+  does not grade proof prose, nor whether a broken part stops or is only cut off.
 
 The fixtures use one default region per cloud (`us-east-1`, `westeurope`, and
 `us-central1`); `region: null` means unknown. Omitted zones do not establish

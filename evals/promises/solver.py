@@ -266,6 +266,19 @@ def home(location: str) -> str:
     return zone_region(key) or key
 
 
+def located(node: Record) -> Record:
+    """Fill in what an AWS or Google Cloud zone name says about the place of a part."""
+    if node["provider"] == "azure":
+        return node
+    zones, region = [z for z in node["zones"] if z], node["region"]
+    if not zones and zone_region(location_key(region)):
+        zones = [region]
+    homes = {zone_region(location_key(zone)) for zone in zones}
+    if not region and len(homes) == 1:
+        region = homes.pop() or None
+    return node | {"zones": zones, "region": region}
+
+
 def zone_events(
     all_nodes: dict[str, Record], nodes: dict[str, Record], failure: Record, *, azure: bool
 ) -> list[Event]:
@@ -356,7 +369,7 @@ def location_signature(
 
 
 def survival(case: Record, promise: Record) -> list[Record]:
-    all_nodes = parts(case)
+    all_nodes = {part: located(node) for part, node in parts(case).items()}
     target, failure = promise["target"], promise["failure"]
     relevant = relevant_parts(all_nodes, case["links"], target)
     nodes = {p: n for p, n in all_nodes.items() if p in relevant}
