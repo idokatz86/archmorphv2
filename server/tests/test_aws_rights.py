@@ -411,3 +411,78 @@ def test_rights_may_not_give_more_links_than_a_design_holds() -> None:
 """,
             agents + buckets,
         )
+
+
+def test_override_json_of_a_document_is_unknown() -> None:
+    links, warnings = _unknown(
+        """data "aws_iam_policy_document" "d" {
+  override_json = var.extra
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = [aws_s3_bucket.docs.arn]
+  }
+}
+resource "aws_iam_role_policy" "p" {
+  role   = aws_iam_role.agent.id
+  policy = data.aws_iam_policy_document.d.json
+}
+"""
+    )
+    assert links["aws_s3_bucket.docs"].kind == "unknown"
+    assert any("override_json is not read" in warning for warning in warnings)
+
+
+def test_inline_policy_written_as_an_argument_is_unknown() -> None:
+    graph, warnings = capture_terraform_with_warnings(
+        {
+            "main.tf": PARTS.replace(
+                'resource "aws_iam_role" "agent" {}',
+                """resource "aws_iam_role" "agent" {
+  inline_policy = [{ name = "p", policy = var.policy }]
+}""",
+            )
+        }
+    )
+    links = _links(graph)
+    assert links["aws_s3_bucket.docs"].kind == "unknown"
+    assert any("an inline_policy written as an argument" in warning for warning in warnings)
+
+
+def test_attachment_to_users_only_leaves_the_role_as_it_is() -> None:
+    links, warnings = _unknown(
+        """resource "aws_iam_role_policy" "p" {
+  role = aws_iam_role.agent.id
+  policy = jsonencode({
+    Statement = [{ Effect = "Allow", Action = "s3:GetObject", Resource = aws_s3_bucket.docs.arn }]
+  })
+}
+resource "aws_iam_policy" "x" {
+  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = "*", Resource = "*" }] })
+}
+resource "aws_iam_policy_attachment" "users" {
+  name       = "users"
+  users      = ["someone"]
+  policy_arn = aws_iam_policy.x.arn
+}
+"""
+    )
+    assert _rights(links["aws_s3_bucket.docs"]) == ["read"]
+    assert "aws_sqs_queue.jobs" not in links
+    assert not any("aws_iam_policy_attachment.users" in warning for warning in warnings)
+
+
+def test_link_budget_counts_the_links_that_were_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    policy = """resource "aws_iam_role_policy" "p" {
+  role = aws_iam_role.agent.id
+  policy = jsonencode({
+    Statement = [{ Effect = "Allow", Action = "s3:GetObject", Resource = "*" }]
+  })
+}
+"""
+    graph, _ = _capture(policy)
+    monkeypatch.setattr("archmorph.aws_rights.MAX_CONNECTIONS", len(graph.connections))
+    _capture(policy)
+    # The design is full, so one more link that was read leaves no room for the rights.
+    extra = 'resource "aws_sqs_queue" "more" {\n  policy = aws_sqs_queue.jobs.arn\n}\n'
+    with pytest.raises(CaptureError, match="at most"):
+        _capture(policy, extra)

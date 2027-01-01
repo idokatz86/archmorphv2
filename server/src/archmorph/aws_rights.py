@@ -315,7 +315,12 @@ class Reader:
         filename, body = self.documents[name]
         attributes = self._attributes(body)
         statements = []
-        for key in ("source_policy_documents", "override_policy_documents", "source_json"):
+        for key in (
+            "source_policy_documents",
+            "override_policy_documents",
+            "source_json",
+            "override_json",
+        ):
             if key in attributes:
                 at = f"{filename}:{attributes[key].meta.line}"
                 statements.append(self._unclear(at, f"{key} is not read"))
@@ -397,6 +402,7 @@ class Reader:
         for key, reason in (
             ("permissions_boundary", "a permissions boundary"),
             ("managed_policy_arns", "managed_policy_arns"),
+            ("inline_policy", "an inline_policy written as an argument"),
         ):
             if key in attributes:
                 line = f"{filename}:{attributes[key].meta.line}"
@@ -421,6 +427,8 @@ class Reader:
             kind = address.split(".", 1)[0]
             fields = self._attributes(other)
             key = "roles" if kind == "aws_iam_policy_attachment" else "role"
+            if kind == "aws_iam_policy_attachment" and key not in fields:
+                continue  # It gives its policy only to users or groups.
             bound = (
                 self._targets(self._value(fields[key]), "aws_iam_role.") if key in fields else None
             )
@@ -485,6 +493,11 @@ class Reader:
     def read(self, connections: list[Connection]) -> list[Connection]:
         certain: dict[tuple[str, str], dict[RightName, str]] = {}
         unclear: dict[tuple[str, str], str] = {}
+        self.existing = {
+            (link.source, link.target) for link in connections if link.kind != "placed_in"
+        }
+        self.count = len(connections)
+        self.added: set[tuple[str, str]] = set()
         for node in self.nodes:
             if node.kind not in AGENTS:
                 continue
@@ -563,11 +576,12 @@ class Reader:
             elif _SERVICE_OF.get(self._type(resource) or "") in covered:
                 targets.add(resource)
         targets.discard(agent)
-        pairs = certain.keys() | unclear.keys()
-        if len(pairs | {(agent, target) for target in targets}) > MAX_CONNECTIONS:
+        new = {(agent, target) for target in targets} - self.existing - self.added
+        if self.count + len(self.added) + len(new) > MAX_CONNECTIONS:
             raise capture.CaptureError(
                 f"A design can have at most {MAX_CONNECTIONS:,} links; its rights give more"
             )
+        self.added |= new
         if not targets:
             if reasons:
                 self.warnings.append(
