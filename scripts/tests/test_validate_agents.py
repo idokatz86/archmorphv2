@@ -22,9 +22,16 @@ None.
 
 @pytest.mark.parametrize(
     ("model", "accepted"),
-    [("gpt-6.2-sol", True), ("GPT-6.2 Sol", False), ("gpt-6.2-soll", False), ("", False)],
+    [
+        ("gpt-6.2-sol", True),
+        ("GPT-6.2 Sol", False),
+        ("gpt-6.2-soll", False),
+        ("", False),
+    ],
 )
-def test_only_tested_model_names_are_accepted(tmp_path: Path, model: str, accepted: bool) -> None:
+def test_only_tested_model_names_are_accepted(
+    tmp_path: Path, model: str, accepted: bool
+) -> None:
     path = tmp_path / "test.agent.md"
     path.write_text(AGENT.format(model=model))
     assert (not check_agent(path, set())) is accepted

@@ -21,7 +21,9 @@ AGENT = "copilot-swe-agent"
 REVIEWER = "copilot-pull-request-reviewer"
 REQUIRED_CHECK = "ci-ok"
 TASK_LABEL = "autopilot"
-QUEUE_LABEL = "lane:"  # the task queue sends the agent back itself, and has its own limit
+QUEUE_LABEL = (
+    "lane:"  # the task queue sends the agent back itself, and has its own limit
+)
 HUMAN_LABEL = "needs-human"
 BROKEN_LABEL = "main-broken"
 MAX_FAILED_RUNS = 3
@@ -78,7 +80,11 @@ class PullRequest:
 
 
 def protected_paths(text: str) -> list[str]:
-    paths = [line.split()[0] for line in text.splitlines() if line.strip()[:1] not in ("", "#")]
+    paths = [
+        line.split()[0]
+        for line in text.splitlines()
+        if line.strip()[:1] not in ("", "#")
+    ]
     for path in paths:
         if not path.startswith("/") or any(c in path for c in "*?[!"):
             raise ValueError(f"unsupported CODEOWNERS pattern: {path}")
@@ -89,7 +95,9 @@ def is_protected(file: str, protected: list[str]) -> bool:
     return any(file.startswith(p) if p.endswith("/") else file == p for p in protected)
 
 
-def blockers(pr: PullRequest, protected: list[str], app: str, main_healthy: bool) -> list[str]:
+def blockers(
+    pr: PullRequest, protected: list[str], app: str, main_healthy: bool
+) -> list[str]:
     """Return every reason this pull request must not be merged now."""
     found = []
     is_revert = pr.author == f"{app}[bot]"
@@ -125,7 +133,9 @@ def blockers(pr: PullRequest, protected: list[str], app: str, main_healthy: bool
         for c in pr.checks
     ):
         found.append(f"{REQUIRED_CHECK} has not passed")
-    bad = sorted({c["name"] for c in pr.checks if c["conclusion"] not in GOOD_CONCLUSIONS})
+    bad = sorted(
+        {c["name"] for c in pr.checks if c["conclusion"] not in GOOD_CONCLUSIONS}
+    )
     if bad:
         found.append(f"checks failing or running: {', '.join(bad[:3])}")
     return found
@@ -137,7 +147,9 @@ Gh = Callable[..., Any]
 def gh(*args: str) -> Any:
     is_read = not set(args) & {"-f", "-X"}
     for _ in range(3 if is_read else 1):
-        result = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+        result = subprocess.run(
+            ["gh", "api", *args], capture_output=True, text=True, timeout=60
+        )
         if not result.returncode:
             break
     if result.returncode:
@@ -188,14 +200,16 @@ class Conductor:
 
     def write(self, *args: str) -> Any:
         if self.dry_run:
-            print("  dry run, would call:", args[0], *[a for a in args if a.startswith("title=")])
+            print(
+                "  dry run, would call:",
+                args[0],
+                *[a for a in args if a.startswith("title=")],
+            )
             return None
         return self.call(*args)
 
     def mutate(self, name: str, node_id: str) -> None:
-        payload = (
-            f"mutation($id: ID!) {{ {name}(input: {{pullRequestId: $id}}) {{ clientMutationId }} }}"
-        )
+        payload = f"mutation($id: ID!) {{ {name}(input: {{pullRequestId: $id}}) {{ clientMutationId }} }}"
         self.write("graphql", "-f", f"query={payload}", "-f", f"id={node_id}")
 
     def pull_requests(self) -> list[PullRequest]:
@@ -248,7 +262,9 @@ class Conductor:
             for i in node["closingIssuesReferences"]["nodes"]
             if (i["author"] or {}).get("login") == self.owner
         }
-        tasks = {number: names for number, names in tasks.items() if TASK_LABEL in names}
+        tasks = {
+            number: names for number, names in tasks.items() if TASK_LABEL in names
+        }
         pushed = node["commits"]["nodes"][-1]["commit"]["committedDate"]
         return PullRequest(
             number=number,
@@ -285,18 +301,25 @@ class Conductor:
             closes=set(tasks),
             queued=os.environ.get("TASK_QUEUE") == "on"
             # The agent may have dropped the link to its issue. The queue restores it.
-            and (not tasks or any(n.startswith(QUEUE_LABEL) for t in tasks.values() for n in t)),
+            and (
+                not tasks
+                or any(n.startswith(QUEUE_LABEL) for t in tasks.values() for n in t)
+            ),
             database_id=node["databaseId"],
             pushed_at=datetime.fromisoformat(pushed).astimezone(UTC),
         )
 
     def main_status(self) -> tuple[str, str]:
-        runs = self.get("actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1")
+        runs = self.get(
+            "actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1"
+        )
         if not runs["workflow_runs"]:
             return "unknown", ""
         run = runs["workflow_runs"][0]
         if run["head_sha"] != self.get("commits/main")["sha"]:
-            return "running", run["head_sha"]  # CI for the newest commit has not appeared yet.
+            return "running", run[
+                "head_sha"
+            ]  # CI for the newest commit has not appeared yet.
         return run["conclusion"] or "running", run["head_sha"]
 
     def handle_broken_main(self, sha: str) -> None:
@@ -308,7 +331,9 @@ class Conductor:
             detail = self.get(f"pulls/{pull['number']}")
             if (detail.get("merged_by") or {}).get("login") == f"{self.app}[bot]":
                 self.mutate("revertPullRequest", detail["node_id"])
-                reverted = f"\n\nA pull request reverting #{pull['number']} has been opened."
+                reverted = (
+                    f"\n\nA pull request reverting #{pull['number']} has been opened."
+                )
         self.write(
             f"repos/{self.repo}/issues",
             "-f",
@@ -325,7 +350,11 @@ class Conductor:
     def close_broken_issues(self) -> None:
         for issue in self.get(f"issues?labels={BROKEN_LABEL}&state=open&per_page=10"):
             self.write(
-                f"repos/{self.repo}/issues/{issue['number']}", "-X", "PATCH", "-f", "state=closed"
+                f"repos/{self.repo}/issues/{issue['number']}",
+                "-X",
+                "PATCH",
+                "-f",
+                "state=closed",
             )
 
     def ask_for_human(self, pr: PullRequest, reason: str) -> None:
@@ -367,9 +396,13 @@ class Conductor:
                 continue
             print(f"#{pr.number}: starting CI")
             try:
-                self.write(f"repos/{self.repo}/actions/runs/{run['id']}/rerun", "-X", "POST")
+                self.write(
+                    f"repos/{self.repo}/actions/runs/{run['id']}/rerun", "-X", "POST"
+                )
             except RuntimeError as error:
-                print(f"::warning::#{pr.number}: approve CI on the pull request. {error}")
+                print(
+                    f"::warning::#{pr.number}: approve CI on the pull request. {error}"
+                )
 
     def merge(self, pr: PullRequest) -> None:
         if pr.draft:
@@ -417,11 +450,14 @@ class Conductor:
                         raise
                     print(f"::warning::{error}")
                     detail = str(error).split("rule violations found", 1)[-1]
-                    self.ask_for_human(pr, f"GitHub refused the merge: {' '.join(detail.split())}")
+                    self.ask_for_human(
+                        pr, f"GitHub refused the merge: {' '.join(detail.split())}"
+                    )
                     continue
                 return True  # Let main's CI finish before the next merge.
         return any(
-            HUMAN_LABEL not in pr.labels and (pr.by_agent or pr.author == f"{self.app}[bot]")
+            HUMAN_LABEL not in pr.labels
+            and (pr.by_agent or pr.author == f"{self.app}[bot]")
             for pr in pulls
         )
 
@@ -451,7 +487,9 @@ if __name__ == "__main__":
     parser.add_argument("--watch", type=int, metavar="MINUTES")
     options = parser.parse_args()
     try:
-        conductor = Conductor(os.environ["REPO"], os.environ["APP_SLUG"], options.dry_run)
+        conductor = Conductor(
+            os.environ["REPO"], os.environ["APP_SLUG"], options.dry_run
+        )
         if options.watch:
             more = conductor.watch(options.watch)
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:

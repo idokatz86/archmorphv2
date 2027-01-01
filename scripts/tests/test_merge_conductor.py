@@ -113,8 +113,14 @@ def test_finished_green_agent_pull_request_is_ready() -> None:
         ({"labels": {"needs-human"}}, "needs-human"),
         ({"checks": []}, "ci-ok has not passed"),
         ({"checks": [{**CI_OK, "app": "other-app"}]}, "ci-ok has not passed"),
-        ({"checks": [CI_OK, {**CI_OK, "name": "scan", "conclusion": "failure"}]}, "scan"),
-        ({"checks": [CI_OK, {**CI_OK, "name": "scan", "conclusion": "in_progress"}]}, "scan"),
+        (
+            {"checks": [CI_OK, {**CI_OK, "name": "scan", "conclusion": "failure"}]},
+            "scan",
+        ),
+        (
+            {"checks": [CI_OK, {**CI_OK, "name": "scan", "conclusion": "in_progress"}]},
+            "scan",
+        ),
     ],
 )
 def test_each_problem_blocks_the_merge(change: dict[str, Any], reason: str) -> None:
@@ -129,7 +135,10 @@ def test_broken_main_blocks_agents_but_not_the_revert() -> None:
 
 
 def test_a_user_cannot_pose_as_a_bot() -> None:
-    assert login({"login": "copilot-swe-agent", "__typename": "User"}) == "copilot-swe-agent"
+    assert (
+        login({"login": "copilot-swe-agent", "__typename": "User"})
+        == "copilot-swe-agent"
+    )
     assert login({"login": "copilot-swe-agent", "__typename": "Bot"}) == GOOD.author
 
 
@@ -177,7 +186,9 @@ def test_only_the_agents_own_events_count(log: list[str], expected: bool) -> Non
     events: list[dict[str, Any]] = [{"event": "committed"}]
     for who, what in (entry.split() for entry in log):
         app = {"slug": apps[who]}
-        events.append({"event": f"copilot_work_{what}", "performed_via_github_app": app})
+        events.append(
+            {"event": f"copilot_work_{what}", "performed_via_github_app": app}
+        )
     assert agent_finished(events) is expected
 
 
@@ -292,9 +303,13 @@ def test_repeated_failures_ask_for_a_person() -> None:
     assert "/merge" not in writes
 
 
-def test_a_merge_refused_by_a_rule_asks_for_a_person_and_does_not_block_others() -> None:
+def test_a_merge_refused_by_a_rule_asks_for_a_person_and_does_not_block_others() -> (
+    None
+):
     github = FakeGitHub("success")
-    github.refuse_merge = "gh: Repository rule violations found\n\nCodeQL has detected 1 alert\n"
+    github.refuse_merge = (
+        "gh: Repository rule violations found\n\nCodeQL has detected 1 alert\n"
+    )
     writes = conduct(github, GOOD, replace(GOOD, number=8))
     assert "issues/7/labels" in writes
     assert "GitHub refused the merge: CodeQL has detected 1 alert" in writes
@@ -309,7 +324,9 @@ def test_another_merge_error_is_tried_again_later() -> None:
     assert not any("labels" in " ".join(call) for call in github.writes)
 
 
-@pytest.mark.parametrize(("switch", "queued"), [("on", True), ("off", False), ("", False)])
+@pytest.mark.parametrize(
+    ("switch", "queued"), [("on", True), ("off", False), ("", False)]
+)
 def test_a_pull_request_counts_as_queued_only_while_the_queue_runs(
     monkeypatch: pytest.MonkeyPatch, switch: str, queued: bool
 ) -> None:
@@ -317,9 +334,13 @@ def test_a_pull_request_counts_as_queued_only_while_the_queue_runs(
     labels = {"nodes": [{"name": "autopilot"}, {"name": "lane:web"}]}
     task = {"number": 5, "author": {"login": "idokatz86"}, "labels": labels}
     node = pull_node(closingIssuesReferences={"nodes": [task]})
-    loaded = Conductor("idokatz86/archmorphv2", APP, True, lambda path, *_: answer(path)).load(node)
+    loaded = Conductor(
+        "idokatz86/archmorphv2", APP, True, lambda path, *_: answer(path)
+    ).load(node)
     assert loaded.queued is queued
-    unlinked = Conductor("idokatz86/archmorphv2", APP, True, lambda path, *_: answer(path))
+    unlinked = Conductor(
+        "idokatz86/archmorphv2", APP, True, lambda path, *_: answer(path)
+    )
     assert unlinked.load(pull_node()).queued is queued
     assert loaded.closes == {5}
 
@@ -330,7 +351,9 @@ def test_failed_runs_do_not_stop_an_agent_that_is_still_working() -> None:
 
 
 def test_the_task_queue_has_its_own_limit_for_failed_runs() -> None:
-    stuck = replace(GOOD, failed_runs=9, checks=[{**CI_OK, "conclusion": "failure"}], queued=True)
+    stuck = replace(
+        GOOD, failed_runs=9, checks=[{**CI_OK, "conclusion": "failure"}], queued=True
+    )
     assert "needs-human" not in conduct(FakeGitHub("success"), stuck)
 
 
@@ -339,7 +362,11 @@ def test_failures_are_counted_from_the_last_time_a_person_resumed() -> None:
     events = [
         {"event": "labeled", "label": label, "created_at": "2026-12-27T10:00:00Z"},
         {"event": "unlabeled", "label": label, "created_at": "2026-12-27T11:00:00Z"},
-        {"event": "unlabeled", "label": {"name": "other"}, "created_at": "2026-12-27T12:00:00Z"},
+        {
+            "event": "unlabeled",
+            "label": {"name": "other"},
+            "created_at": "2026-12-27T12:00:00Z",
+        },
     ]
     asked: list[str] = []
 
@@ -348,7 +375,9 @@ def test_failures_are_counted_from_the_last_time_a_person_resumed() -> None:
         return answer(path, events)
 
     node = pull_node()
-    assert Conductor("idokatz86/archmorphv2", APP, True, call).load(node).failed_runs == 2
+    assert (
+        Conductor("idokatz86/archmorphv2", APP, True, call).load(node).failed_runs == 2
+    )
     failures = next(path for path in asked if "status=failure" in path)
     assert failures.endswith("&created=>2026-12-27T11:00:00Z")
 

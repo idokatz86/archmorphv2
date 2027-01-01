@@ -38,9 +38,15 @@ def blocks(patterns: list[dict]) -> dict[str, tuple[list[str], list[str]]]:
     return {
         f"block {block['id']}": (
             block["rules"]
-            + [f"{part['name']} ({part['type']}): {part['why']}" for part in block["parts"]]
+            + [
+                f"{part['name']} ({part['type']}): {part['why']}"
+                for part in block["parts"]
+            ]
             + [" ".join(link) for link in block["links"]]
-            + [f"{q['question']} {' / '.join(q['options'])}" for q in block["questions"]],
+            + [
+                f"{q['question']} {' / '.join(q['options'])}"
+                for q in block["questions"]
+            ],
             block["sources"],
         )
         for block in patterns
@@ -50,16 +56,24 @@ def blocks(patterns: list[dict]) -> dict[str, tuple[list[str], list[str]]]:
 def comparisons(catalog: dict) -> dict[str, tuple[list[str], list[str]]]:
     """Return the text and the sources of each comparison and engine, under a readable name."""
     databases = catalog["databases"]
-    items = [(c["name"], item) for c in catalog["capabilities"] for item in c["comparisons"]]
+    items = [
+        (c["name"], item) for c in catalog["capabilities"] for item in c["comparisons"]
+    ]
     items += [("mysql", item) for item in databases["mysql"]["comparisons"]]
     found = {
-        f"{name} {'-'.join(item['clouds'])}": (item["differences"], item.get("sources", []))
+        f"{name} {'-'.join(item['clouds'])}": (
+            item["differences"],
+            item.get("sources", []),
+        )
         for name, item in items
     }
     for engine in databases["engines"]:
         if engine.get("difference"):
             source = engine.get("source")
-            found[f"engine {engine['id']}"] = ([engine["difference"]], [source] if source else [])
+            found[f"engine {engine['id']}"] = (
+                [engine["difference"]],
+                [source] if source else [],
+            )
     return found
 
 
@@ -72,7 +86,9 @@ def stated_numbers(text: str) -> set[str]:
     return numbers(" ".join(re.findall(r"(?<![\w.])\d[\d.,]*(?!\w)", text)))
 
 
-def mismatches(catalog: dict, evidence: dict, patterns: list[dict] | None = None) -> list[str]:
+def mismatches(
+    catalog: dict, evidence: dict, patterns: list[dict] | None = None
+) -> list[str]:
     """List comparisons that do not belong together with their evidence.
 
     The evidence repeats the text it proves, so a fact cannot change without its proof.
@@ -88,9 +104,13 @@ def mismatches(catalog: dict, evidence: dict, patterns: list[dict] | None = None
         if not claims:
             problems.append(f"{name}: no evidence")
         if proof["text"] != text:
-            problems.append(f"{name}: the text changed; check it again and update its evidence")
+            problems.append(
+                f"{name}: the text changed; check it again and update its evidence"
+            )
         if set(urls) != {claim["source"] for claim in claims}:
-            problems.append(f"{name}: the sources in the catalog and in the evidence differ")
+            problems.append(
+                f"{name}: the sources in the catalog and in the evidence differ"
+            )
         quoted = numbers(" ".join(claim["quote"] for claim in claims))
         for number in sorted(stated_numbers(" ".join(text)) - quoted):
             problems.append(f"{name}: no quote has the number {number}")
@@ -135,7 +155,9 @@ def read(url: str) -> str | None:
 
 def outdated(evidence: dict) -> list[str]:
     """List claims whose sentence is no longer on the page."""
-    urls = sorted({claim["source"] for proof in evidence.values() for claim in proof["claims"]})
+    urls = sorted(
+        {claim["source"] for proof in evidence.values() for claim in proof["claims"]}
+    )
     with ThreadPoolExecutor(max_workers=8) as pool:
         pages = dict(zip(urls, pool.map(read, urls), strict=True))
     problems = []
@@ -145,13 +167,17 @@ def outdated(evidence: dict) -> list[str]:
             if text is None:
                 problems.append(f"- {name}: this page did not open: {claim['source']}")
             elif plain(claim["quote"]) not in text:
-                problems.append(f'- {name}: "{claim["quote"]}" is no longer on {claim["source"]}')
+                problems.append(
+                    f'- {name}: "{claim["quote"]}" is no longer on {claim["source"]}'
+                )
     return list(dict.fromkeys(problems))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--online", action="store_true", help="also look for each sentence")
+    parser.add_argument(
+        "--online", action="store_true", help="also look for each sentence"
+    )
     online = parser.parse_args().online
     evidence = json.loads(EVIDENCE.read_text())
     problems = mismatches(

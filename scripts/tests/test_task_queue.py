@@ -22,8 +22,12 @@ OLD = NOW - timedelta(hours=2)
 PR = replace(GOOD, closes={5}, queued=True, database_id=700, pushed_at=OLD)
 
 
-def issue(number: int = 5, lane: str = "server", user: str = "owner", **changes: Any) -> dict:
-    labels = [{"name": n} for n in ("autopilot", f"lane:{lane}", *changes.pop("labels", ()))]
+def issue(
+    number: int = 5, lane: str = "server", user: str = "owner", **changes: Any
+) -> dict:
+    labels = [
+        {"name": n} for n in ("autopilot", f"lane:{lane}", *changes.pop("labels", ()))
+    ]
     body = changes.pop("body", "**Agent:** `bug-master`\n\nFix it.")
     return {
         "number": number,
@@ -37,7 +41,12 @@ def issue(number: int = 5, lane: str = "server", user: str = "owner", **changes:
 
 def note(task: str, at: datetime = OLD, user: str = BOT) -> dict:
     body = f"Started. <!-- task-queue {task} -->"
-    return {"id": 1, "body": body, "created_at": at.isoformat(), "user": {"login": user}}
+    return {
+        "id": 1,
+        "body": body,
+        "created_at": at.isoformat(),
+        "user": {"login": user},
+    }
 
 
 def task(state: str = "completed", identifier: str = "t1") -> dict:
@@ -66,7 +75,9 @@ class World:
         self.started: list[dict] = []
         conductor = Conductor("owner/repo", APP, state.get("dry_run", False), self.gh)
         monkeypatch.setattr(conductor, "pull_requests", lambda: self.pulls)
-        monkeypatch.setattr(conductor, "main_status", lambda: (state.get("main", "success"), "x"))
+        monkeypatch.setattr(
+            conductor, "main_status", lambda: (state.get("main", "success"), "x")
+        )
         self.queue = TaskQueue(conductor, self.agents, lambda: NOW)
 
     def gh(self, path: str, *args: str) -> Any:
@@ -119,8 +130,13 @@ def test_starts_the_lowest_issue_of_each_lane_with_its_agent(
     world = World(monkeypatch, issues=[issue(9), issue(5), web])
     world.run()
     assert [s["custom_agent"] for s in world.started] == ["bug-master", "fe-master"]
-    assert all(s["create_pull_request"] and s["base_ref"] == "main" for s in world.started)
-    assert "issue #5" in world.started[0]["prompt"] and "Fix it." in world.started[0]["prompt"]
+    assert all(
+        s["create_pull_request"] and s["base_ref"] == "main" for s in world.started
+    )
+    assert (
+        "issue #5" in world.started[0]["prompt"]
+        and "Fix it." in world.started[0]["prompt"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -152,7 +168,9 @@ def test_notes_from_strangers_are_ignored(monkeypatch: pytest.MonkeyPatch) -> No
     assert len(world.started) == 1
 
 
-def test_the_start_is_written_down_before_it_happens(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_start_is_written_down_before_it_happens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world = World(monkeypatch, refuse="agent tasks: timed out")
     world.run()
     assert "task-queue pending" in str(world.writes[0])
@@ -180,11 +198,34 @@ def test_a_refused_start_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None
 def test_sends_the_agent_back_to_the_same_branch(
     monkeypatch: pytest.MonkeyPatch, changes: dict, expected: str
 ) -> None:
-    world = World(monkeypatch, notes=[note("t1")], tasks=[task()], pulls=[replace(PR, **changes)])
+    world = World(
+        monkeypatch, notes=[note("t1")], tasks=[task()], pulls=[replace(PR, **changes)]
+    )
     world.run()
     assert [s["head_ref"] for s in world.started] == ["copilot/x"]
     assert "create_pull_request" not in world.started[0]
     assert expected in world.started[0]["prompt"]
+
+
+def test_a_task_that_needs_protected_files_keeps_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = [issue(body="Fix it. This changes protected files.")]
+    touched = replace(PR, files=["evals/new.json"])
+    state: dict[str, Any] = {"issues": asked, "notes": [note("t1")], "tasks": [task()]}
+
+    broken = World(
+        monkeypatch, **state, pulls=[replace(touched, mergeable="CONFLICTING")]
+    )
+    broken.run()
+    prompt = broken.started[0]["prompt"]
+    assert "keep them" in prompt
+    assert "Undo" not in prompt and "Protected files were changed" not in prompt
+
+    ready = World(monkeypatch, **state, pulls=[touched])
+    assert "needs you" in ready.run()
+    assert not ready.started
+    assert "needs-human" in str(ready.writes)
 
 
 @pytest.mark.parametrize(
@@ -196,8 +237,12 @@ def test_sends_the_agent_back_to_the_same_branch(
         {"reviewed_heads": set(), "pushed_at": NOW},
     ],
 )
-def test_leaves_a_pull_request_alone(monkeypatch: pytest.MonkeyPatch, changes: dict) -> None:
-    world = World(monkeypatch, notes=[note("t1")], tasks=[task()], pulls=[replace(PR, **changes)])
+def test_leaves_a_pull_request_alone(
+    monkeypatch: pytest.MonkeyPatch, changes: dict
+) -> None:
+    world = World(
+        monkeypatch, notes=[note("t1")], tasks=[task()], pulls=[replace(PR, **changes)]
+    )
     world.run()
     assert not world.started
 
@@ -215,12 +260,16 @@ def test_waits_for_another_session_on_the_same_branch(
     other = task("in_progress", "other")
     other["artifacts"] = [artifact]
     broken = replace(PR, mergeable="CONFLICTING")
-    world = World(monkeypatch, notes=[note("t1")], tasks=[task(), other], pulls=[broken])
+    world = World(
+        monkeypatch, notes=[note("t1")], tasks=[task(), other], pulls=[broken]
+    )
     world.run()
     assert not world.started
 
 
-def test_a_begun_issue_is_finished_before_an_older_one(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_begun_issue_is_finished_before_an_older_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     working = {"notes": [note("t1")], "tasks": [task("in_progress")]}
     world = World(monkeypatch, issues=[issue(3), issue(5)], **working)
     world.run()
@@ -233,13 +282,17 @@ def test_a_begun_issue_is_finished_before_an_older_one(monkeypatch: pytest.Monke
 
 
 @pytest.mark.parametrize("state", ["failed", "timed_out", "cancelled"])
-def test_a_session_that_broke_off_is_continued(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+def test_a_session_that_broke_off_is_continued(
+    monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
     world = World(monkeypatch, notes=[note("t1")], tasks=[task(state)], pulls=[PR])
     world.run()
     assert "ended before" in world.started[0]["prompt"]
 
 
-@pytest.mark.parametrize("changes", [{"mergeable": "CONFLICTING"}, {"files": ["infra/app.bicep"]}])
+@pytest.mark.parametrize(
+    "changes", [{"mergeable": "CONFLICTING"}, {"files": ["infra/app.bicep"]}]
+)
 def test_does_not_wait_for_checks_that_never_start(
     monkeypatch: pytest.MonkeyPatch, changes: dict
 ) -> None:
@@ -296,19 +349,28 @@ def test_links_the_pull_request_to_its_issue(monkeypatch: pytest.MonkeyPatch) ->
         ({"replies": [("copilot-swe-agent",), ("owner", "User")]}, False),
         ({"replies": [("copilot-swe-agent", "User")]}, False),
         ({"isResolved": True}, False),
-        ({"replies": [("copilot-swe-agent",), ("copilot-pull-request-reviewer",)]}, False),
+        (
+            {"replies": [("copilot-swe-agent",), ("copilot-pull-request-reviewer",)]},
+            False,
+        ),
         ({"replies": [("copilot-swe-agent",)] * 99}, False),
     ],
 )
 def test_which_comments_are_settled(changes: dict, settled: bool) -> None:
     assert may_resolve(thread(**changes), "abc") is settled
-    assert not may_resolve(thread(**changes), "older"), "nobody has reviewed a newer commit"
+    assert not may_resolve(thread(**changes), "older"), (
+        "nobody has reviewed a newer commit"
+    )
 
 
 def test_settled_comments_are_closed_and_open_ones_go_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    state = {"notes": [note("t1")], "tasks": [task()], "pulls": [replace(PR, open_threads=True)]}
+    state = {
+        "notes": [note("t1")],
+        "tasks": [task()],
+        "pulls": [replace(PR, open_threads=True)],
+    }
     world = World(monkeypatch, **state, threads=[thread()])
     assert "resolveReviewThread" in world.run()
     assert not world.started
@@ -331,7 +393,9 @@ def test_a_refused_token_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "The queue has stopped" in str(world.writes)
 
 
-def test_the_token_is_sent_only_to_the_tasks_api(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_token_is_sent_only_to_the_tasks_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     source = Path(task_queue.__file__).read_text()
     assert len(re.findall("AGENT_TASKS_TOKEN", source)) == 1
     seen = []
@@ -348,7 +412,9 @@ def test_the_token_is_sent_only_to_the_tasks_api(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("REPO", "owner/repo")
     monkeypatch.setenv("AGENT_TASKS_TOKEN", "secret")
     monkeypatch.setattr(
-        task_queue.urllib.request, "urlopen", lambda r, timeout: seen.append(r) or Response()
+        task_queue.urllib.request,
+        "urlopen",
+        lambda r, timeout: seen.append(r) or Response(),
     )
     assert task_queue.agents_api("POST", "tasks", {"prompt": "x"}) == {"id": "t"}
     assert seen[0].full_url == "https://api.github.com/agents/repos/owner/repo/tasks"

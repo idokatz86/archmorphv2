@@ -54,7 +54,7 @@ A person must approve changes to these, because they decide what counts as passi
 
 `.github/`, `AGENTS.md`, `scripts/`, `evals/`, `infra/`, and the test, type and lint settings. The full list is in [CODEOWNERS](.github/CODEOWNERS).
 
-If your task needs a change there, say so in the pull request and keep it separate from product code. Never weaken or skip a check to make it pass.
+If your task needs a change there, say so in the pull request and keep it separate from product code. When the issue says that it changes protected files, make the change and leave it in: protected means that the owner merges it, not that it is forbidden. Never weaken or skip a check to make it pass.
 
 ## Pull requests
 

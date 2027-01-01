@@ -5,17 +5,30 @@ When anything is unclear it reports nothing. The missing check then blocks the m
 
 import os
 
-from merge_conductor import CODEOWNERS, Gh, changed_files, gh, is_protected, protected_paths
+from merge_conductor import (
+    CODEOWNERS,
+    Gh,
+    changed_files,
+    gh,
+    is_protected,
+    protected_paths,
+)
 
 
-def check(call: Gh, repo: str, sha: str, protected: list[str]) -> tuple[str, str] | None:
+def check(
+    call: Gh, repo: str, sha: str, protected: list[str]
+) -> tuple[str, str] | None:
     """Return the status for this commit, or None when it is not safe to report one."""
-    pages = call(f"repos/{repo}/commits/{sha}/pulls?per_page=100", "--paginate", "--slurp")
+    pages = call(
+        f"repos/{repo}/commits/{sha}/pulls?per_page=100", "--paginate", "--slurp"
+    )
     pulls = [
         pull["number"]
         for page in pages
         for pull in page
-        if pull["state"] == "open" and pull["head"]["sha"] == sha and pull["base"]["ref"] == "main"
+        if pull["state"] == "open"
+        and pull["head"]["sha"] == sha
+        and pull["base"]["ref"] == "main"
     ]
     files = [file for number in pulls for file in changed_files(call, repo, number)]
     # A push or retarget during the check would make the list describe something else.
@@ -34,7 +47,9 @@ def main() -> None:
     repo, sha = os.environ["REPO"], os.environ["SHA"]
     result = check(gh, repo, sha, protected_paths(CODEOWNERS.read_text()))
     if not result:
-        print("not reporting: no stable open pull request to main has this commit as its head")
+        print(
+            "not reporting: no stable open pull request to main has this commit as its head"
+        )
         return
     state, text = result
     print(state, text)

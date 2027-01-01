@@ -14,7 +14,9 @@ def pull(number: int, base: str = "main", sha: str = "abc") -> dict[str, Any]:
     return {"number": number, "state": "open", "head": head, "base": {"ref": base}}
 
 
-def run(pages: list[Any], files: dict[int, str], later: dict[str, Any] | None = None) -> Any:
+def run(
+    pages: list[Any], files: dict[int, str], later: dict[str, Any] | None = None
+) -> Any:
     def call(path: str, *_: str) -> Any:
         if "/commits/" in path:
             return pages
@@ -37,10 +39,14 @@ def run(pages: list[Any], files: dict[int, str], later: dict[str, Any] | None = 
         ([[]], {}, None),
     ],
 )
-def test_status_for_a_commit(pages: list[Any], files: dict[int, str], expected: str | None) -> None:
+def test_status_for_a_commit(
+    pages: list[Any], files: dict[int, str], expected: str | None
+) -> None:
     assert run(pages, files) == expected
 
 
 @pytest.mark.parametrize("later", [pull(1, sha="new"), pull(1, base="other")])
-def test_no_status_when_the_pull_request_changes_during_the_check(later: dict[str, Any]) -> None:
+def test_no_status_when_the_pull_request_changes_during_the_check(
+    later: dict[str, Any],
+) -> None:
     assert run([[pull(1)]], {1: "server/a.py"}, later) is None
