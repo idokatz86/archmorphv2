@@ -1,4 +1,12 @@
-import { ChevronLeft, ChevronRight, FlaskConical, Gauge, ShieldAlert, Unplug } from "lucide-react";
+import {
+  BadgeCheck,
+  ChevronLeft,
+  ChevronRight,
+  FlaskConical,
+  Gauge,
+  ShieldAlert,
+  Unplug,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   type Answer,
@@ -16,7 +24,7 @@ import { type Catalog, type GraphData, type GraphNode, PartProduct } from "./gra
 import { RequestMessage, type RequestState } from "./StudioSteps";
 
 export type { Answer, Question } from "./answers";
-export type TestStage = "choose" | "pick" | "result";
+export type TestStage = "choose" | "promises" | "pick" | "result";
 
 const choices = [
   {
@@ -169,6 +177,7 @@ export function StressStep({
   stage,
   question,
   onChoose,
+  onPromises,
   onBack,
   multiplier,
   onMultiplier,
@@ -186,6 +195,8 @@ export function StressStep({
   stage: TestStage;
   question: Question;
   onChoose: (value: Question) => void;
+  /** Opens what must always be true. */
+  onPromises: () => void;
   onBack: () => void;
   multiplier: string;
   onMultiplier: (value: string) => void;
@@ -225,6 +236,21 @@ export function StressStep({
           What do you want to know?
         </h3>
         {!graph?.nodes.length && <p>Show your system first. It has no parts yet.</p>}
+        <button
+          type="button"
+          className="choice-card"
+          disabled={!graph?.nodes.length}
+          onClick={onPromises}
+        >
+          <span className="choice-tile tile-accent">
+            <BadgeCheck size={22} aria-hidden="true" />
+          </span>
+          <span className="choice-copy">
+            <b>Promises</b>
+            <small>Say what must always be true, and see if it is</small>
+          </span>
+          <ChevronRight className="choice-end" size={20} aria-hidden="true" />
+        </button>
         {choices.map((item) => (
           <button
             key={item.question}
