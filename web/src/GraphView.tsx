@@ -29,7 +29,7 @@ import { CorrectLinks, type LinkChange } from "./CorrectLinks";
 import { CorrectPart } from "./CorrectPart";
 import "./GraphView.css";
 import "@xyflow/react/dist/style.css";
-import { type AreaBox, hasAreas, layoutAreas, routeAreas } from "./areas";
+import { type AreaBox, arrowSize, hasAreas, layoutAreas, routeAreas } from "./areas";
 import {
   type CapabilityKind,
   type Catalog,
@@ -424,7 +424,8 @@ function GraphCanvas({
   edges,
   areas,
   onSelect,
-  onHover,
+  onPoint,
+  onFocusPart,
   vertical,
   focusPath,
   onDraw,
@@ -433,8 +434,10 @@ function GraphCanvas({
   edges: (BuiltInEdge | RoutedEdge)[];
   areas: AreaBox[];
   onSelect: (id: string | null) => void;
-  /** The part under the pointer or with the focus, if any. */
-  onHover: (id: string | null) => void;
+  /** The part under the pointer, if any. */
+  onPoint: (id: string | null) => void;
+  /** The part with the keyboard focus, if any. */
+  onFocusPart: (id: string | null) => void;
   vertical: boolean;
   focusPath?: string[] | null;
   /** When set, a link can be drawn from one part to another. */
@@ -600,20 +603,20 @@ function GraphCanvas({
         aria-label="Your system"
         onKeyDown={onKeyDown}
         onFocus={(event) =>
-          onHover(
+          onFocusPart(
             (event.target as HTMLElement).closest(".react-flow__node")?.getAttribute("data-id") ??
               null,
           )
         }
-        onBlur={() => onHover(null)}
+        onBlur={() => onFocusPart(null)}
       >
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          onNodeMouseEnter={(_event, node) => onHover(node.id)}
-          onNodeMouseLeave={() => onHover(null)}
+          onNodeMouseEnter={(_event, node) => onPoint(node.id)}
+          onNodeMouseLeave={() => onPoint(null)}
           nodesFocusable
           ariaLabelConfig={ariaLabels}
           nodesDraggable={false}
@@ -765,7 +768,8 @@ export function GraphView({
   onCorrectLink?: LinkChange;
 }) {
   const [correcting, setCorrecting] = useState<string | null>(null);
-  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [pointId, setPointId] = useState<string | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [drawn, setDrawn] = useState<{ source: string; target: string } | null>(null);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -978,7 +982,8 @@ export function GraphView({
   const quiet = !!paths || !!focusPath;
   // In areas, the lines of the part under the pointer or with the focus stand out, otherwise
   // those of the open part.
-  const shownId = layout.areas.length && hoverId && visibleIds.has(hoverId) ? hoverId : openId;
+  const hoverId = [pointId, focusId].find((id) => id && visibleIds.has(id));
+  const shownId = layout.areas.length && hoverId ? hoverId : openId;
   // In areas, "runs in" is mostly clear from the picture. Its lines appear with the shown part.
   const drawnConnections = layout.areas.length
     ? visibleConnections
@@ -1021,9 +1026,10 @@ export function GraphView({
       markerEnd: {
         type: MarkerType.ArrowClosed,
         color,
-        // Smaller in areas, so that arrows into one side of a card stay apart.
-        width: layout.areas.length ? 14 : 20,
-        height: layout.areas.length ? 14 : 20,
+        // In areas, a fixed size that the routes leave room for.
+        ...(layout.areas.length
+          ? { width: arrowSize, height: arrowSize, markerUnits: "userSpaceOnUse" }
+          : { width: 20, height: 20 }),
       },
       className: hot.has(connection.id) ? `edge-hot edge-${hot.get(connection.id)}` : undefined,
       style: {
@@ -1355,7 +1361,8 @@ export function GraphView({
             edges={flowEdges}
             areas={layout.areas}
             onSelect={selectNode}
-            onHover={setHoverId}
+            onPoint={setPointId}
+            onFocusPart={setFocusId}
             vertical={vertical}
             focusPath={focusPath?.path}
             onDraw={

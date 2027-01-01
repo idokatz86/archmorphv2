@@ -761,6 +761,12 @@ test("in areas, lines follow routes and those of a hovered or focused part stand
   fireEvent.focus(web);
   await waitFor(() => expect(opacity("web-api")).toBeUndefined());
   expect(opacity("api-db")).toBe(0.25);
+  // The pointer passing over another part does not take the focused part's lines away.
+  fireEvent.mouseEnter(db);
+  await waitFor(() => expect(opacity("api-db")).toBeUndefined());
+  fireEvent.mouseLeave(db);
+  await waitFor(() => expect(opacity("web-api")).toBeUndefined());
+  expect(opacity("api-db")).toBe(0.25);
   fireEvent.blur(web);
   await waitFor(() => expect(opacity("api-db")).toBe(0.5));
 });

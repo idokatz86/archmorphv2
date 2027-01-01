@@ -1,5 +1,13 @@
 import { expect, test } from "vitest";
-import { hasAreas, layoutAreas, nameBox, otherArea, routeAreas } from "./areas";
+import {
+  arrowHalf,
+  arrowLength,
+  hasAreas,
+  layoutAreas,
+  nameBox,
+  otherArea,
+  routeAreas,
+} from "./areas";
 import type { GraphConnection, GraphNode } from "./graph";
 
 const card = { width: 200, height: 70 };
@@ -162,11 +170,42 @@ test.each([
             expect(Math.abs(one.a[across] - other.a[across])).toBeGreaterThanOrEqual(gap);
         }
 
-      // Arrows of different lines never touch.
-      const ends = lines.map(({ id }) => routes.get(id)?.at(-1) ?? { x: 0, y: 0 });
-      for (const [place, a] of ends.entries())
-        for (const b of ends.slice(place + 1))
-          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(gap);
+      // An arrow is drawn at the end of the last segment. It fits on that segment before any
+      // turn, and neither another arrow nor another line (2 px wide) touches it.
+      type Box = { left: number; right: number; top: number; bottom: number };
+      const arrows = lines.map(({ id }) => {
+        const points = routes.get(id) ?? [];
+        const end = points.at(-1) ?? { x: 0, y: 0 };
+        const before = points.at(-2) ?? end;
+        expect(Math.hypot(end.x - before.x, end.y - before.y)).toBeGreaterThanOrEqual(
+          arrowLength + 2,
+        );
+        const dx = Math.sign(end.x - before.x);
+        const dy = Math.sign(end.y - before.y);
+        const back = { x: end.x - dx * arrowLength, y: end.y - dy * arrowLength };
+        return {
+          line: id,
+          left: Math.min(end.x, back.x) - (dy ? arrowHalf : 0),
+          right: Math.max(end.x, back.x) + (dy ? arrowHalf : 0),
+          top: Math.min(end.y, back.y) - (dx ? arrowHalf : 0),
+          bottom: Math.max(end.y, back.y) + (dx ? arrowHalf : 0),
+        };
+      });
+      const touch = (a: Box, b: Box) =>
+        a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom;
+      for (const [place, arrow] of arrows.entries()) {
+        for (const other of arrows.slice(place + 1)) expect(touch(arrow, other)).toBe(false);
+        for (const { line, a, b } of segments)
+          if (line !== arrow.line)
+            expect(
+              touch(arrow, {
+                left: Math.min(a.x, b.x) - 1,
+                right: Math.max(a.x, b.x) + 1,
+                top: Math.min(a.y, b.y) - 1,
+                bottom: Math.max(a.y, b.y) + 1,
+              }),
+            ).toBe(false);
+      }
     }
   },
 );

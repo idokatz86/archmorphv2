@@ -124,9 +124,24 @@ type Rect = { x: number; y: number; width: number; height: number };
 // Lines in a gap run at least this far apart, and keep `clearance` from cards and names.
 const laneGap = 6.5;
 const clearance = 3;
-const portInset = 10;
+const portInset = 4;
 const turnCost = 24;
 const outside = 48;
+// The overflow ring holds at most this many lanes on each side, and no grid has more points.
+const ringLanes = 64;
+const maxPoints = 400_000;
+
+/**
+ * The arrow at the end of a line, in pixels: its marker size, length and half height. An arrow
+ * is drawn with `markerUnits: "userSpaceOnUse"`, so its size does not change with the line.
+ */
+export const arrowSize = 16;
+export const arrowLength = (arrowSize * 5.5) / 20;
+export const arrowHalf = (arrowSize * 4.5) / 20;
+// Lines run straight this far from the side of a card, so an arrow ends before a turn.
+const reach = arrowLength + 2;
+// Around an arrow, no other line starts or ends this close on the same side of a card.
+const arrowRoom = 2 * arrowHalf + 2;
 
 /** The top of an area where its name is written. Lines keep out of it. */
 export function nameBox(box: AreaBox): Rect {
@@ -163,7 +178,8 @@ export function routeAreas(
   card: { width: number; height: number },
 ): Map<string, Point[]> {
   // Room around the picture is used only when the gaps are full: then there is a lane there for
-  // each line.
+  // each line, up to `ringLanes`. A line that still finds no free lane gets no route, and is
+  // drawn as an ordinary line rather than on top of another.
   return (
     routeWithin(positions, boxes, connections, card, outside, false) ??
     (routeWithin(
@@ -171,7 +187,7 @@ export function routeAreas(
       boxes,
       connections,
       card,
-      outside + laneGap * connections.length,
+      outside + laneGap * Math.min(connections.length, ringLanes),
       true,
     ) as Map<string, Point[]>)
   );
@@ -214,6 +230,8 @@ function routeWithin(
   );
   const width = xs.length;
   const size = width * ys.length;
+  // A picture too large to route in time and memory keeps ordinary lines.
+  if (size > maxPoints) return last ? routes : null;
   const column = new Map(xs.map((x, place) => [x, place]));
   const range = (values: number[], from: number, to: number) => {
     let first = 0;
@@ -228,6 +246,18 @@ function routeWithin(
     const [i0, i1] = range(xs, rect.x - clearance, rect.x + rect.width + clearance);
     const [j0, j1] = range(ys, rect.y - clearance, rect.y + rect.height + clearance);
     for (let j = j0; j < j1; j += 1) for (let i = i0; i < i1; i += 1) blocked[j * width + i] = 1;
+  }
+  // Beside the left and right sides of a card, lines run only across, into or out of the card.
+  const near = new Uint8Array(size);
+  for (const rect of cards) {
+    const [j0, j1] = range(ys, rect.y - clearance, rect.y + rect.height + clearance);
+    for (const [from, to] of [
+      [rect.x - reach, rect.x],
+      [rect.x + rect.width, rect.x + rect.width + reach],
+    ] as const) {
+      const [i0, i1] = range(xs, from - 0.5, to + 0.5);
+      for (let j = j0; j < j1; j += 1) for (let i = i0; i < i1; i += 1) near[j * width + i] = 1;
+    }
   }
   // A port is a point on the left or right side of a card where one line starts or ends.
   // `side` is -1 on the left and 1 on the right: the way out of the card.
@@ -268,12 +298,29 @@ function routeWithin(
   owner.forEach((place, node) => {
     if (place >= 0) ports[place]?.push(node);
   });
+  // The ports on the same side of a card that are too close to an arrow at a port.
+  const crowding = (node: number) => {
+    const found: number[] = [];
+    for (const step of [-width, width])
+      for (
+        let other = node + step;
+        other >= 0 &&
+        other < size &&
+        owner[other] === owner[node] &&
+        Math.abs((nodeY[other] as number) - (nodeY[node] as number)) < arrowRoom;
+        other += step
+      )
+        found.push(other);
+    return found;
+  };
+  // A port next to an arrow takes no other line.
+  const reserved = new Uint8Array(size);
   const cost = new Float64Array(2 * size);
   const previous = new Int32Array(2 * size);
   const seen = new Int32Array(2 * size);
   const closed = new Int32Array(2 * size);
   let stamp = 0;
-  const search = (from: number, to: number, strict: boolean): number[] | null => {
+  const search = (from: number, to: number): number[] | null => {
     const goal = cards[to] as Rect;
     const middle = (node: number, rect: Rect) =>
       Math.abs((nodeY[node] as number) - (rect.y + rect.height / 2)) / 2;
@@ -328,7 +375,7 @@ function routeWithin(
       return state;
     };
     for (const node of ports[from] ?? []) {
-      if (strict && used[0][node]) continue;
+      if (used[0][node] || reserved[node]) continue;
       const value = middle(node, cards[from] as Rect);
       seen[2 * node] = stamp;
       cost[2 * node] = value;
@@ -357,9 +404,11 @@ function routeWithin(
         if (next < 0 || next >= size) continue;
         const arrive = owner[next] === to && way === 0 && step === -(side[next] as number);
         if (!arrive && (blocked[next] || owner[next] !== -1)) continue;
-        if (strict && used[way][next]) continue;
+        if (way === 1 && (near[node] || near[next])) continue;
+        if (used[way][next]) continue;
+        if (arrive && (reserved[next] || crowding(next).some((other) => used[0][other]))) continue;
         const turn = !start && direction !== way;
-        if (turn && strict && (used[0][node] || used[1][node])) continue;
+        if (turn && (used[0][node] || used[1][node])) continue;
         const value =
           spent +
           Math.abs((nodeX[next] as number) - (nodeX[node] as number)) +
@@ -396,9 +445,10 @@ function routeWithin(
     })
     .sort((a, b) => a.length - b.length);
   for (const { connection, from, to } of order) {
-    const path = search(from, to, true) ?? (last ? search(from, to, false) : null);
+    const path = search(from, to);
     if (!path && !last) return null;
     if (!path) continue;
+    for (const other of crowding(path.at(-1) as number)) reserved[other] = 1;
     path.forEach((node, place) => {
       const before = path[place - 1];
       const after = path[place + 1];
