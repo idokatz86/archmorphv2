@@ -1,9 +1,10 @@
 """Check the designs that the real model makes from wishes. It costs money, so CI does not run it.
 
 In server/, after `az login`, with ARCHMORPH_MODEL_ENDPOINT set:
-uv run python ../evals/design/run.py [wish ...]
+uv run python ../evals/design/run.py [--exam] [case ...]
 """
 
+import argparse
 import json
 import re
 import sys
@@ -11,9 +12,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from archmorph.app import create_app
-from archmorph.catalog import catalog
 from fastapi.testclient import TestClient
+
+from archmorph.catalog import catalog
 
 HERE = Path(__file__).resolve().parent
 KNOWN = {
@@ -56,7 +57,15 @@ def lost(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
 
 
 def main() -> int:
-    cases = json.loads((HERE / "wishes.json").read_text())
+    parser = argparse.ArgumentParser(description="Check designs from the live model.")
+    parser.add_argument("--exam", action="store_true", help="use the held-out exam")
+    parser.add_argument("names", nargs="*", metavar="case", help="case names (default: all)")
+    args = parser.parse_args()
+    source = "exam.json" if args.exam else "wishes.json"
+    cases = json.loads((HERE / source).read_text(encoding="utf-8"))
+    unknown = set(args.names) - cases.keys()
+    if unknown:
+        parser.error(f"unknown cases in {source}: {', '.join(sorted(unknown))}")
     wanted = {
         kind
         for case in cases.values()
@@ -66,9 +75,12 @@ def main() -> int:
     }
     if wanted - KNOWN:
         print(f"Types that no design may use: {sorted(wanted - KNOWN)}")
+
+    from archmorph.app import create_app
+
     client = TestClient(create_app())
     good = runs = 0
-    for name in sys.argv[1:] or cases:
+    for name in args.names or cases:
         case = cases[name]
         text, design = case["text"], None
         for step in (None, *case.get("changes", [])):
