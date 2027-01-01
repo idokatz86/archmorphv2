@@ -1,9 +1,11 @@
 import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from threading import Barrier, Lock
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import anyio
@@ -16,18 +18,20 @@ from mcp.types import TextContent
 from archmorph import model_usage, models
 from archmorph.app import create_app
 from archmorph.mcp_server import server
-from archmorph.model_usage import DailyUsage, LimitReached, Usage, UsageUnavailable
+from archmorph.model_usage import DailyUsage, Usage
 
 NOW = datetime(2026, 12, 31, 23, 59, 42, 500000, tzinfo=UTC)
 LIMIT_MESSAGE = (
     "The AI limit for today is used up. It starts again at midnight UTC. "
     "Reading Terraform and all tests still work."
 )
-RESERVED = 100
+PROMPT = "private model input"
+RESERVED = models._reservation_tokens(models.ROLES["capture"], PROMPT, [], {})
 
 
 class Blobs:
     now = NOW
+    advance_on_write: datetime | None = None
     denied_write = False
     denied_update = False
     race: Barrier | None = None
@@ -54,6 +58,9 @@ class Blobs:
                 assert body is not None
                 self.version += 1
                 self.data[day] = (f'"v{self.version}"', body)
+                if self.advance_on_write is not None:
+                    self.now = self.advance_on_write
+                    self.advance_on_write = None
                 return 201, None, None, b""
             assert method == "GET"
         if etag is None:
@@ -70,6 +77,7 @@ class Blobs:
 def blobs(monkeypatch: pytest.MonkeyPatch) -> Blobs:
     blobs = Blobs()
     monkeypatch.setenv("ARCHMORPH_USAGE_BLOB", "https://example.blob.core.windows.net/usage/daily")
+    monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", str(RESERVED))
     monkeypatch.setattr(
         model_usage, "datetime", SimpleNamespace(now=lambda _: blobs.now, combine=datetime.combine)
     )
@@ -78,110 +86,169 @@ def blobs(monkeypatch: pytest.MonkeyPatch) -> Blobs:
 
 
 @pytest.fixture
-def budget(blobs: Blobs, monkeypatch: pytest.MonkeyPatch) -> DailyUsage:
-    monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", str(RESERVED))
-    configured = DailyUsage.configured()
-    assert configured is not None
-    return configured
+def model(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    monkeypatch.setenv("ARCHMORPH_MODEL_ENDPOINT", "https://example.test")
+    monkeypatch.setattr(models, "token_provider", lambda: lambda: "test")
+    state = SimpleNamespace(calls=0, retries=[], on_call=lambda: None, error=None)
+
+    class Model:
+        def __init__(self, **kwargs: Any) -> None:
+            state.retries.append(kwargs["max_retries"])
+            self.responses = self
+
+        def __enter__(self) -> Model:
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            pass
+
+        def create(self, **_: Any) -> SimpleNamespace:
+            state.calls += 1
+            state.on_call()
+            if state.error is not None:
+                raise state.error
+            return SimpleNamespace(
+                usage=SimpleNamespace(input_tokens=42, output_tokens=7),
+                status="completed",
+                output=[],
+                output_text="ok",
+            )
+
+    monkeypatch.setattr(models, "OpenAI", Model)
+    return state
 
 
-def test_exact_reservation_fits_and_actual_usage_is_saved(blobs: Blobs, budget: DailyUsage) -> None:
-    day, reserved = budget.reserve(RESERVED)
-    assert (day, reserved) == (NOW.date(), Usage(1, RESERVED))
-    assert budget.reconcile(day, RESERVED, 49) == blobs.usage() == Usage(1, 49)
-    with pytest.raises(LimitReached) as error:
-        budget.reserve(RESERVED)
-    assert error.value.retry_after == 18
+def read() -> str:
+    return models.read("capture", PROMPT, [], {})
+
+
+@pytest.mark.parametrize("role", ["capture", "design"])
+def test_exact_reservation_fits_and_actual_usage_is_saved(
+    role: str,
+    monkeypatch: pytest.MonkeyPatch,
+    blobs: Blobs,
+    model: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    reserved = models._reservation_tokens(models.ROLES[role], PROMPT, [], {})
+    monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", str(reserved))
+
+    def check_reservation() -> None:
+        assert blobs.usage() == Usage(1, reserved)
+
+    model.on_call = check_reservation
+    with caplog.at_level(logging.INFO):
+        assert models.read(role, PROMPT, [], {}) == "ok"
     assert blobs.usage() == Usage(1, 49)
+    assert "calls=1 tokens=49" in caplog.text
+    assert PROMPT not in caplog.text
+    assert model.retries == [0]
+    with pytest.raises(models.ModelError, match=LIMIT_MESSAGE) as error:
+        models.read(role, PROMPT, [], {})
+    assert error.value.status == 429
+    assert error.value.retry_after == 18
+    assert model.calls == 1
 
 
 def test_under_limit_reuses_released_capacity(
-    monkeypatch: pytest.MonkeyPatch, blobs: Blobs
+    monkeypatch: pytest.MonkeyPatch, blobs: Blobs, model: SimpleNamespace
 ) -> None:
     monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", str(RESERVED + 50))
-    budget = DailyUsage.configured()
-    assert budget is not None
-    for _ in range(2):
-        day, _ = budget.reserve(RESERVED)
-        budget.reconcile(day, RESERVED, 49)
+    assert read() == read() == "ok"
     assert blobs.usage() == Usage(2, 98)
+    assert model.calls == 2
 
 
-def test_in_flight_call_settles_against_its_original_day(blobs: Blobs, budget: DailyUsage) -> None:
-    day, _ = budget.reserve(RESERVED)
-    blobs.now = datetime(2027, 1, 1, tzinfo=UTC)
-    budget.reconcile(day, RESERVED, 49)
-    next_day, _ = budget.reserve(RESERVED)
-    assert next_day == blobs.now.date()
-    budget.reconcile(next_day, RESERVED, 49)
+def test_in_flight_call_settles_against_its_original_day(
+    blobs: Blobs, model: SimpleNamespace
+) -> None:
+    def cross_midnight() -> None:
+        assert blobs.usage() == Usage(1, RESERVED)
+        blobs.now = datetime(2027, 1, 1, tzinfo=UTC)
+
+    model.on_call = cross_midnight
+    assert read() == "ok"
+    model.on_call = lambda: None
+    assert read() == "ok"
     assert blobs.usage(NOW.date()) == blobs.usage(blobs.now.date()) == Usage(1, 49)
+    assert model.calls == 2
 
 
 def test_midnight_during_reservation_charges_the_new_day(
-    monkeypatch: pytest.MonkeyPatch, blobs: Blobs, budget: DailyUsage
+    blobs: Blobs, model: SimpleNamespace
 ) -> None:
-    original_save = DailyUsage._save
     midnight = datetime(2027, 1, 1, tzinfo=UTC)
+    blobs.advance_on_write = midnight
 
-    def save(budget: DailyUsage, day: date, usage: Usage, etag: str | None) -> bool:
-        saved = original_save(budget, day, usage, etag)
-        blobs.now = midnight
-        return saved
+    def check_new_day() -> None:
+        assert blobs.usage(NOW.date()) == Usage(0, 0)
+        assert blobs.usage(midnight.date()) == Usage(1, RESERVED)
 
-    monkeypatch.setattr(DailyUsage, "_save", save)
-    day, _ = budget.reserve(RESERVED)
-    assert day == midnight.date()
-    budget.reconcile(day, RESERVED, 49)
+    model.on_call = check_new_day
+    assert read() == "ok"
     assert blobs.usage(NOW.date()) == Usage(0, 0)
     assert blobs.usage(midnight.date()) == Usage(1, 49)
+    assert model.calls == 1
 
 
-def test_concurrent_calls_cannot_both_reserve(blobs: Blobs, budget: DailyUsage) -> None:
+def test_concurrent_calls_cannot_both_reserve(blobs: Blobs, model: SimpleNamespace) -> None:
     blobs.race = Barrier(2)
 
-    def attempt() -> bool:
+    def attempt() -> int:
         try:
-            day, _ = budget.reserve(RESERVED)
-        except LimitReached:
-            return False
-        budget.reconcile(day, RESERVED, 49)
-        return True
+            read()
+        except models.ModelError as exc:
+            return exc.status
+        return 200
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        assert sorted(pool.map(lambda _: attempt(), range(2))) == [False, True]
+        assert sorted(pool.map(lambda _: attempt(), range(2))) == [200, 429]
+    assert model.calls == 1
     assert blobs.conflicts == 1
     assert blobs.usage() == Usage(1, 49)
 
 
-def test_unreconciled_reservation_keeps_its_charge(blobs: Blobs, budget: DailyUsage) -> None:
-    budget.reserve(RESERVED)
-    with pytest.raises(LimitReached):
-        budget.reserve(RESERVED)
+def test_failed_call_keeps_reservation_when_usage_is_unknown(
+    blobs: Blobs, model: SimpleNamespace
+) -> None:
+    model.error = TimeoutError()
+    with pytest.raises(models.ModelError, match="reading service is unavailable"):
+        read()
     assert blobs.usage() == Usage(1, RESERVED)
+    with pytest.raises(models.ModelError, match=LIMIT_MESSAGE):
+        read()
+    assert model.calls == 1
 
 
-def test_unavailable_storage_prevents_reservation(blobs: Blobs, budget: DailyUsage) -> None:
+def test_unavailable_storage_prevents_paid_call(blobs: Blobs, model: SimpleNamespace) -> None:
     blobs.denied_write = True
-    with pytest.raises(UsageUnavailable):
-        budget.reserve(RESERVED)
+    with pytest.raises(models.ModelError, match="The AI limit could not be checked"):
+        read()
+    assert model.calls == 0
     assert not blobs.data
 
 
-def test_unavailable_reconciliation_preserves_the_charge(blobs: Blobs, budget: DailyUsage) -> None:
-    day, _ = budget.reserve(RESERVED)
+def test_unavailable_reconciliation_preserves_the_charge(
+    blobs: Blobs, model: SimpleNamespace
+) -> None:
     blobs.denied_update = True
-    with pytest.raises(UsageUnavailable):
-        budget.reconcile(day, RESERVED, 49)
+    with pytest.raises(models.ModelError, match="The AI limit could not be checked"):
+        read()
+    assert model.calls == 1
     assert blobs.usage() == Usage(1, RESERVED)
 
 
-def test_no_address_disables_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ARCHMORPH_USAGE_BLOB", raising=False)
-    assert DailyUsage.configured() is None
+def test_no_address_bypasses_budget(
+    monkeypatch: pytest.MonkeyPatch, blobs: Blobs, model: SimpleNamespace
+) -> None:
+    monkeypatch.delenv("ARCHMORPH_USAGE_BLOB")
+    assert read() == "ok"
+    assert model.retries == [1]
+    assert not blobs.data
 
 
 def test_storage_uses_managed_identity_and_fails_closed_on_network_error(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, model: SimpleNamespace
 ) -> None:
     monkeypatch.setenv("ARCHMORPH_USAGE_BLOB", "https://example.blob.core.windows.net/usage/daily")
     monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", str(RESERVED))
@@ -207,28 +274,25 @@ def test_storage_uses_managed_identity_and_fails_closed_on_network_error(
             pass
 
     monkeypatch.setattr(model_usage, "HTTPSConnection", Offline)
-    budget = DailyUsage.configured()
-    assert budget is not None
-    day = datetime.now(UTC).date()
-    with pytest.raises(UsageUnavailable):
-        budget._load(day)
+    with pytest.raises(models.ModelError, match="The AI limit could not be checked"):
+        read()
     assert calls == [
         ("example.blob.core.windows.net", 5),
         "https://storage.azure.com/.default",
-        ("GET", f"/usage/daily-{day}.json", "Bearer " + placeholder),
+        ("GET", f"/usage/daily-{datetime.now(UTC).date()}.json", "Bearer " + placeholder),
     ]
+    assert model.calls == 0
 
 
-def test_limit_message_across_channels(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_limit_message_across_channels(
+    monkeypatch: pytest.MonkeyPatch, blobs: Blobs, model: SimpleNamespace
+) -> None:
     from a2a.client import A2ACardResolver, ClientConfig, create_client
     from a2a.types import Message, Part, Role, SendMessageRequest, TaskState
     from google.protobuf.json_format import MessageToDict, ParseDict  # type: ignore[import-untyped]
     from google.protobuf.struct_pb2 import Value  # type: ignore[import-untyped]
 
-    def raise_limit(*args: object) -> str:
-        raise models.ModelError(LIMIT_MESSAGE, retry_after=18, status=429)
-
-    monkeypatch.setattr(models, "read", raise_limit)
+    monkeypatch.setenv("ARCHMORPH_DAILY_TOKENS", "1")
     app = create_app()
     data = {"text": "An application."}
     with TestClient(app) as rest:
@@ -273,3 +337,4 @@ def test_limit_message_across_channels(monkeypatch: pytest.MonkeyPatch) -> None:
             assert MessageToDict(task.artifacts[0].parts[0].data)["error"] == LIMIT_MESSAGE
 
     anyio.run(exercise)
+    assert model.calls == 0
