@@ -89,6 +89,7 @@ Identity and permissions have no kind yet. They need an analysis of their own. U
 | `server/src/archmorph/` | API and operations |
 | `web/src/` | Web app |
 | `evals/cases/`, `evals/answers/`, `evals/links/` | Held-out architectures and their known answers |
+| `evals/promises/` | Exam for promises, with an independent solver |
 | `scripts/` | Repository automation |
 
 ## Models
