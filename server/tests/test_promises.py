@@ -1,5 +1,6 @@
 import random
-from itertools import pairwise
+from collections.abc import Iterator
+from itertools import pairwise, product
 from time import perf_counter
 from typing import Any
 
@@ -8,7 +9,9 @@ from fastapi.testclient import TestClient
 
 from archmorph.agent_features import summarize_feature
 from archmorph.app import create_app
+from archmorph.graph import Graph
 from archmorph.promises import PromiseRequest, check_promises
+from archmorph.stress import Failure, analyze_failure
 
 Json = dict[str, Any]
 E = {"source": "test", "status": "observed"}
@@ -661,6 +664,67 @@ def test_second_opinion_on_keeps_working(seed: int) -> None:
         lost, target = rng.sample(ids, 2)
         answer = one(graph, keeps([target], "node", lost))
         assert answer["answer"] == _needs_oracle(links, lost, target), (links, lost, target)
+
+
+def _worlds(graph: Json) -> Iterator[Json]:
+    """The design with each possible meaning of each link of unknown meaning."""
+    known = [c for c in graph["connections"] if c["kind"] != "unknown"]
+    unknown = [c for c in graph["connections"] if c["kind"] == "unknown"]
+    for kinds in product([None, "needs", "sends_to", "placed_in"], repeat=len(unknown)):
+        meant = [c | {"kind": k} for c, k in zip(unknown, kinds, strict=True) if k]
+        yield {"nodes": graph["nodes"], "connections": [*known, *meant]}
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_keeps_working_is_right_whatever_the_unknown_links_mean(seed: int) -> None:
+    rng = random.Random(500 + seed)  # noqa: S311
+    careful = 0
+    for _ in range(60):
+        ids = [f"p{i}" for i in range(rng.randint(2, 6))]
+        kinds = ["aws_instance", "aws_instance", "aws_lb", "aws_sqs_queue", "aws_subnet"]
+        links: list[Json] = []
+        for i in range(rng.randint(1, 9)):
+            s, t = rng.sample(ids, 2)
+            free = sum(c["kind"] == "unknown" for c in links) < 3
+            choice = ["needs", "sends_to", "sends_to", "placed_in", *(["unknown"] * 3 * free)]
+            links.append(link(s, t, rng.choice(choice), f"l{i}"))
+        graph = {"nodes": [part(n, rng.choice(kinds)) for n in ids], "connections": links}
+        lost, target = rng.sample(ids, 2)
+        answer = one(graph, keeps([target], "node", lost))
+        ends = set()
+        for world in _worlds(graph):
+            result = analyze_failure(
+                Graph.model_validate(world), Failure(type="node", value=lost), paths=False
+            )
+            status = {e.node_id: e.status for e in result.affected}.get(target)
+            ends.add(status in {"failed", "unreachable"})
+        case = (graph, lost, target, answer)
+        if answer["answer"] == "broken":
+            assert ends == {True}, case
+        elif answer["answer"] == "holds":
+            assert ends == {False}, case
+        else:
+            assert all("link_id" in m for m in answer["missing"]), case
+            careful += len(ends) == 1
+    # Too careful is allowed, but it must stay rare.
+    assert careful <= 3
+
+
+def test_a_load_balancer_that_does_not_say_where_it_sends_requests() -> None:
+    graph = {
+        "nodes": [part("user"), part("lb", "aws_lb"), part("app"), part("db")],
+        "connections": [
+            link("user", "lb", "sends_to"),
+            link("app", "lb", "needs"),
+            link("app", "db", "needs"),
+        ],
+    }
+    answer = one(graph, reach("never_reaches", ["user"], ["db"]))
+    assert answer["answer"] == "cannot_tell"
+    assert answer["missing"][0]["node_id"] == "lb"
+    graph["connections"].append(link("lb", "other", "sends_to"))
+    graph["nodes"].append(part("other"))
+    assert one(graph, reach("never_reaches", ["user"], ["db"]))["answer"] == "holds"
 
 
 def test_summary_of_a_holding_promise_names_its_limits() -> None:
