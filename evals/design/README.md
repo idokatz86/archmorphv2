@@ -46,14 +46,15 @@ The wishes did not show this, because they allow 28 parts. The exam is right to 
 | 30 Dec 2026 | 3 | 26 of 27 |
 | 30 Dec 2026, designs name the database engine, and a change keeps the kind of a link | 2 | 16 of 18 |
 | 30 Dec 2026, instructions say that a design has no other settings; a logic app counts too | 1 | 9 of 9 |
-| 1 Jan 2027, smaller designs, and questions first for a vague request | 1 | 15 of 19 |
+| 1 Jan 2027, smaller designs, and questions first for a vague request | 1 | 14 of 19 |
 
-The last row includes the nine requests, and one change, that had failed the exam: 6 of those 10 now pass, and all nine older steps do. Two earlier rounds while the instructions were written passed 14 and 13 of 19, so one round is not exact. Both vague requests now get 2 or 3 parts and questions. What still fails:
+The last row includes the nine requests, and one change, that had failed the exam: 5 of those 10 now pass, and all nine older steps do. Three rounds while the instructions were written passed 14, 13 and 15 of 19, so one round is not exact. Both vague requests now get 2 or 3 parts and questions. What fails in the last round:
 
 - `donation-webhooks-azure` has 10 parts, and 8 are allowed.
 - `regional-meter-sql-gcp` shows the sender and the analysts as parts outside the cloud, and has 8 parts of 7.
-- `handbook-agent-aws` has 11 parts of 10. It shows the identity of the agent, but not with one of the types that the check accepts.
-- `warehouse-export-azure` keeps the files in a storage account. The check wants a container or a file share.
+- `handbook-agent-aws` shows the identity of the agent, but not with one of the types that the check accepts.
+- `warehouse-export-azure` keeps the files in a storage account and runs the export in the data centre. The check wants a container or a file share, and a scheduled pull from Azure.
+- The change of `thumbnails-gcp` has no questions.
 
 The instructions now know these requests, so this is no proof for new ones. That needs a new exam.
 

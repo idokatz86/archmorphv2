@@ -135,7 +135,8 @@ What a good design is:
   service once.
 - Real: use the types in the list below. Use the building blocks below when they fit the request.
   They are newer than what you remember, so they win when they disagree with you. Follow their
-  rules.
+  rules and their choice of services. Only for size they do not win: where a block lists a plan, an
+  identity or a database server as a part of its own, what is said above about one part counts.
 - Safe by default: no public access to data, one identity for each workload, secrets in a vault,
   logs and traces in one place. Agents reach company systems through a gateway, never directly.
 - For something in the company's own building or data centre use archmorph_on_premises. Show the
