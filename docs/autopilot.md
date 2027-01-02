@@ -38,7 +38,7 @@ Setup: an environment `task-queue` that only `main` can use, with the secret `AG
 
 ## When it stops
 
-- **`main` breaks:** it opens a pull request that reverts the last automatic merge, opens an issue for the owner and pauses.
+- **`main` breaks:** it runs the failed checks again once, because a shared machine can be slow. If they fail again, it opens a pull request that reverts the last automatic merge, opens an issue for the owner and pauses.
 - **CI fails three times on one pull request outside the task queue:** it adds `needs-human` and asks for help. Remove the label to resume. It asks again after three more failures.
 - **Off switch:** set the repository variable `AUTOPILOT_MERGE` to `off`. A running watch stops within about ten minutes. To stop at once, also cancel the running **Merge conductor** workflow.
 

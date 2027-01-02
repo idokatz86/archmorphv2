@@ -189,10 +189,12 @@ class FakeGitHub:
         self.refuse_rerun = False
         self.refuse_merge = ""
         self.newest = "badc0de123"
+        self.attempt = 2
 
     def __call__(self, path: str, *args: str) -> Any:
         if "runs?branch=main" in path:
-            run = {"conclusion": self.main, "head_sha": "badc0de123"}
+            run = {"conclusion": self.main, "head_sha": "badc0de123", "id": 77}
+            run["run_attempt"] = self.attempt
             return {"workflow_runs": [run]}
         if path.endswith("/commits/main"):
             return {"sha": self.newest}
@@ -203,11 +205,12 @@ class FakeGitHub:
         if path.endswith("/pulls"):
             return [{"number": 5}]
         if path.endswith("/pulls/5"):
-            return {"node_id": "PR_5", "merged_by": {"login": f"{APP}[bot]"}}
+            merged = {"login": f"{APP}[bot]"}
+            return {"node_id": "PR_5", "merged_by": merged}
         if "issues?labels=main-broken" in path:
             return self.broken_issues
         self.writes.append((path, *args))
-        if self.refuse_rerun and path.endswith("/rerun"):
+        if self.refuse_rerun and path.endswith(("/rerun", "/rerun-failed-jobs")):
             raise RuntimeError("refused")
         if self.refuse_merge and path.endswith("/pulls/7/merge"):
             raise RuntimeError(self.refuse_merge)
@@ -282,7 +285,27 @@ def test_broken_main_is_reverted_and_reported_once() -> None:
     assert "id=PR_5" in writes
     assert "title=main is broken at badc0de" in writes
     assert "/merge" not in writes
+    assert "open the task of that pull request again" in writes
     assert conduct(FakeGitHub("failure", [{"number": 9}]), GOOD) == ""
+
+
+def test_a_check_that_fails_once_on_main_runs_again_before_a_revert() -> None:
+    # An open alert about an earlier commit does not stop the second try.
+    github = FakeGitHub("failure", [{"number": 9}])
+    github.attempt = 1
+    writes = conduct(github, GOOD)
+    assert "actions/runs/77/rerun-failed-jobs -X POST" in writes
+    assert "revertPullRequest" not in writes
+    assert "main is broken" not in writes
+    assert "/merge" not in writes
+
+
+def test_when_the_checks_cannot_run_again_the_owner_still_hears_of_it() -> None:
+    github = FakeGitHub("failure")
+    github.attempt, github.refuse_rerun = 1, True
+    writes = conduct(github, GOOD)
+    assert "revertPullRequest" in writes
+    assert "main is broken at badc0de" in writes
 
 
 def test_repeated_failures_ask_for_a_person() -> None:

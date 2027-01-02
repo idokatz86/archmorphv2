@@ -178,6 +178,7 @@ class Conductor:
         self.repo, self.app, self.dry_run, self.call = repo, app, dry_run, call
         self.owner, self.name = repo.split("/")
         self.protected = protected_paths(CODEOWNERS.read_text())
+        self.main_run: dict[str, Any] = {}
 
     def get(self, path: str) -> Any:
         return self.call(f"repos/{self.repo}/{path}")
@@ -294,13 +295,25 @@ class Conductor:
         runs = self.get("actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1")
         if not runs["workflow_runs"]:
             return "unknown", ""
-        run = runs["workflow_runs"][0]
+        run = self.main_run = runs["workflow_runs"][0]
         if run["head_sha"] != self.get("commits/main")["sha"]:
             return "running", run["head_sha"]  # CI for the newest commit has not appeared yet.
         return run["conclusion"] or "running", run["head_sha"]
 
     def handle_broken_main(self, sha: str) -> None:
-        """Revert the last automatic merge once, and tell the owner."""
+        """Run failed checks again. If they fail again, revert the last automatic merge once.
+
+        A test may fail only because a shared machine was slow, which is no reason to revert.
+        """
+        if self.main_run.get("run_attempt", 1) == 1:
+            path = f"repos/{self.repo}/actions/runs/{self.main_run['id']}/rerun-failed-jobs"
+            try:
+                self.write(path, "-X", "POST")
+            except RuntimeError as error:
+                print(f"::warning::The failed checks could not run again. {error}")
+            else:
+                print("main: the failed checks run again before anything is reverted")
+                return
         if self.get(f"issues?labels={BROKEN_LABEL}&state=open&per_page=1"):
             return
         reverted = ""
@@ -308,7 +321,10 @@ class Conductor:
             detail = self.get(f"pulls/{pull['number']}")
             if (detail.get("merged_by") or {}).get("login") == f"{self.app}[bot]":
                 self.mutate("revertPullRequest", detail["node_id"])
-                reverted = f"\n\nA pull request reverting #{pull['number']} has been opened."
+                reverted = (
+                    f"\n\nA pull request reverting #{pull['number']} has been opened. Once it is "
+                    "merged, open the task of that pull request again, because it is not done."
+                )
         self.write(
             f"repos/{self.repo}/issues",
             "-f",
