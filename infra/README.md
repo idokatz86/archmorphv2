@@ -5,7 +5,7 @@ Private preview, in resource group `rg-archmorph-v2`. Azure asks for a GitHub si
 | File | Creates |
 |---|---|
 | `model.bicep` | The AI model (GPT-6.2 Sol, Sweden Central, processed in the EU) and a monthly budget alert |
-| `app.bicep` | The container app, its registry, logs, and two identities: one for the app, one for deploying |
+| `app.bicep` | The container app, its registry, logs, daily AI usage storage, and two identities: one for the app, one for deploying |
 
 The app and the deploy workflow use managed identities, so there are no keys for Azure. The only secret is the one for GitHub sign-in, stored in the container app.
 
@@ -30,6 +30,22 @@ Any GitHub account can complete the sign-in, but the app refuses everyone who is
 ## Cost
 
 About $5 a month for the registry. The app stops when nobody uses it. The model is paid per use, about $0.01 for a diagram. The budget sends email at $25 and $50 but does not stop spending.
+
+### Daily AI limit
+
+The preview shares **600,000 tokens per UTC day**. At the design evaluation's roughly 8,000 input plus 2,600 output tokens per design, that's about 56 designs before allowing for other AI calls and reservation headroom. Reading Terraform and running architecture tests do not use this budget.
+
+The owner must approve this infrastructure change and apply `app.bicep` to the existing preview before promoting the image that enforces the limit. Use the deployment command below with the **currently running image**, current model account, sign-in settings, GitHub OIDC subject, and full allow-list. Use an account that can create custom role definitions and role assignments; the image workflow identity cannot do this. Run a group deployment `what-if` with the same inputs first and check that it preserves the current app and sign-in configuration.
+
+The template sets `ARCHMORPH_DAILY_TOKENS` and `ARCHMORPH_USAGE_BLOB`. The latter is a keyless HTTPS blob name prefix ending in `/usage/daily`. The app identity can read and write only blobs in that container. One small ledger per UTC day (`daily-YYYY-MM-DD.json`) includes calls and charged tokens. Azure lifecycle cleanup makes it eligible for deletion 30 days after its last write. Keep both settings in the preview: without `ARCHMORPH_USAGE_BLOB`, local calls are unlimited even if a token limit is set. When the blob address is set, both settings must be valid before a model call can run.
+
+Before opening the preview, allow time for role propagation, then make one controlled AI request and verify the app logs a daily count and the ledger updates. In Azure, confirm that anonymous access and shared-key authorization are off and that the app identity's ledger role is scoped to the `usage` container. Bulk or concurrent reservations and requests with unknown billed usage (such as timeouts) can make the preview stop earlier. If the limit cannot be checked, paid calls are blocked. A rollback to a version that ignores these settings does not preserve the limit; do not reopen the preview on that version.
+
+Change the limit with the `dailyTokens` deployment parameter, or update only the environment variable on the running app for an immediate adjustment. Keep `ARCHMORPH_USAGE_BLOB` unchanged so today's usage carries over. If you update just the environment variable, use the same value in the next template deployment:
+
+```bash
+az containerapp update -n archmorph -g rg-archmorph-v2 --set-env-vars ARCHMORPH_DAILY_TOKENS=600000
+```
 
 ## Setting it up again
 

@@ -1,10 +1,12 @@
 import atexit
+import json
 import logging
 import os
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Literal
 
 import openai
@@ -12,8 +14,16 @@ from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from openai import OpenAI
 from openai.types.responses import ResponseInputContentParam
 
+from archmorph.model_usage import DailyUsage, LimitReached, Usage, UsageUnavailable
+
 logger = logging.getLogger("uvicorn.error.archmorph.models")
 logging.getLogger("openai").setLevel(logging.WARNING)
+
+LIMIT_MESSAGE = (
+    "The AI limit for today is used up. It starts again at midnight UTC. "
+    "Reading Terraform and all tests still work."
+)
+USAGE_UNAVAILABLE = "The AI limit could not be checked. Please try again."
 
 
 @dataclass(frozen=True)
@@ -57,6 +67,37 @@ def token_provider() -> Callable[[], str]:
         return _token_provider
 
 
+def _reservation_tokens(
+    settings: ModelSettings,
+    instructions: str,
+    content: list[ResponseInputContentParam],
+    schema: dict[str, Any],
+) -> int:
+    # Budget one token per serialized byte plus framing room for structured output.
+    # Image data URLs are decoded, not tokenized; allow up to 64k per image.
+    text = [part for part in content if part["type"] != "input_image"]
+    return (
+        len(json.dumps([instructions, text, schema]).encode())
+        + 4096
+        + 64000 * (len(content) - len(text))
+        + settings.max_output_tokens
+    )
+
+
+def _settled(
+    budget: DailyUsage, day: date, reserved: int, actual: int, *, sent: bool = True
+) -> Usage | None:
+    """Replace a reservation by the real use. When that fails, the reservation stays, which
+    counts too much and never too little, so an answer that was paid for is not lost."""
+    try:
+        if actual < 0:
+            raise UsageUnavailable
+        return budget.reconcile(day, reserved, actual, sent=sent)
+    except UsageUnavailable:
+        logger.warning("model usage not corrected: day=%s reserved=%d", day, reserved)
+        return None
+
+
 def read(
     role: str, instructions: str, content: list[ResponseInputContentParam], schema: dict[str, Any]
 ) -> str:
@@ -69,11 +110,23 @@ def read(
     start = time.monotonic()
     result = "error"
     input_tokens = output_tokens = 0
-    settings = ROLES[role]
+    day: date | None = None
+    daily: Usage | None = None
+    budget: DailyUsage | None = None
+    reserved = 0
     try:
+        settings = ROLES[role]
+        budget = DailyUsage.configured()
+        provider = token_provider()
         with OpenAI(
-            base_url=endpoint, api_key=token_provider(), timeout=settings.timeout, max_retries=1
+            base_url=endpoint,
+            api_key=provider() if budget is not None else provider,
+            timeout=settings.timeout,
+            max_retries=0 if budget is not None else 1,
         ) as client:
+            if budget is not None:
+                reserved = _reservation_tokens(settings, instructions, content, schema)
+                day, daily = budget.reserve(reserved)
             response = client.responses.create(
                 model=settings.deployment,
                 store=False,
@@ -93,6 +146,14 @@ def read(
         if response.usage:
             input_tokens = response.usage.input_tokens
             output_tokens = response.usage.output_tokens
+            if budget is not None and day is not None:
+                known = min(input_tokens, output_tokens) >= 0
+                actual = input_tokens + output_tokens if known else -1
+                if actual > reserved:
+                    logger.error(
+                        "model usage exceeded reservation: actual=%d reserved=%d", actual, reserved
+                    )
+                daily = _settled(budget, day, reserved, actual) or daily
         if response.status != "completed":
             result = "incomplete"
             raise ModelError("The reading service returned an incomplete answer.")
@@ -107,11 +168,21 @@ def read(
             raise ModelError("The reading service returned an empty answer.")
         result = "success"
         return response.output_text
+    except LimitReached as exc:
+        result = "daily_limit"
+        raise ModelError(LIMIT_MESSAGE, retry_after=exc.retry_after, status=429) from None
+    except UsageUnavailable:
+        result = "usage_unavailable"
+        raise ModelError(USAGE_UNAVAILABLE) from None
     except openai.APITimeoutError:
         result = "timeout"
         raise ModelError("The reading service timed out. Please try again.") from None
     except openai.RateLimitError:
         result = "throttled"
+        # A call that Azure turned away costs nothing. Without this, a busy minute could use up
+        # the day.
+        if budget is not None and day is not None:
+            daily = _settled(budget, day, reserved, 0, sent=False) or daily
         raise ModelError(
             "The reading service is throttled. Please try again.", retry_after=5
         ) from None
@@ -127,6 +198,8 @@ def read(
     except Exception:
         raise ModelError("The reading service is unavailable. Please try again.") from None
     finally:
+        if daily is not None:
+            logger.info("model daily day=%s calls=%d tokens=%d", day, daily.calls, daily.tokens)
         logger.info(
             "model role=%s input_tokens=%d output_tokens=%d duration_ms=%d result=%s",
             role,

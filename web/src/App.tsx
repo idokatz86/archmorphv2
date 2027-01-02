@@ -156,18 +156,18 @@ function stepName({ change }: Step) {
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }
 
-// Every error says what happened and what to do next.
 /** Panels that show the marks of a test result on the graph. */
 function showsMarks(panel: Panel) {
   return panel === "test" || panel === "details" || panel === "list";
 }
 
-function failureMessage(status: number, detail: string) {
+// Every error says what happened and what to do next.
+function failureMessage(status: number, detail: string, retryAfter: string | null) {
   if (status === 401 || status === 403)
     return `${detail} Ask the person who runs Archmorph for access, or sign in with another account.`;
   if (status === 503 && /not set up/i.test(detail))
     return `${detail} Paste Terraform instead, which is read without AI, or ask the person who runs Archmorph to add a model.`;
-  if ((status === 429 || status >= 500) && !/try again/i.test(detail))
+  if (((status === 429 && !retryAfter) || status >= 500) && !/try again/i.test(detail))
     return `${detail} Wait a moment, then try again.`;
   return detail;
 }
@@ -327,6 +327,7 @@ export function App() {
           message: failureMessage(
             response.status,
             typeof data.detail === "string" ? data.detail : "The request failed.",
+            response.headers.get("Retry-After"),
           ),
           requestId,
         });

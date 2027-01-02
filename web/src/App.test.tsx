@@ -805,13 +805,18 @@ test.each([
     "The reading service is busy. Please try again.",
     /^The reading service is busy\. Please try again\.$/,
   ],
+  [
+    429,
+    "The AI limit for today is used up. It starts again at midnight UTC. Reading Terraform and all tests still work.",
+    /^The AI limit for today is used up\. It starts again at midnight UTC\. Reading Terraform and all tests still work\.$/,
+  ],
 ])("a %i error says what happened and what to do next", async (status, detail, next) => {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue({
       ok: false,
       status,
-      headers: new Headers(),
+      headers: new Headers(status === 429 ? { "Retry-After": "7200" } : {}),
       json: async () => ({ detail }),
     }),
   );
