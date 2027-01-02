@@ -7,7 +7,6 @@ never change the rules that judge it. Uses the standard library and the gh CLI.
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -306,20 +305,26 @@ class Conductor:
 
         A test may fail only because a shared machine was slow, which is no reason to revert.
         """
-        if self.get(f"issues?labels={BROKEN_LABEL}&state=open&per_page=1"):
-            return
         if self.main_run.get("run_attempt", 1) == 1:
-            print("main: the failed checks run again before anything is reverted")
             path = f"repos/{self.repo}/actions/runs/{self.main_run['id']}/rerun-failed-jobs"
-            self.write(path, "-X", "POST")
+            try:
+                self.write(path, "-X", "POST")
+            except RuntimeError as error:
+                print(f"::warning::The failed checks could not run again. {error}")
+            else:
+                print("main: the failed checks run again before anything is reverted")
+                return
+        if self.get(f"issues?labels={BROKEN_LABEL}&state=open&per_page=1"):
             return
         reverted = ""
         for pull in self.get(f"commits/{sha}/pulls"):
             detail = self.get(f"pulls/{pull['number']}")
             if (detail.get("merged_by") or {}).get("login") == f"{self.app}[bot]":
                 self.mutate("revertPullRequest", detail["node_id"])
-                reverted = f"\n\nA pull request reverting #{pull['number']} has been opened."
-                self.reopen_tasks(detail)
+                reverted = (
+                    f"\n\nA pull request reverting #{pull['number']} has been opened. Once it is "
+                    "merged, open the task of that pull request again, because it is not done."
+                )
         self.write(
             f"repos/{self.repo}/issues",
             "-f",
@@ -332,19 +337,6 @@ class Conductor:
             "-f",
             f"assignees[]={self.owner}",
         )
-
-    def reopen_tasks(self, pull: dict[str, Any]) -> None:
-        """What a reverted pull request did is open again, and the tasks after it must wait."""
-        for number in re.findall(r"(?i)\b(?:fixes|closes|resolves) #(\d+)", pull["body"] or ""):
-            issue = f"repos/{self.repo}/issues/{number}"
-            self.write(issue, "-X", "PATCH", "-f", "state=open")
-            self.write(f"{issue}/labels", "-f", f"labels[]={HUMAN_LABEL}")
-            self.write(
-                f"{issue}/comments",
-                "-f",
-                f"body=#{pull['number']} is reverted, because CI failed twice on main after the "
-                f"merge. So this is not done, and its lane waits. @{self.owner}",
-            )
 
     def close_broken_issues(self) -> None:
         for issue in self.get(f"issues?labels={BROKEN_LABEL}&state=open&per_page=10"):

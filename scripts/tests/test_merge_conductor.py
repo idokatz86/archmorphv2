@@ -206,12 +206,11 @@ class FakeGitHub:
             return [{"number": 5}]
         if path.endswith("/pulls/5"):
             merged = {"login": f"{APP}[bot]"}
-            body = "Does it.\n\nFixes #4"
-            return {"number": 5, "node_id": "PR_5", "merged_by": merged, "body": body}
+            return {"node_id": "PR_5", "merged_by": merged}
         if "issues?labels=main-broken" in path:
             return self.broken_issues
         self.writes.append((path, *args))
-        if self.refuse_rerun and path.endswith("/rerun"):
+        if self.refuse_rerun and path.endswith(("/rerun", "/rerun-failed-jobs")):
             raise RuntimeError("refused")
         if self.refuse_merge and path.endswith("/pulls/7/merge"):
             raise RuntimeError(self.refuse_merge)
@@ -286,20 +285,27 @@ def test_broken_main_is_reverted_and_reported_once() -> None:
     assert "id=PR_5" in writes
     assert "title=main is broken at badc0de" in writes
     assert "/merge" not in writes
-    # What it did is not done any more, and the tasks that build on it wait.
-    assert "issues/4 -X PATCH -f state=open" in writes
-    assert "issues/4/labels -f labels[]=needs-human" in writes
+    assert "open the task of that pull request again" in writes
     assert conduct(FakeGitHub("failure", [{"number": 9}]), GOOD) == ""
 
 
 def test_a_check_that_fails_once_on_main_runs_again_before_a_revert() -> None:
-    github = FakeGitHub("failure")
+    # An open alert about an earlier commit does not stop the second try.
+    github = FakeGitHub("failure", [{"number": 9}])
     github.attempt = 1
     writes = conduct(github, GOOD)
     assert "actions/runs/77/rerun-failed-jobs -X POST" in writes
     assert "revertPullRequest" not in writes
     assert "main is broken" not in writes
     assert "/merge" not in writes
+
+
+def test_when_the_checks_cannot_run_again_the_owner_still_hears_of_it() -> None:
+    github = FakeGitHub("failure")
+    github.attempt, github.refuse_rerun = 1, True
+    writes = conduct(github, GOOD)
+    assert "revertPullRequest" in writes
+    assert "main is broken at badc0de" in writes
 
 
 def test_repeated_failures_ask_for_a_person() -> None:
