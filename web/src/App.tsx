@@ -50,6 +50,7 @@ import {
   type Cloud,
   download,
   MorphStep,
+  PictureStep,
   ReportStep,
   type RequestState,
   type ShipResult,
@@ -155,6 +156,11 @@ function stepName({ change }: Step) {
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }
 
+/** Panels that show the marks of a test result on the graph. */
+function showsMarks(panel: Panel) {
+  return panel === "test" || panel === "details" || panel === "list";
+}
+
 // Every error says what happened and what to do next.
 function failureMessage(status: number, detail: string, retryAfter: string | null) {
   if (status === 401 || status === 403)
@@ -209,6 +215,13 @@ export function App() {
   const [GraphView, setGraphView] = useState(loadGraphView);
   const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  // Export keeps the marks of a result that were shown when it opened, so they are in the picture.
+  const [panelBefore, setPanelBefore] = useState<Panel>(null);
+  const [marksInExport, setMarksInExport] = useState(false);
+  if (panel !== panelBefore) {
+    setPanelBefore(panel);
+    if (panel === "export") setMarksInExport(showsMarks(panelBefore));
+  }
   // Newer Terraform files are only compared and shown; they are not saved with the design.
   const [compareWith, setCompareWith] = useState<"variant" | "newer">("variant");
   const [newerTerraform, setNewerTerraform] = useState("");
@@ -356,6 +369,7 @@ export function App() {
       setDesignReplaced(false);
       dropNewer();
       setOriginal({ nodes: data.nodes, connections: data.connections });
+      setSystemName("");
       cloudForAgents(data);
       resetCorrections();
       // On a phone the panel would cover the picture that the person waits for.
@@ -560,6 +574,7 @@ export function App() {
     setDesignChange(null);
     setDiagram(null);
     setOriginal(design.original);
+    setSystemName("");
     resetCorrections(design.corrections, design.linkCorrections);
     setWarnings(design.warnings);
     setVariant(design.variant);
@@ -902,7 +917,7 @@ export function App() {
       };
     }
   }
-  const marksShown = panel === "test" || panel === "details" || panel === "list";
+  const marksShown = showsMarks(panel) || (panel === "export" && marksInExport);
   const marked =
     testStage === "promises" && marksShown && !promiseDraft
       ? promises.find((promise) => promise.id === openPromise)
@@ -953,6 +968,7 @@ export function App() {
     invalidate("design", "capture", "morph", "stress", "ship");
     dropNewer();
     setOriginal(null);
+    setSystemName("");
     setProposal(null);
     setSteps([]);
     setDesignChange(null);
@@ -1225,6 +1241,11 @@ export function App() {
                   onReport={runReport}
                   request={requests.report}
                 />
+                <PictureStep
+                  graph={graph}
+                  name={systemName.trim() || proposal?.notes.title || ""}
+                  open={panel === "export"}
+                />
                 <ShipStep graph={graph} result={ship} onShip={runShip} request={requests.ship} />
               </div>
               {panel === "warnings" && (
@@ -1401,6 +1422,7 @@ export function App() {
                       : undefined
                   }
                   onCorrectLink={shown === "original" ? correctLink : undefined}
+                  whole={panel === "export"}
                 />
               </Suspense>
             </CanvasBoundary>

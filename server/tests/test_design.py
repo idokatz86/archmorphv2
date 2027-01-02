@@ -14,7 +14,15 @@ from mcp import Client
 from archmorph import models
 from archmorph.app import create_app
 from archmorph.capture_model import component_id
-from archmorph.design import MAX_CURRENT, MAX_PARTS, PATTERNS, clouds_in, types_for, weaknesses
+from archmorph.design import (
+    MAX_CURRENT,
+    MAX_PARTS,
+    PATTERNS,
+    clouds_in,
+    schema,
+    types_for,
+    weaknesses,
+)
 from archmorph.graph import Graph, follow_requests
 from archmorph.mcp_server import server
 from archmorph.stress import Failure, analyze_failure
@@ -39,6 +47,7 @@ def client(tmp_path: Path) -> TestClient:
 @pytest.fixture
 def answer() -> dict[str, Any]:
     return {
+        "size": "platform",
         "title": "Agent platform",
         "summary": "Agents reach company tools through a gateway.",
         "parts": [
@@ -90,7 +99,10 @@ def test_a_wish_becomes_a_design_that_is_marked_as_a_proposal(
     assert (link["source"], link["target"]) == ("agent-gateway", "company-tools")
     assert (link["kind"], link["kind_status"]) == ("sends_to", "proposed")
     # A question needs two options, and one of them must be what the design does now.
-    assert [q["question"] for q in body["design"]["questions"]] == ["Which link?"]
+    assert [(q["question"], q["options"]) for q in body["design"]["questions"]] == [
+        ("Which link?", ["VPN", "ExpressRoute"]),
+        ("Which size?", ["Other", "Small", "Large"]),
+    ]
     assert calls[0].role == "design"
     for path in ("/api/ship", "/api/report"):
         graph = {"nodes": body["nodes"], "connections": body["connections"]}
@@ -486,6 +498,29 @@ def test_the_check_is_fast_for_a_large_design() -> None:
         weaknesses(design)
         timings.append(time.perf_counter() - start)
     assert min(timings) < 0.05
+
+
+def test_a_runtime_in_the_company_that_calls_the_cloud_needs_no_vpn() -> None:
+    parts = {"runtime": "archmorph_on_premises", "copy": "azurerm_data_factory"}
+    both = [("runtime", "sends_to", "copy"), ("copy", "needs", "runtime")]
+    calls = weaknesses(graph(parts, both))
+    assert not [w for w in calls if "data centre" in w]
+    # Another part that the cloud calls still needs a way to it.
+    parts |= {"gateway": "azurerm_api_management", "erp": "archmorph_on_premises"}
+    links = [("runtime", "sends_to", "copy"), ("gateway", "sends_to", "erp")]
+    called = [w for w in weaknesses(graph(parts, links)) if "nothing in the design connects" in w]
+    assert len(called) == 1
+    assert "Erp is" in called[0]
+    answer = weaknesses(graph(parts, [*links, ("erp", "needs", "gateway")]))
+    assert called[0] in answer
+
+
+def test_the_model_decides_the_size_first_and_always_asks() -> None:
+    written = schema(types_for(["aws"]))
+    assert next(iter(written["properties"])) == "size"
+    assert "size" in written["required"]
+    assert written["properties"]["questions"]["minItems"] == 1
+    assert written["$defs"]["ModelQuestion"]["properties"]["options"]["minItems"] == 2
 
 
 @pytest.mark.parametrize("pattern", PATTERNS, ids=lambda pattern: pattern.id)

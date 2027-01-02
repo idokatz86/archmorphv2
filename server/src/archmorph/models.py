@@ -84,6 +84,20 @@ def _reservation_tokens(
     )
 
 
+def _settled(
+    budget: DailyUsage, day: date, reserved: int, actual: int, *, sent: bool = True
+) -> Usage | None:
+    """Replace a reservation by the real use. When that fails, the reservation stays, which
+    counts too much and never too little, so an answer that was paid for is not lost."""
+    try:
+        if actual < 0:
+            raise UsageUnavailable
+        return budget.reconcile(day, reserved, actual, sent=sent)
+    except UsageUnavailable:
+        logger.warning("model usage not corrected: day=%s reserved=%d", day, reserved)
+        return None
+
+
 def read(
     role: str, instructions: str, content: list[ResponseInputContentParam], schema: dict[str, Any]
 ) -> str:
@@ -98,10 +112,11 @@ def read(
     input_tokens = output_tokens = 0
     day: date | None = None
     daily: Usage | None = None
+    budget: DailyUsage | None = None
+    reserved = 0
     try:
         settings = ROLES[role]
         budget = DailyUsage.configured()
-        reserved = 0
         provider = token_provider()
         with OpenAI(
             base_url=endpoint,
@@ -132,14 +147,13 @@ def read(
             input_tokens = response.usage.input_tokens
             output_tokens = response.usage.output_tokens
             if budget is not None and day is not None:
-                if min(input_tokens, output_tokens) < 0:
-                    raise UsageUnavailable
-                actual = input_tokens + output_tokens
+                known = min(input_tokens, output_tokens) >= 0
+                actual = input_tokens + output_tokens if known else -1
                 if actual > reserved:
                     logger.error(
                         "model usage exceeded reservation: actual=%d reserved=%d", actual, reserved
                     )
-                daily = budget.reconcile(day, reserved, actual)
+                daily = _settled(budget, day, reserved, actual) or daily
         if response.status != "completed":
             result = "incomplete"
             raise ModelError("The reading service returned an incomplete answer.")
@@ -165,6 +179,10 @@ def read(
         raise ModelError("The reading service timed out. Please try again.") from None
     except openai.RateLimitError:
         result = "throttled"
+        # A call that Azure turned away costs nothing. Without this, a busy minute could use up
+        # the day.
+        if budget is not None and day is not None:
+            daily = _settled(budget, day, reserved, 0, sent=False) or daily
         raise ModelError(
             "The reading service is throttled. Please try again.", retry_after=5
         ) from None

@@ -1430,3 +1430,88 @@ test("the report of a proposed design carries its notes, and that of a file does
   await screen.findByTestId("rf__node-web");
   expect(await reportBody()).not.toHaveProperty("notes");
 });
+
+test("Export keeps the result marks that were shown, and no others", async () => {
+  const service = {
+    id: "service",
+    name: "Service",
+    kind: "service",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  const answers: Record<string, unknown> = {
+    "/api/capture/terraform": { nodes: [service], connections: [], warnings: [] },
+    "/api/stress/failure": {
+      affected: [{ node_id: "service", status: "failed", path: ["service"] }],
+      unknown: [],
+      total: 1,
+      affected_count: 1,
+      unaffected_count: 0,
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({ ok: true, headers: new Headers(), json: async () => answers[url] ?? [] }),
+    ),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  const tools = await screen.findByRole("navigation", { name: "System tools" });
+  fireEvent.click(within(tools).getByRole("button", { name: "Test" }));
+  fireEvent.click(screen.getByRole("button", { name: /^What stops if something fails\?/ }));
+  fireEvent.click(
+    within(screen.getByRole("list", { name: "Parts" })).getByRole("button", { name: "Service" }),
+  );
+  await screen.findByText("If Service goes down, 1 of 1 part stops.");
+  const marked = () => document.querySelectorAll(".graph-node.impact-bad").length;
+  await waitFor(() => expect(marked()).toBe(1));
+
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
+  expect(marked()).toBe(1);
+  fireEvent.click(within(tools).getByRole("button", { name: "Search" }));
+  expect(marked()).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
+  expect(marked()).toBe(0);
+});
+
+test("the name of the system belongs to one design", async () => {
+  const service = {
+    id: "service",
+    name: "Service",
+    kind: "service",
+    provider: "aws",
+    region: null,
+    evidence: { source: "main.tf:1", status: "observed" },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        headers: new Headers(),
+        json: async () =>
+          url === "/api/capture/terraform"
+            ? { nodes: [service], connections: [], warnings: [] }
+            : [],
+      }),
+    ),
+  );
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  await screen.findByRole("navigation", { name: "System tools" });
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
+  const name = () =>
+    screen.getByRole("textbox", { name: "Name of the system" }) as HTMLInputElement;
+  fireEvent.change(name(), { target: { value: "Old shop" } });
+  expect(name().value).toBe("Old shop");
+
+  fireEvent.click(screen.getByRole("button", { name: "Archmorph menu" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start from other text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Web shop on AWS" }));
+  await screen.findByRole("navigation", { name: "System tools" });
+  fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
+  expect(name().value).toBe("");
+});

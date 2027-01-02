@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import anyio
 import httpx
+import openai
 import pytest
 from fastapi.testclient import TestClient
 from mcp import Client
@@ -289,14 +290,28 @@ def test_unavailable_storage_prevents_paid_call(blobs: Blobs, model: SimpleNames
     assert not blobs.data
 
 
-def test_unavailable_reconciliation_preserves_the_charge(
+def test_an_answer_that_was_paid_for_is_kept_when_the_count_cannot_be_corrected(
     blobs: Blobs, model: SimpleNamespace
 ) -> None:
     blobs.denied_update = True
-    with pytest.raises(models.ModelError, match="The AI limit could not be checked"):
+    assert read() == "ok"
+    assert blobs.usage() == Usage(1, RESERVED)
+    # The next call finds the full reservation, so the limit still holds.
+    with pytest.raises(models.ModelError, match=LIMIT_MESSAGE):
         read()
     assert model.calls == 1
-    assert blobs.usage() == Usage(1, RESERVED)
+
+
+def test_a_call_that_azure_turned_away_costs_nothing(blobs: Blobs, model: SimpleNamespace) -> None:
+    busy = httpx.Response(429, request=httpx.Request("POST", "https://example.test"))
+    model.error = openai.RateLimitError("busy", response=busy, body=None)
+    for _ in range(3):
+        with pytest.raises(models.ModelError, match="throttled"):
+            read()
+    assert blobs.usage() == Usage(0, 0)
+    model.error = None
+    assert read() == "ok"
+    assert blobs.usage() == Usage(1, 49)
 
 
 def test_configured_address_requires_a_token_limit(
