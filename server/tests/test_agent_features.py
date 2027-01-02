@@ -15,7 +15,7 @@ from google.protobuf.struct_pb2 import Value  # type: ignore[import-untyped]
 from mcp import Client
 from mcp.types import TextContent
 
-from archmorph import models
+from archmorph import models, repair
 from archmorph.app import create_app
 from archmorph.capture_model import MAX_IMAGE
 from archmorph.compromise import analyze_compromise
@@ -366,3 +366,50 @@ def test_model_calls_do_not_block_other_requests(
                 release.set()
 
     anyio.run(exercise)
+
+
+@pytest.mark.parametrize("protocol", ["mcp", "a2a"])
+def test_an_agent_finds_a_repair_and_checks_it_again(
+    monkeypatch: pytest.MonkeyPatch, protocol: str
+) -> None:
+    evidence = {"source": "test", "status": "stated"}
+    graph = {
+        "nodes": [
+            {"id": name, "name": name, "kind": "aws_instance", "provider": "aws"}
+            | {"region": None, "evidence": evidence}
+            for name in ("agent", "data")
+        ],
+        "connections": [
+            {"id": "way", "source": "agent", "target": "data", "kind": "needs"}
+            | {"kind_status": "stated", "evidence": evidence}
+        ],
+    }
+    ends = {"sources": ["agent"], "targets": ["data"]}
+    promises = [{"id": "ask", "kind": "only_with_approval", **ends}]
+    asked = {"graph": graph, "promises": promises, "promise_id": "ask"}
+
+    async def scenario() -> None:
+        async with agent_client(protocol) as call:
+            failed, summary, data = await call("repair_promise", asked)
+            assert not failed
+            best = data["repairs"][0]
+            assert best["changes"] == [{"type": "approval", "link_id": "way"}]
+            assert f"Repair 1: {best['action']} {best['cost']}" in summary
+            assert data["note"] in summary
+            # The repaired design goes back as it came, and the promise holds.
+            failed, _, checked = await call(
+                "check_promises", {"graph": best["graph"], "promises": promises}
+            )
+            assert not failed
+            assert checked["answers"] == best["answers"]
+            assert checked["answers"][0]["answer"] == "holds"
+
+            failed, summary, _ = await call("repair_promise", asked | {"promise_id": "other"})
+            assert failed and "No promise has the ID other" in summary
+
+            monkeypatch.setattr(repair, "MAX_SECONDS", -1)
+            failed, summary, data = await call("repair_promise", asked)
+            assert not failed and data["complete"] is False
+            assert "Not everything was tried" in summary
+
+    anyio.run(scenario)
